@@ -113,7 +113,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
                   const res = await supabaseFetch(
                     "/functions/v1/cancel-account-deletion",
                     session?.access_token,
-                    {},
+                    { source: "web" },
                   )
                   if (res.ok) {
                     setDeletionGrace(false)

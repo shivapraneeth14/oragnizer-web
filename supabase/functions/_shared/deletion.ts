@@ -8,6 +8,10 @@ import { getCorsHeaders } from "./cors.ts"
 
 export const GRACE_DAYS = 30
 
+// Version of the deletion terms shown in the tick box before scheduling a
+// deletion. Stored in the deletion_requested audit row for later inspection.
+export const DELETION_POLICY_VERSION = "2026-11-20"
+
 const GRACE_MS = GRACE_DAYS * 24 * 60 * 60 * 1000
 
 // The instant at which a grace period that started at `startedAt` expires.
