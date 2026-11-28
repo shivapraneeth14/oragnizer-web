@@ -2,6 +2,7 @@ import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { logError } from "../_shared/logger.ts"
+import { isValidConsentSource } from "../_shared/consent.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -45,6 +46,11 @@ Deno.serve(async (req) => {
     const rl = await checkRateLimit(user.id, "delete-account")
     if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
 
+    // Restoring an account is the safe action — no new tick is required. We
+    // only record where the reversal came from for the audit trail.
+    const body = await req.json().catch(() => ({}))
+    const source = isValidConsentSource(body?.source) ? body.source : "mobile"
+
     // Idempotent: if not in grace, return success (nothing to cancel).
     const { data: profile } = await supabase
       .from("profiles")
@@ -79,14 +85,16 @@ Deno.serve(async (req) => {
       .eq("id", user.id)
     if (clearErr) throw clearErr
 
-    // Audit.
-    await supabase.from("audit_log").insert({
+    // Audit. The grace state was already cleared; a failed audit is still a
+    // server error so the caller knows to retry/support if needed.
+    const { error: auditError } = await supabase.from("audit_log").insert({
       actor_id: user.id,
       action: "deletion_cancelled",
       target_type: "user",
       target_id: user.id,
-      details: null,
+      details: { source },
     })
+    if (auditError) throw auditError
 
     return new Response(JSON.stringify({ success: true, cancelled: true }), {
       status: 200,

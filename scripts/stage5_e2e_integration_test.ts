@@ -382,7 +382,12 @@ try {
       Authorization: `Bearer ${custUser.token}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({ event_id: p2EventId })
+    body: JSON.stringify({
+      event_id: p2EventId,
+      policy_acknowledged: true,
+      policy_version: "2026-11-20",
+      source: "web"
+    })
   })
   const createPayData = await createPayResp.json()
 

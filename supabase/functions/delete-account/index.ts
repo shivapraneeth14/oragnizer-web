@@ -1,7 +1,8 @@
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
-import { GRACE_DAYS } from "../_shared/deletion.ts"
+import { DELETION_POLICY_VERSION, GRACE_DAYS } from "../_shared/deletion.ts"
+import { checkPolicyAcknowledgement } from "../_shared/consent.ts"
 import { logError } from "../_shared/logger.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
@@ -146,6 +147,18 @@ Deno.serve(async (req) => {
     const rl = await checkRateLimit(user.id, "delete-account")
     if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
 
+    // Strict: validate before any state is read or changed. Old clients that
+    // only send consent_accepted are rejected until they are updated.
+    const body = await req.json().catch(() => ({}))
+    const ack = checkPolicyAcknowledgement(body, DELETION_POLICY_VERSION, "consent_accepted")
+    if (!ack.ok) {
+      return new Response(JSON.stringify({ error: ack.error }), {
+        status: 400,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
+    }
+    const ackSource = ack.source
+
     // Idempotent: if already in grace, return success without re-running guards.
     const { data: existing } = await supabase
       .from("profiles")
@@ -163,17 +176,6 @@ Deno.serve(async (req) => {
       })
     }
 
-    // Verify consent was explicitly given (client sends consent_accepted: true).
-    const body = await req.json().catch(() => ({}))
-    if (body.consent_accepted !== true) {
-      return new Response(JSON.stringify({
-        error: "You must confirm you understand the deletion terms before proceeding.",
-      }), {
-        status: 400,
-        headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
     // Run all deletion guards.
     const guardResult = await checkDeletionGuards(user.id)
     if (guardResult) {
@@ -186,7 +188,24 @@ Deno.serve(async (req) => {
       })
     }
 
-    // Start the grace period. This is the only write — no data is deleted.
+    // Audit FIRST: record the request (no email, no PII in details). The
+    // deletion must fail closed before any state change if this proof cannot
+    // be written.
+    const { error: auditError } = await supabase.from("audit_log").insert({
+      actor_id: user.id,
+      action: "deletion_requested",
+      target_type: "user",
+      target_id: user.id,
+      details: {
+        grace_days: GRACE_DAYS,
+        consent_accepted: true,
+        policy_version: DELETION_POLICY_VERSION,
+        source: ackSource,
+      },
+    })
+    if (auditError) throw auditError
+
+    // Start the grace period. This is the only state write — no data is deleted.
     const now = new Date().toISOString()
     const { error: graceErr } = await supabase
       .from("profiles")
@@ -198,15 +217,6 @@ Deno.serve(async (req) => {
     // expects the caller's JWT here, not the user id.
     const { error: signOutErr } = await supabase.auth.admin.signOut(token, "global")
     if (signOutErr) logError("delete-account signout", signOutErr)
-
-    // Audit: record the request (no email, no PII in details).
-    await supabase.from("audit_log").insert({
-      actor_id: user.id,
-      action: "deletion_requested",
-      target_type: "user",
-      target_id: user.id,
-      details: { grace_days: GRACE_DAYS },
-    })
 
     return new Response(JSON.stringify({
       success: true,
