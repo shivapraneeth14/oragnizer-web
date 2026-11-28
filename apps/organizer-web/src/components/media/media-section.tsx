@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { supabase } from "../../supabase"
-import { uploadToCloudinary, uploadVideoToCloudinary, videoPosterUrl } from "../../lib/cloudinary"
+import { uploadToCloudinary, uploadVideoToCloudinary, videoPosterUrl, UPLOAD_CANCELLED } from "../../lib/cloudinary"
 import { useEvents } from "../../hooks/use-events"
 import DropdownSelect from "../dropdown-select"
 import VideoPreviewModal from "./video-preview-modal"
@@ -31,13 +31,17 @@ export default function MediaSection({ communityId }: Props) {
   const [communityMediaError, setCommunityMediaError] = useState<string | null>(null)
   const [eventMediaError, setEventMediaError] = useState<string | null>(null)
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
+  const [uploadError, setUploadError] = useState<string | null>(null)
   const [communityLoaded, setCommunityLoaded] = useState(0)
   const [eventLoaded, setEventLoaded] = useState(0)
   const [communityGen, setCommunityGen] = useState(0)
   const [eventGen, setEventGen] = useState(0)
   const [preview, setPreview] = useState<MediaItem | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const uploadAbortRef = useRef<AbortController | null>(null)
   const { events } = useEvents(communityId)
+
+  useEffect(() => () => uploadAbortRef.current?.abort(), [])
 
   const fetchCommunityMedia = useCallback(async () => {
     if (!communityId) return
@@ -85,26 +89,30 @@ export default function MediaSection({ communityId }: Props) {
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file || !communityId) return
+    const controller = new AbortController()
+    uploadAbortRef.current = controller
     setUploading(true)
     setUploadProgress(0)
+    setUploadError(null)
     try {
       const url = uploadType === "video"
-        ? await uploadVideoToCloudinary(file, { onProgress: setUploadProgress })
-        : await uploadToCloudinary(file, { onProgress: setUploadProgress })
+        ? await uploadVideoToCloudinary(file, { onProgress: setUploadProgress, signal: controller.signal })
+        : await uploadToCloudinary(file, { onProgress: setUploadProgress, signal: controller.signal })
       const mediableId = uploadTarget === "community" ? communityId : selectedEventId
-      if (!mediableId) return
+      if (!mediableId) throw new Error("Select an event before uploading.")
 
-      const { data: existing } = await supabase
+      const { data: existing, error: selectError } = await supabase
         .from("media")
         .select("sort_order")
         .eq("mediable_type", uploadTarget)
         .eq("mediable_id", mediableId)
         .order("sort_order", { ascending: false })
         .limit(1)
+      if (selectError) throw new Error(selectError.message)
 
       const nextOrder = existing && existing.length > 0 ? existing[0].sort_order + 1 : 0
 
-      await supabase.from("media").insert({
+      const { error: insertError } = await supabase.from("media").insert({
         mediable_type: uploadTarget,
         mediable_id: mediableId,
         url,
@@ -112,6 +120,7 @@ export default function MediaSection({ communityId }: Props) {
         type: uploadType,
         sort_order: nextOrder,
       })
+      if (insertError) throw new Error(insertError.message)
 
       if (uploadTarget === "community") {
         await fetchCommunityMedia()
@@ -119,11 +128,16 @@ export default function MediaSection({ communityId }: Props) {
         await fetchEventMedia(selectedEventId)
       }
     } catch (err) {
+      if (err instanceof Error && err.message !== UPLOAD_CANCELLED) {
+        setUploadError(err.message)
+      }
       console.error("Upload failed:", err)
+    } finally {
+      uploadAbortRef.current = null
+      setUploadProgress(null)
+      setUploading(false)
+      if (fileInputRef.current) fileInputRef.current.value = ""
     }
-    setUploadProgress(null)
-    setUploading(false)
-    if (fileInputRef.current) fileInputRef.current.value = ""
   }
 
   const handleDelete = async (item: MediaItem) => {
@@ -139,6 +153,7 @@ export default function MediaSection({ communityId }: Props) {
 
   const triggerUpload = (target: "community" | "event", type: "image" | "video") => {
     if (target === "event" && !selectedEventId) return
+    setUploadError(null)
     setUploadTarget(target)
     setUploadType(type)
     if (fileInputRef.current) {
@@ -151,6 +166,9 @@ export default function MediaSection({ communityId }: Props) {
     <div>
       <h3 className="text-xl font-semibold text-neutral-900">Media Gallery</h3>
       <p className="mt-2 text-sm text-neutral-500">Manage photos and videos for your community and events.</p>
+      {uploadError && (
+        <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600">{uploadError}</div>
+      )}
 
       <input
         ref={fileInputRef}
@@ -192,7 +210,7 @@ export default function MediaSection({ communityId }: Props) {
           <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600">{communityMediaError}</div>
         ) : (
           <>
-        {uploadTarget === "community" && <UploadProgress percent={uploadProgress} type={uploadType} />}
+        {uploadTarget === "community" && <UploadProgress percent={uploadProgress} type={uploadType} onCancel={() => uploadAbortRef.current?.abort()} />}
         <MediaLoadProgress loaded={communityLoaded} total={communityMedia.length} />
         <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
           {communityMedia.map((item) => (
@@ -237,7 +255,7 @@ export default function MediaSection({ communityId }: Props) {
                 + Video
               </button>
             </div>
-            {uploadTarget === "event" && <UploadProgress percent={uploadProgress} type={uploadType} />}
+            {uploadTarget === "event" && <UploadProgress percent={uploadProgress} type={uploadType} onCancel={() => uploadAbortRef.current?.abort()} />}
             <MediaLoadProgress loaded={eventLoaded} total={eventMedia.length} />
             {eventMediaLoading ? (
               <div className="flex justify-center py-12">
@@ -342,7 +360,7 @@ function MediaCard({ item, onDelete, onPreview, onLoaded }: { item: MediaItem; o
   )
 }
 
-function UploadProgress({ percent, type }: { percent: number | null; type: "image" | "video" }) {
+function UploadProgress({ percent, type, onCancel }: { percent: number | null; type: "image" | "video"; onCancel: () => void }) {
   if (percent === null) return null
   const done = percent >= 100
   return (
@@ -354,9 +372,14 @@ function UploadProgress({ percent, type }: { percent: number | null; type: "imag
           <div className="h-full rounded-full bg-cluvo-primary transition-all" style={{ width: `${percent}%` }} />
         )}
       </div>
-      <p className="mt-1 text-sm text-neutral-500">
-        {done ? "Processing…" : `Uploading ${type === "video" ? "video" : "photo"}… ${percent}%`}
-      </p>
+      <div className="mt-1 flex items-center justify-between gap-3">
+        <p className="text-sm text-neutral-500">
+          {done ? "Processing…" : `Uploading ${type === "video" ? "video" : "photo"}… ${percent}%`}
+        </p>
+        <button type="button" onClick={onCancel} className="text-xs font-medium text-neutral-500 hover:text-neutral-700">
+          Cancel
+        </button>
+      </div>
     </div>
   )
 }

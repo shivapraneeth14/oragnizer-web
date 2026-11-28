@@ -1,8 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, fireEvent } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import EventForm from "./event-form"
 import type { EventFormData } from "../../hooks/use-events"
+
+const { mockUploadImage, mockUploadVideo } = vi.hoisted(() => ({
+  mockUploadImage: vi.fn(),
+  mockUploadVideo: vi.fn(),
+}))
+
+vi.mock("../../lib/cloudinary", () => ({
+  uploadToCloudinary: mockUploadImage,
+  uploadVideoToCloudinary: mockUploadVideo,
+  videoPosterUrl: (url: string) => url,
+  UPLOAD_CANCELLED: "UPLOAD_CANCELLED",
+}))
 
 // Mock react-leaflet
 vi.mock("react-leaflet", () => ({
@@ -32,6 +44,8 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUploadImage.mockResolvedValue("https://res.cloudinary.com/demo/image/upload/sample.jpg")
+    mockUploadVideo.mockResolvedValue("https://res.cloudinary.com/demo/video/upload/sample.mp4")
   })
 
   it("renders event form inputs and defaults to draft status", () => {
@@ -160,6 +174,59 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     await user.click(cancelBtn)
 
     expect(mockOnClose).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows a visible error when the photo upload fails", async () => {
+    mockUploadImage.mockRejectedValueOnce(new Error("File is too large. Maximum size is 10 MB."))
+    render(<EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(["x"], "poster.jpg", { type: "image/jpeg" })] } })
+
+    expect(await screen.findByText("File is too large. Maximum size is 10 MB.")).toBeInTheDocument()
+  })
+
+  it("shows photo progress and cancels an in-flight upload without showing an error", async () => {
+    const user = userEvent.setup()
+    mockUploadImage.mockImplementationOnce((_file: File, options: any) => {
+      options.onProgress?.(50)
+      return new Promise((_resolve, reject) => {
+        options.signal?.addEventListener("abort", () => reject(new Error("UPLOAD_CANCELLED")))
+      })
+    })
+    render(<EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(["x"], "poster.jpg", { type: "image/jpeg" })] } })
+
+    expect(await screen.findByText("Uploading… 50%")).toBeInTheDocument()
+    await user.click(screen.getAllByRole("button", { name: "Cancel" })[0])
+
+    await waitFor(() => {
+      expect(screen.queryByText("Uploading… 50%")).not.toBeInTheDocument()
+    })
+    expect(screen.queryByText("File is too large. Maximum size is 10 MB.")).not.toBeInTheDocument()
+  })
+
+  it("disables Save while a photo is uploading", async () => {
+    mockUploadImage.mockImplementationOnce(() => new Promise(() => {}))
+    const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
+    const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
+    const initial: EventFormData = {
+      title: "Full-Stack Web Dev", description: "", image_url: "", video_url: "",
+      category: "Technology", start_date: futureStart, end_date: futureEnd,
+      location: "MG Road", latitude: "12.9716", longitude: "77.5946",
+      capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+    render(<EventForm initial={initial} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(["x"], "poster.jpg", { type: "image/jpeg" })] } })
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled()
+    })
   })
 })
 

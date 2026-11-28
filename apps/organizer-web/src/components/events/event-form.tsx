@@ -65,6 +65,9 @@ function parseCoord(value: string): number | null {
 export default function EventForm({ initial, saving, onSave, onClose }: Props) {
   const [form, setForm] = useState<EventFormData>(initial || emptyForm)
   const [uploading, setUploading] = useState(false)
+  const [imageProgress, setImageProgress] = useState<number | null>(null)
+  const [imageProcessing, setImageProcessing] = useState(false)
+  const [imageError, setImageError] = useState<string | null>(null)
   const [videoUploading, setVideoUploading] = useState(false)
   const [videoProgress, setVideoProgress] = useState<number | null>(null)
   const [videoProcessing, setVideoProcessing] = useState(false)
@@ -77,6 +80,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const videoAbortRef = useRef<AbortController | null>(null)
+  const imageAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
   const [placeQuery, setPlaceQuery] = useState("")
   const [placeResults, setPlaceResults] = useState<PlaceResult[]>([])
@@ -103,6 +107,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
     return () => {
       mountedRef.current = false
       videoAbortRef.current?.abort()
+      imageAbortRef.current?.abort()
     }
   }, [])
 
@@ -165,19 +170,49 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
     setDescFields((prev) => ({ ...prev, [key]: value }))
   }
 
+  const abortImageUpload = () => {
+    imageAbortRef.current?.abort()
+    imageAbortRef.current = null
+  }
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    const controller = new AbortController()
+    imageAbortRef.current = controller
+    setImageError(null)
+    setImageProgress(0)
+    setImageProcessing(false)
     setUploading(true)
     try {
-      const url = await uploadToCloudinary(file)
-      update("image_url", url)
-    } catch {
-      // upload failed
+      const url = await uploadToCloudinary(file, {
+        onProgress: (p) => { if (mountedRef.current) setImageProgress(p) },
+        onProcessing: () => { if (mountedRef.current) setImageProcessing(true) },
+        signal: controller.signal,
+      })
+      if (mountedRef.current) update("image_url", url)
+    } catch (err) {
+      if (err instanceof Error && err.message !== UPLOAD_CANCELLED && mountedRef.current) {
+        setImageError(err.message)
+      }
     } finally {
-      setUploading(false)
+      imageAbortRef.current = null
+      if (mountedRef.current) {
+        setUploading(false)
+        setImageProgress(null)
+        setImageProcessing(false)
+      }
       e.target.value = ""
     }
+  }
+
+  const removeImage = () => {
+    abortImageUpload()
+    setImageError(null)
+    setImageProgress(null)
+    setImageProcessing(false)
+    setUploading(false)
+    update("image_url", "")
   }
 
   const abortVideoUpload = () => {
@@ -267,7 +302,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
           <h3 className="text-lg font-semibold text-neutral-900">
             {isEditing ? "Edit Event" : "Create Event"}
           </h3>
-          <button onClick={() => { abortVideoUpload(); onClose() }} className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600">
+          <button onClick={() => { abortVideoUpload(); abortImageUpload(); onClose() }} className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600">
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
@@ -280,28 +315,50 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
             <label className="mb-1 block text-xs font-medium text-neutral-500">Event Image</label>
             <input ref={inputRef} type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
             <div className="flex items-center gap-3">
-              <div className="flex h-20 w-32 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50">
+              <div className="relative flex h-20 w-32 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50">
                 {form.image_url ? (
                   <img src={form.image_url} alt="" className="h-full w-full object-cover" />
                 ) : (
                   <span className="text-xs text-neutral-400">No image</span>
+                )}
+                {uploading && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60">
+                    <svg className="h-6 w-6 animate-spin text-white" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                    <span className="text-[10px] font-medium text-white">
+                      {imageProcessing ? "Processing…" : `${imageProgress ?? 0}%`}
+                    </span>
+                  </div>
                 )}
               </div>
               <div className="flex flex-col gap-1.5">
                 <button type="button" onClick={() => inputRef.current?.click()} disabled={uploading}
                   className="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 disabled:opacity-50"
                 >
-                  {uploading ? "Uploading..." : form.image_url ? "Change" : "Upload"}
+                  {uploading
+                    ? (imageProcessing ? "Processing…" : `Uploading… ${imageProgress ?? 0}%`)
+                    : form.image_url ? "Change" : "Upload"}
                 </button>
-                {form.image_url && (
-                  <button type="button" onClick={() => update("image_url", "")}
+                {form.image_url && !uploading && (
+                  <button type="button" onClick={removeImage}
                     className="rounded-lg px-3 py-1.5 text-xs font-medium text-red-500 hover:bg-red-50"
                   >
                     Remove
                   </button>
                 )}
+                {uploading && (
+                  <button type="button" onClick={abortImageUpload}
+                    className="rounded-lg px-3 py-1.5 text-xs font-medium text-neutral-500 hover:bg-neutral-50"
+                  >
+                    Cancel
+                  </button>
+                )}
               </div>
             </div>
+            {imageError && <p className="mt-1.5 text-xs text-red-500">{imageError}</p>}
+            <p className="mt-1 text-[11px] text-neutral-400">JPEG, PNG, WebP or GIF · up to 10 MB</p>
           </div>
 
           {/* Video (optional) */}
@@ -623,12 +680,12 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
 
           {/* Actions */}
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={() => { abortVideoUpload(); onClose() }}
+            <button type="button" onClick={() => { abortVideoUpload(); abortImageUpload(); onClose() }}
               className="w-full rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-50 sm:w-auto"
             >
               Cancel
             </button>
-            <button type="submit" disabled={saving || locating || videoUploading || !form.title.trim() || !form.category}
+            <button type="submit" disabled={saving || locating || uploading || videoUploading || !form.title.trim() || !form.category}
               className="w-full rounded-lg bg-cluvo-primary px-4 py-2 text-sm font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50 sm:w-auto"
             >
               {saving ? "Saving..." : locating ? "Locating..." : isEditing ? "Save changes" : "Create event"}

@@ -13,7 +13,12 @@ const ALLOWED_VIDEO_EXTENSIONS = [".mp4", ".webm", ".mov", ".m4v", ".ogg"]
 
 export async function validateImageFile(file: File): Promise<void> {
   const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
-  if (!ALLOWED_EXTENSIONS.includes(ext) || !ALLOWED_TYPES.includes(file.type)) {
+  if ([".heic", ".heix"].includes(ext) || ["image/heic", "image/heif"].includes(file.type.toLowerCase())) {
+    throw new Error("iPhone HEIC photos aren't supported. Please share a JPEG or PNG instead.")
+  }
+  // Some mobile browsers report an empty MIME type for an otherwise valid file.
+  const mimeOk = file.type === "" || ALLOWED_TYPES.includes(file.type)
+  if (!ALLOWED_EXTENSIONS.includes(ext) || !mimeOk) {
     throw new Error("Only JPEG, PNG, WebP, and GIF images are allowed.")
   }
   if (file.size > MAX_FILE_SIZE) {
@@ -57,7 +62,8 @@ export async function validateImageFile(file: File): Promise<void> {
 
 export async function validateVideoFile(file: File): Promise<void> {
   const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
-  if (!ALLOWED_VIDEO_EXTENSIONS.includes(ext) || !ALLOWED_VIDEO_TYPES.includes(file.type)) {
+  const mimeOk = file.type === "" || ALLOWED_VIDEO_TYPES.includes(file.type)
+  if (!ALLOWED_VIDEO_EXTENSIONS.includes(ext) || !mimeOk) {
     throw new Error("Only MP4, WebM, MOV, M4V, and OGG videos are allowed.")
   }
   if (file.size > MAX_VIDEO_SIZE) {
@@ -222,21 +228,29 @@ export async function uploadToCloudinary(file: File, options: UploadOptions = {}
   return result.secureUrl
 }
 
-function videoDimensions(file: File): Promise<{ width: number; height: number }> {
-  return new Promise((resolve, reject) => {
+const VIDEO_METADATA_TIMEOUT_MS = 8_000
+
+// Some mobile browsers never fire `loadedmetadata` for certain containers.
+// Bound the read: if metadata is unavailable, proceed with the upload instead
+// of leaving the UI spinning forever. Size/type checks have already passed.
+function videoDimensions(file: File): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(file)
-    const video = document.createElement("video")
-    video.preload = "metadata"
-    video.muted = true
-    video.onloadedmetadata = () => {
-      const dims = { width: video.videoWidth, height: video.videoHeight }
+    let settled = false
+    let timer: ReturnType<typeof setTimeout>
+    const finish = (dims: { width: number; height: number } | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
       URL.revokeObjectURL(objectUrl)
       resolve(dims)
     }
-    video.onerror = () => {
-      URL.revokeObjectURL(objectUrl)
-      reject(new Error("Could not read video file."))
-    }
+    timer = setTimeout(() => finish(null), VIDEO_METADATA_TIMEOUT_MS)
+    const video = document.createElement("video")
+    video.preload = "metadata"
+    video.muted = true
+    video.onloadedmetadata = () => finish({ width: video.videoWidth, height: video.videoHeight })
+    video.onerror = () => finish(null)
     video.src = objectUrl
   })
 }
@@ -256,13 +270,9 @@ export function cloudinaryPlayableVideoUrl(url: string): string {
 export async function uploadVideoToCloudinary(file: File, options: UploadOptions = {}): Promise<string> {
   const { onProgress, onProcessing, signal } = options
   await validateVideoFile(file)
-  try {
-    const dims = await videoDimensions(file)
-    if (dims.width > 0 && dims.height > 0 && Math.max(dims.width, dims.height) > MAX_VIDEO_LONG_EDGE) {
-      return Promise.reject(new Error("Videos above 4K resolution are not supported."))
-    }
-  } catch {
-    // metadata unreadable — proceed; size/type checks already passed
+  const dims = await videoDimensions(file)
+  if (dims && Math.max(dims.width, dims.height) > MAX_VIDEO_LONG_EDGE) {
+    throw new Error("Videos above 4K resolution are not supported.")
   }
   const result = await uploadFile(file, "video", 120_000, onProgress, signal)
   onProcessing?.()
