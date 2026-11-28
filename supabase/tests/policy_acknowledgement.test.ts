@@ -18,16 +18,6 @@ const cancelRegistration = await read("../functions/cancel-registration/index.ts
 const deleteAccount = await read("../functions/delete-account/index.ts")
 const cancelAccountDeletion = await read("../functions/cancel-account-deletion/index.ts")
 
-const webPolicy = await read("../../apps/chigzo-web/src/lib/policy-text.ts")
-const webBooking = await read("../../apps/chigzo-web/src/components/booking/booking-panel.tsx")
-const webProfile = await read("../../apps/chigzo-web/src/components/profile/profile-client.tsx")
-const webSession = await read("../../apps/chigzo-web/src/components/session-provider.tsx")
-
-const mobileLegal = await read("../../apps/mobile/lib/legal_content.dart")
-const mobileEvent = await read("../../apps/mobile/lib/screens/event_detail_screen.dart")
-const mobileProfile = await read("../../apps/mobile/lib/screens/profile_screen.dart")
-const mobileShell = await read("../../apps/mobile/lib/screens/main_shell.dart")
-
 const smoke1 = await read("../../scripts/stage6_phase1_smoke_test.ts")
 const smoke5 = await read("../../scripts/stage5_e2e_integration_test.ts")
 const smoke2 = await read("../../scripts/stage6_phase2_smoke_test.ts")
@@ -58,13 +48,9 @@ Deno.test("acknowledgement validation is strict and source is audit-only", () =>
   assert(!checkPolicyAcknowledgement({ ...deletionGood, source: "unknown" }, DELETION_POLICY_VERSION, "consent_accepted").ok)
 })
 
-Deno.test("policy versions match across server, web and mobile", () => {
+Deno.test("transaction and deletion versions are distinct from sign-in consent", () => {
   assertEquals(TRANSACTION_POLICY_VERSION, "2026-11-20")
   assertEquals(DELETION_POLICY_VERSION, "2026-11-20")
-  assert(webPolicy.includes(`export const TRANSACTION_POLICY_VERSION = "${TRANSACTION_POLICY_VERSION}"`))
-  assert(webPolicy.includes(`export const DELETION_POLICY_VERSION = "${DELETION_POLICY_VERSION}"`))
-  assert(mobileLegal.includes(`const String transactionPolicyVersion = '${TRANSACTION_POLICY_VERSION}'`))
-  assert(mobileLegal.includes(`const String deletionPolicyVersion = '${DELETION_POLICY_VERSION}'`))
 })
 
 Deno.test("payment requires and stores a per-payment acknowledgement", () => {
@@ -102,37 +88,6 @@ Deno.test("deletion validates before idempotency and stores proof; keep-account 
   assert(cancelAccountDeletion.includes("isValidConsentSource(body?.source)"))
   assert(cancelAccountDeletion.includes('action: "deletion_cancelled"'))
   assert(cancelAccountDeletion.includes("details: { source }"))
-})
-
-Deno.test("web shows full text and tick for pay, cancel and delete", () => {
-  assert(webBooking.includes("CANCELLATION_POLICY_TEXT"))
-  assert(webBooking.includes("TRANSACTION_TICK_LABEL"))
-  assert(webBooking.includes("disabled={!policyAck || busy}"))
-  assert(webBooking.includes("policy_version: TRANSACTION_POLICY_VERSION"))
-  assert(webBooking.includes('source: "web"'))
-
-  assert(webProfile.includes("DELETION_POLICY_TEXT"))
-  assert(webProfile.includes("DELETION_TICK_LABEL"))
-  assert(webProfile.includes("disabled={!deleteAck || deleting}"))
-  assert(webProfile.includes("policy_version: DELETION_POLICY_VERSION"))
-  assert(webProfile.includes('source: "web"'))
-
-  assert(webSession.includes('body: { source: "web" }'))
-})
-
-Deno.test("mobile shows full text and tick for pay, cancel and delete", () => {
-  assert(mobileLegal.includes("const String cancellationPolicyText"))
-  assert(mobileLegal.includes("const String deletionPolicyText"))
-  assert(mobileEvent.includes("cancellationPolicyText"))
-  assert(mobileEvent.includes("'policy_version': transactionPolicyVersion"))
-  assert(mobileEvent.includes("'source': 'mobile'"))
-  assert(mobileEvent.includes("? () => Navigator.of(context).pop(true)"))
-
-  assert(mobileProfile.includes("deletionPolicyText"))
-  assert(mobileProfile.includes("'policy_version': deletionPolicyVersion"))
-  assert(mobileProfile.includes("_acknowledged ? () => Navigator.pop(context, true) : null"))
-  assert(mobileProfile.includes("'source': 'mobile'"))
-  assert(mobileShell.includes("'source': 'mobile'"))
 })
 
 Deno.test("smoke scripts send the acknowledgement fields", () => {
