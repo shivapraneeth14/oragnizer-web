@@ -2,7 +2,7 @@ import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { platformFeeForTicket } from "../_shared/fees.ts"
-import { hasConsentRecord } from "../_shared/consent.ts"
+import { checkPolicyAcknowledgement, hasConsentRecord, TRANSACTION_POLICY_VERSION } from "../_shared/consent.ts"
 import {
   clearRefundFieldsForRequote,
   paymentNonRequotableReason,
@@ -38,6 +38,34 @@ async function createRazorpayOrder(amount: number, registrationId: string) {
 
 // "Path C": if the pending order is actually paid and captured, CONFIRM the
 // registration (money already moved) instead of reusing a dead order.
+// One durable acknowledgement per payment row. Retries reuse the row instead
+// of writing duplicates. This must run BEFORE a live Razorpay order is created.
+async function recordPaymentAcknowledgement(
+  paymentId: string,
+  details: Record<string, unknown>,
+) {
+  const { data: priorAck, error: priorAckError } = await supabase
+    .from("payment_audit_log")
+    .select("id")
+    .eq("action", "payment_policy_ack")
+    .eq("payment_id", paymentId)
+    .limit(1)
+    .maybeSingle()
+  if (priorAckError) throw priorAckError
+  if (priorAck) return
+
+  const { error: ackError } = await supabase.from("payment_audit_log").insert({
+    action: "payment_policy_ack",
+    payment_id: paymentId,
+    details: {
+      acknowledged: true,
+      policy_version: TRANSACTION_POLICY_VERSION,
+      ...details,
+    },
+  })
+  if (ackError) throw ackError
+}
+
 async function confirmPaidOrder(paymentId: string, orderId: string): Promise<{ confirmed: boolean } | null> {
   try {
     const order = await razorpayGet(`orders/${orderId}`)
@@ -90,7 +118,12 @@ Deno.serve(async (req) => {
 
     if (await isDeletionPending(supabase, user.id)) return deletionPendingResponse(req)
 
-    const { event_id, coupon_code } = await req.json()
+    const body = await req.json()
+    const ack = checkPolicyAcknowledgement(body, TRANSACTION_POLICY_VERSION)
+    if (!ack.ok) return new Response(JSON.stringify({ error: ack.error }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
+
+    const { event_id, coupon_code } = body
+    const ackSource = ack.source
     if (!event_id) return new Response(JSON.stringify({ error: "event_id is required" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     const { data: event, error: eventErr } = await supabase
@@ -354,53 +387,81 @@ Deno.serve(async (req) => {
     // must never permanently burn a coupon use. A cancelled registration is
     // restored to pending only AFTER the order exists, and reverted if the
     // payment row cannot be persisted.
+    let persistedPaymentId: string | undefined
+    try {
+      if (existingPayment) {
+        // An old refunded/failed sale on this row is being replaced by a new
+        // order — archive + clear the stale refund fields first.
+        await clearRefundFieldsForRequote(supabase, existingPayment)
+        const { error: updateError } = await supabase
+          .from("payments")
+          .update({
+            razorpay_order_id: null,
+            status: "pending",
+            amount: finalAmount,
+            platform_fee: fee.total,
+            platform_fee_gst: null,
+            coupon_id: couponId,
+            attempt_count: attemptCount,
+            created_at: new Date().toISOString(),
+          })
+          .eq("id", existingPayment.id)
+        if (updateError) throw updateError
+        persistedPaymentId = existingPayment.id
+      } else {
+        const { data: newPayment, error: insertError } = await supabase
+          .from("payments")
+          .insert({
+            registration_id: registrationId,
+            amount: finalAmount,
+            platform_fee: fee.total,
+            platform_fee_gst: null,
+            status: "pending",
+            coupon_id: couponId,
+            attempt_count: attemptCount,
+          })
+          .select("id")
+          .single()
+        if (insertError) throw insertError
+        if (!newPayment) throw new Error("Failed to create payment record")
+        persistedPaymentId = newPayment.id
+      }
+    } catch (err) {
+      // Payment row could not be persisted — the booking must not stay pending
+      // with no payment row behind it.
+      await revertRegistrationToCancelled(supabase, registrationId)
+      await safeReleaseHold(registrationId, event_id, "payment_row_insert_failed")
+      throw err
+    }
+    if (!persistedPaymentId) throw new Error("Failed to resolve payment record")
+
+    // The proof is durable BEFORE any live order exists. A retry of the same
+    // payment reuses the existing row instead of writing a duplicate.
+    try {
+      await recordPaymentAcknowledgement(persistedPaymentId, {
+        source: ackSource,
+        event_id,
+        registration_id: registrationId,
+        attempt_count: attemptCount,
+      })
+    } catch (err) {
+      // No payment row may stay live without its acknowledgement record.
+      await revertRegistrationToCancelled(supabase, registrationId)
+      await safeReleaseHold(registrationId, event_id, "payment_ack_write_failed")
+      throw err
+    }
+
     try {
       const order = await createRazorpayOrder(finalAmount, `${registrationId}_${attemptCount}`)
       await restoreRegistrationIfCancelled(supabase, registrationId)
-
-      try {
-        if (existingPayment) {
-          // An old refunded/failed sale on this row is being replaced by a new
-          // order — archive + clear the stale refund fields first.
-          await clearRefundFieldsForRequote(supabase, existingPayment)
-          const { error: updateError } = await supabase
-            .from("payments")
-            .update({
-              razorpay_order_id: order.id,
-              status: "pending",
-              amount: finalAmount,
-              platform_fee: fee.total,
-              platform_fee_gst: null,
-              coupon_id: couponId,
-              attempt_count: attemptCount,
-              created_at: new Date().toISOString(),
-            })
-            .eq("id", existingPayment.id)
-          if (updateError) throw updateError
-        } else {
-          const { data: newPayment, error: insertError } = await supabase
-            .from("payments")
-            .insert({
-              registration_id: registrationId,
-              amount: finalAmount,
-              platform_fee: fee.total,
-              platform_fee_gst: null,
-              razorpay_order_id: order.id,
-              status: "pending",
-              coupon_id: couponId,
-              attempt_count: attemptCount,
-            })
-            .select("id")
-            .single()
-          if (insertError) throw insertError
-          if (!newPayment) throw new Error("Failed to create payment record")
-        }
-      } catch (err) {
-        // Payment row could not be persisted for the freshly-created order —
-        // the booking must not stay pending with no live payment behind it.
+      const { error: orderLinkError } = await supabase
+        .from("payments")
+        .update({ razorpay_order_id: order.id, })
+        .eq("id", persistedPaymentId)
+      if (orderLinkError) {
+        // The client never received this order; do not leave a live booking.
         await revertRegistrationToCancelled(supabase, registrationId)
-        await safeReleaseHold(registrationId, event_id, "payment_row_insert_failed")
-        throw err
+        throw orderLinkError
       }
 
       return new Response(JSON.stringify({ registration_id: registrationId, razorpay_order_id: order.id, amount: finalAmount, platform_fee: fee.total, platform_fee_gst: fee.gst, ticket_price: ticket }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })

@@ -470,7 +470,10 @@ async function runSmokeTests() {
       },
       body: JSON.stringify({
         event_id: event.id,
-        coupon_code: couponCode
+        coupon_code: couponCode,
+        policy_acknowledged: true,
+        policy_version: "2026-11-20",
+        source: "web"
       })
     })
     const payJson = await payResp.json()

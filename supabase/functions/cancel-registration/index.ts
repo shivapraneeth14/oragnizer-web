@@ -2,6 +2,7 @@ import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund } from "../_shared/refunds.ts"
+import { checkPolicyAcknowledgement, TRANSACTION_POLICY_VERSION } from "../_shared/consent.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -40,7 +41,11 @@ Deno.serve(async (req) => {
     const rl = await checkRateLimit(user.id, "cancel-registration")
     if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
 
-    const { event_id, policy_acknowledged } = await req.json()
+    const body = await req.json()
+    const ack = checkPolicyAcknowledgement(body, TRANSACTION_POLICY_VERSION)
+    if (!ack.ok) return new Response(JSON.stringify({ error: ack.error }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    const { event_id } = body
+    const ackSource = ack.source
     if (!event_id) return new Response(JSON.stringify({ error: "Event ID required" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     // Include cancelled rows so a retry after a failed refund can recover the
@@ -110,25 +115,65 @@ Deno.serve(async (req) => {
       decremented_capacity: false,
     }
 
-    // Audit the client's cancellation-policy acknowledgment (the mobile app
-    // requires a ticked "I understand the cancellation and refund policy"
-    // checkbox before enabling Confirm). Optional on purpose: released app
-    // builds that predate the checkbox still cancel exactly as before.
-    if (typeof policy_acknowledged === "boolean") {
-      if (payment) {
-        await supabase.from("payment_audit_log").insert({
+    // One durable acknowledgement per cancellation. Retries of an already
+    // cancelled registration reuse the row instead of writing duplicates.
+    if (payment) {
+      const { data: priorAck, error: priorAckError } = await supabase
+        .from("payment_audit_log")
+        .select("id")
+        .eq("action", "cancellation_policy_ack")
+        .eq("payment_id", payment.id)
+        .limit(1)
+        .maybeSingle()
+      if (priorAckError) {
+        console.error("cancellation acknowledgement lookup failed:", priorAckError)
+        return new Response(JSON.stringify({ error: "Could not record your acknowledgement. Please try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
+      }
+      if (!priorAck) {
+        const { error: ackErr } = await supabase.from("payment_audit_log").insert({
           action: "cancellation_policy_ack",
           payment_id: payment.id,
-          details: { acknowledged: policy_acknowledged, registration_id: registration.id },
+          details: {
+            acknowledged: true,
+            policy_version: TRANSACTION_POLICY_VERSION,
+            source: ackSource,
+            registration_id: registration.id,
+          },
         })
-      } else {
-        await supabase.from("audit_log").insert({
+        if (ackErr) {
+          console.error("cancellation acknowledgement audit failed:", ackErr)
+          return new Response(JSON.stringify({ error: "Could not record your acknowledgement. Please try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
+        }
+      }
+    } else {
+      const { data: priorAck, error: priorAckError } = await supabase
+        .from("audit_log")
+        .select("id")
+        .eq("action", "cancellation_policy_ack")
+        .eq("target_type", "registration")
+        .eq("target_id", registration.id)
+        .limit(1)
+        .maybeSingle()
+      if (priorAckError) {
+        console.error("cancellation acknowledgement lookup failed:", priorAckError)
+        return new Response(JSON.stringify({ error: "Could not record your acknowledgement. Please try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
+      }
+      if (!priorAck) {
+        const { error: ackErr } = await supabase.from("audit_log").insert({
           actor_id: user.id,
           action: "cancellation_policy_ack",
           target_type: "registration",
           target_id: registration.id,
-          details: { acknowledged: policy_acknowledged },
+          details: {
+            acknowledged: true,
+            policy_version: TRANSACTION_POLICY_VERSION,
+            source: ackSource,
+          },
         })
+        if (ackErr) {
+          console.error("cancellation acknowledgement audit failed:", ackErr)
+          return new Response(JSON.stringify({ error: "Could not record your acknowledgement. Please try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
+        }
       }
     }
 
