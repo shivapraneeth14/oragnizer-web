@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { supabase } from "../../supabase"
-import { uploadToCloudinary, uploadVideoToCloudinary, videoPosterUrl, UPLOAD_CANCELLED } from "../../lib/cloudinary"
+import { uploadToCloudinary, uploadVideoToCloudinary, videoPosterUrl, UPLOAD_CANCELLED, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
 import { useEvents } from "../../hooks/use-events"
 import DropdownSelect from "../dropdown-select"
 import VideoPreviewModal from "./video-preview-modal"
@@ -95,11 +95,14 @@ export default function MediaSection({ communityId }: Props) {
     setUploadProgress(0)
     setUploadError(null)
     try {
-      const url = uploadType === "video"
-        ? await uploadVideoToCloudinary(file, { onProgress: setUploadProgress, signal: controller.signal })
-        : await uploadToCloudinary(file, { onProgress: setUploadProgress, signal: controller.signal })
       const mediableId = uploadTarget === "community" ? communityId : selectedEventId
       if (!mediableId) throw new Error("Select an event before uploading.")
+      const folder = uploadTarget === "community"
+        ? CLOUDINARY_FOLDERS.GALLERY_COMMUNITIES
+        : CLOUDINARY_FOLDERS.GALLERY_EVENTS
+      const url = uploadType === "video"
+        ? await uploadVideoToCloudinary(file, { onProgress: setUploadProgress, signal: controller.signal, folder })
+        : await uploadToCloudinary(file, { onProgress: setUploadProgress, signal: controller.signal, folder })
 
       const { data: existing, error: selectError } = await supabase
         .from("media")

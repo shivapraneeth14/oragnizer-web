@@ -9,7 +9,10 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-export async function cloudinaryDestroy(publicId: string): Promise<boolean> {
+export async function cloudinaryDestroy(
+  publicId: string,
+  resourceType: "image" | "video" = "image",
+): Promise<boolean> {
   const apiKey = optionalEnv("CLOUDINARY_API_KEY")
   const apiSecret = optionalEnv("CLOUDINARY_API_SECRET")
   const cloud = optionalEnv("CLOUDINARY_CLOUD_NAME")
@@ -30,7 +33,7 @@ export async function cloudinaryDestroy(publicId: string): Promise<boolean> {
     .map((b) => b.toString(16).padStart(2, "0")).join("")
 
   const res = await fetch(
-    `https://api.cloudinary.com/v1_1/${cloud}/image/destroy`,
+    `https://api.cloudinary.com/v1_1/${cloud}/${resourceType}/destroy`,
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -61,9 +64,10 @@ Deno.serve(async (req) => {
     const rl = await checkRateLimit(user.id, "delete-media")
     if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
 
-    const { asset_url, public_id } = await req.json()
+    const { asset_url, public_id, resource_type } = await req.json()
     const targetUrl = typeof asset_url === "string" ? asset_url.trim() : null
     const rawPublicId = typeof public_id === "string" ? public_id.trim() : null
+    const requestedType = resource_type === "video" ? "video" : "image"
 
     const targetPublicId = rawPublicId || cloudinaryPublicId(targetUrl)
     if (!targetPublicId || !/^[a-zA-Z0-9_\-\/]+$/.test(targetPublicId)) {
@@ -131,8 +135,12 @@ Deno.serve(async (req) => {
       )
     }
 
-    // 2. Perform signed Cloudinary destruction
-    const destroyed = await cloudinaryDestroy(targetPublicId)
+    // 2. Perform signed Cloudinary destruction. Video assets need the
+    // video/destroy endpoint; folder paths are fine in either case.
+    const resourceType = requestedType === "video" || targetUrl?.includes("/video/upload/")
+      ? "video"
+      : "image"
+    const destroyed = await cloudinaryDestroy(targetPublicId, resourceType)
     if (!destroyed) {
       logError("delete-media: cloudinaryDestroy failed", { targetPublicId, userId: user.id })
       return new Response(

@@ -14,6 +14,10 @@ vi.mock("../../lib/cloudinary", () => ({
   uploadVideoToCloudinary: vi.fn(),
   videoPosterUrl: vi.fn((url: string) => url.replace(".mp4", ".jpg")),
   UPLOAD_CANCELLED: "UPLOAD_CANCELLED",
+  CLOUDINARY_FOLDERS: {
+    GALLERY_COMMUNITIES: "chigzo/gallery/communities",
+    GALLERY_EVENTS: "chigzo/gallery/events",
+  },
 }))
 
 vi.mock("../../hooks/use-events", () => ({
@@ -123,6 +127,10 @@ describe("MediaSection (Media Gallery & Asset Deletion Guard)", () => {
     fireEvent.change(input, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } })
 
     expect(await screen.findByText("Upload timed out")).toBeInTheDocument()
+    expect(uploadToCloudinary).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ folder: "chigzo/gallery/communities" }),
+    )
   })
 
   it("shows a visible error when the media insert is rejected", async () => {

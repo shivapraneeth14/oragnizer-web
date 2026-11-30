@@ -11,6 +11,25 @@ const MAX_VIDEO_SIZE = 100 * 1024 * 1024 // 100 MB
 const ALLOWED_VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "video/ogg"]
 const ALLOWED_VIDEO_EXTENSIONS = [".mp4", ".webm", ".mov", ".m4v", ".ogg"]
 
+/** Folder paths that already exist in the Cloudinary Media Library. */
+export const CLOUDINARY_FOLDERS = {
+  AVATARS: "chigzo/avatars",
+  COMMUNITY_LOGOS: "chigzo/communities/logos",
+  COMMUNITY_BANNERS: "chigzo/communities/banners",
+  EVENT_POSTERS: "chigzo/events/posters",
+  EVENT_VIDEOS: "chigzo/events/videos",
+  GALLERY_COMMUNITIES: "chigzo/gallery/communities",
+  GALLERY_EVENTS: "chigzo/gallery/events",
+} as const
+
+const SAFE_FOLDER = /^[A-Za-z0-9_\-/]+$/
+
+function folderParams(folder?: string): Record<string, string> {
+  if (!folder) return {}
+  if (!SAFE_FOLDER.test(folder)) throw new Error("Invalid upload folder.")
+  return { folder }
+}
+
 export async function validateImageFile(file: File): Promise<void> {
   const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase()
   if ([".heic", ".heix"].includes(ext) || ["image/heic", "image/heif"].includes(file.type.toLowerCase())) {
@@ -218,12 +237,14 @@ export interface UploadOptions {
   /** Fired after the bytes are sent, while Cloudinary processes/transcodes. */
   onProcessing?: () => void
   signal?: AbortSignal
+  /** Destination path in the Cloudinary Media Library (e.g. `chigzo/avatars`). */
+  folder?: string
 }
 
 export async function uploadToCloudinary(file: File, options: UploadOptions = {}): Promise<string> {
-  const { onProgress, onProcessing, signal } = options
+  const { onProgress, onProcessing, signal, folder } = options
   await validateImageFile(file)
-  const result = await uploadFile(file, "image", 30_000, onProgress, signal)
+  const result = await uploadFile(file, "image", 30_000, onProgress, signal, folderParams(folder))
   onProcessing?.()
   return result.secureUrl
 }
@@ -268,13 +289,13 @@ export function cloudinaryPlayableVideoUrl(url: string): string {
 }
 
 export async function uploadVideoToCloudinary(file: File, options: UploadOptions = {}): Promise<string> {
-  const { onProgress, onProcessing, signal } = options
+  const { onProgress, onProcessing, signal, folder } = options
   await validateVideoFile(file)
   const dims = await videoDimensions(file)
   if (dims && Math.max(dims.width, dims.height) > MAX_VIDEO_LONG_EDGE) {
     throw new Error("Videos above 4K resolution are not supported.")
   }
-  const result = await uploadFile(file, "video", 120_000, onProgress, signal)
+  const result = await uploadFile(file, "video", 120_000, onProgress, signal, folderParams(folder))
   onProcessing?.()
   return result.eagerUrl ?? cloudinaryPlayableVideoUrl(result.secureUrl)
 }
