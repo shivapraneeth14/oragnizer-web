@@ -28,14 +28,34 @@ export function isGraceExpired(
   return now.getTime() - graceDueAt(startedAt).getTime() >= 0
 }
 
-// Extract a Cloudinary public_id from a stored avatar URL.
-// URL shape: https://res.cloudinary.com/<cloud>/image/upload/v123/<public_id>.<ext>
-// Returns null for blank/non-Cloudinary URLs. The public_id is an opaque
-// token (no user identity), so storing it for deferred cleanup is safe.
+// Extract a Cloudinary public_id from a stored asset URL.
+// URL shape: https://res.cloudinary.com/<cloud>/<type>/upload/[<transform>/]v123/<public_id>.<ext>
+// Handles folder paths (chigzo/events/posters/poster.jpg) and delivery URLs
+// carrying a transformation (w_1080,q_auto/v123/...). Returns null for blank
+// or non-Cloudinary URLs. The public_id is an opaque token (no user identity),
+// so storing it for deferred cleanup is safe.
 export function cloudinaryPublicId(url: string | null): string | null {
   if (!url) return null
-  const m = url.match(/\/upload\/(?:v\d+\/)?(.+?)(?:\.[a-zA-Z0-9]+)?$/)
-  return m?.[1] ?? null
+  const [path] = url.split("?", 1)
+  const marker = path.indexOf("/upload/")
+  if (marker < 0) return null
+
+  const afterUpload = path.slice(marker + "/upload/".length)
+  const version = afterUpload.match(/(?:^|\/)v\d+\//)
+  const publicPath = version
+    ? afterUpload.slice(version.index! + version[0].length)
+    : afterUpload
+
+  const parts = publicPath.split("/").filter(Boolean)
+  while (parts.length > 0 && /[=,]/.test(parts[0])) {
+    // Leading transformation segment on an unversioned delivery URL.
+    parts.shift()
+  }
+  if (parts.length === 0) return null
+
+  const lastIndex = parts.length - 1
+  parts[lastIndex] = parts[lastIndex].replace(/\.[a-zA-Z0-9]+$/, "")
+  return parts.join("/") || null
 }
 
 export const DELETION_PENDING_MESSAGE =

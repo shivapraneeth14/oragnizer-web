@@ -14,6 +14,10 @@ vi.mock("../../lib/cloudinary", () => ({
   uploadVideoToCloudinary: mockUploadVideo,
   videoPosterUrl: (url: string) => url,
   UPLOAD_CANCELLED: "UPLOAD_CANCELLED",
+  CLOUDINARY_FOLDERS: {
+    EVENT_POSTERS: "chigzo/events/posters",
+    EVENT_VIDEOS: "chigzo/events/videos",
+  },
 }))
 
 // Mock react-leaflet
@@ -184,6 +188,26 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     fireEvent.change(input, { target: { files: [new File(["x"], "poster.jpg", { type: "image/jpeg" })] } })
 
     expect(await screen.findByText("File is too large. Maximum size is 10 MB.")).toBeInTheDocument()
+    expect(mockUploadImage).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ folder: "chigzo/events/posters" }),
+    )
+  })
+
+  it("uploads the event video into the events/videos folder", async () => {
+    render(<EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    const inputs = document.querySelectorAll('input[type="file"]')
+    fireEvent.change(inputs[1], {
+      target: { files: [new File(["x"], "promo.mp4", { type: "video/mp4" })] },
+    })
+
+    await waitFor(() => {
+      expect(mockUploadVideo).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ folder: "chigzo/events/videos" }),
+      )
+    })
   })
 
   it("shows photo progress and cancels an in-flight upload without showing an error", async () => {

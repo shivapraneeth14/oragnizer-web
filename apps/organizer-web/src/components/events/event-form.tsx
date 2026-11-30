@@ -3,7 +3,7 @@ import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from "react-lea
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 import type { LatLngLiteral } from "leaflet"
-import { uploadToCloudinary, uploadVideoToCloudinary, videoPosterUrl, UPLOAD_CANCELLED } from "../../lib/cloudinary"
+import { uploadToCloudinary, uploadVideoToCloudinary, videoPosterUrl, UPLOAD_CANCELLED, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
 import { reverseGeocode, searchPlaces } from "../../lib/geocode"
 import type { PlaceResult } from "../../lib/geocode"
 import type { EventFormData, DescriptionFields } from "../../hooks/use-events"
@@ -189,6 +189,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
         onProgress: (p) => { if (mountedRef.current) setImageProgress(p) },
         onProcessing: () => { if (mountedRef.current) setImageProcessing(true) },
         signal: controller.signal,
+        folder: CLOUDINARY_FOLDERS.EVENT_POSTERS,
       })
       if (mountedRef.current) update("image_url", url)
     } catch (err) {
@@ -234,6 +235,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
         onProgress: (p) => { if (mountedRef.current) setVideoProgress(p) },
         onProcessing: () => { if (mountedRef.current) setVideoProcessing(true) },
         signal: controller.signal,
+        folder: CLOUDINARY_FOLDERS.EVENT_VIDEOS,
       })
       if (mountedRef.current) update("video_url", url)
     } catch (err) {
