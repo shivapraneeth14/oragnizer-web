@@ -19,6 +19,12 @@ Deno.test("BUG-001: cloudinaryPublicId extracts and normalizes Cloudinary public
 
   assertEquals(cloudinaryPublicId(versioned), "avatars/user_123")
   assertEquals(cloudinaryPublicId(unversioned), "avatars/user_123")
+  assertEquals(
+    cloudinaryPublicId(
+      "https://res.cloudinary.com/demo/image/upload/v1612345678/chigzo/communities/banners/cover.png",
+    ),
+    "chigzo/communities/banners/cover",
+  )
   assertEquals(cloudinaryPublicId(nonCloudinary), null)
   assertEquals(cloudinaryPublicId(null), null)
 })
@@ -58,6 +64,9 @@ Deno.test("BUG-001/BUG-006: delete-media Edge Function enforces anti-destruction
 
   // Rate limiting
   assert(ts.includes("checkRateLimit"), "Must enforce rate limiting")
+
+  // Videos are destroyed through the video resource endpoint.
+  assert(ts.includes("/${resourceType}/destroy"), "Must support video/destroy")
 })
 
 Deno.test("BUG-006: Behavioral simulation - Protection of active gallery images, videos, thumbnails & event assets", () => {

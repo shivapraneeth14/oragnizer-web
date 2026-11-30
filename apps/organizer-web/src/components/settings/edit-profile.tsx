@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react"
 import { useAuth } from "../../auth-context"
 import { useProfile } from "../../hooks/use-profile"
-import { uploadToCloudinary } from "../../lib/cloudinary"
+import { uploadToCloudinary, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
 
 export default function EditProfile() {
   const { user, session } = useAuth()
@@ -114,7 +114,7 @@ export default function EditProfile() {
     if (!file) return
     setUploading(true)
     try {
-      const url = await uploadToCloudinary(file)
+      const url = await uploadToCloudinary(file, { folder: CLOUDINARY_FOLDERS.COMMUNITY_LOGOS })
       await updateCommunityAvatar(url)
     } catch {
       /* ignore */
@@ -128,7 +128,7 @@ export default function EditProfile() {
     if (!file) return
     setUploadingBanner(true)
     try {
-      const url = await uploadToCloudinary(file)
+      const url = await uploadToCloudinary(file, { folder: CLOUDINARY_FOLDERS.COMMUNITY_BANNERS })
       await updateBanner(url)
     } catch {
       /* ignore */

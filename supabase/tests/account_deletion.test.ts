@@ -77,6 +77,21 @@ Deno.test("cloudinaryPublicId extracts an unversioned avatar path", () => {
   )
 })
 
+Deno.test("cloudinaryPublicId keeps folder paths and ignores transformations", () => {
+  assertEquals(
+    cloudinaryPublicId(
+      "https://res.cloudinary.com/cluvo/image/upload/v1729000000/chigzo/avatars/user_abc.jpg",
+    ),
+    "chigzo/avatars/user_abc",
+  )
+  assertEquals(
+    cloudinaryPublicId(
+      "https://res.cloudinary.com/cluvo/video/upload/w_1080,q_auto/v1729000000/chigzo/events/videos/promo.mp4",
+    ),
+    "chigzo/events/videos/promo",
+  )
+})
+
 Deno.test("cloudinaryPublicId returns null for a null/blank URL", () => {
   assertEquals(cloudinaryPublicId(null), null)
   assertEquals(cloudinaryPublicId(""), null)
