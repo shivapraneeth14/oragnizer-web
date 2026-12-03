@@ -7,8 +7,8 @@ name: Deploy to prod Supabase
 # 1. Manual Dispatch Only: Never triggers automatically on push/merge to main.
 # 2. Confirmation Input: Requires typing "deploy-prod" to initiate.
 # 3. Branch Enforcement: Strictly runnable only on refs/heads/main.
-# 4. Commit-Specific CI Gate: Validates that all 7 jobs in ci.yml (env-hygiene,
-#    deno-tests, typecheck-web, test-web, build-web, supabase-migrations, detect-secrets)
+# 4. Commit-Specific CI Gate: Validates that all 6 jobs in ci.yml (env-hygiene,
+#    deno-tests, typecheck-web, test-web, build-web, detect-secrets)
 #    have completed with status=success for this EXACT commit SHA before deploying.
 # 5. Local Pre-Flight Check: Executes environment hygiene and contract tests.
 # 6. Protected Environment Gate: Bound to GitHub 'production' environment.
@@ -50,16 +50,16 @@ jobs:
             exit 1
           fi
 
-      - name: Verify commit-specific CI completion (all 7 jobs)
+      - name: Verify commit-specific CI completion (all 6 jobs)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "Verifying CI workflow (ci.yml) status for commit ${{ github.sha }} on main..."
-          RUN_JSON=$(gh run list --workflow=ci.yml --branch=main --commit="${{ github.sha }}" --json databaseId,status,conclusion,url,event,headBranch,headSha,workflowName --limit 1 --jq '.[0]')
+          RUN_JSON=$(gh run list --workflow=ci.yml --branch=main --commit="${{ github.sha }}" --event push --json databaseId,status,conclusion,url,event,headBranch,headSha,workflowName --limit 1 --jq '.[0]')
 
           if [ -z "$RUN_JSON" ] || [ "$RUN_JSON" = "null" ]; then
             echo "Error: No CI workflow run found for commit ${{ github.sha }} on main."
-            echo "All required CI jobs (env-hygiene, deno-tests, typecheck-web, test-web, build-web, supabase-migrations, detect-secrets) must run and pass on main before deploying."
+            echo "All required CI jobs (env-hygiene, deno-tests, typecheck-web, test-web, build-web, detect-secrets) must run and pass on main before deploying."
             exit 1
           fi
 
@@ -67,9 +67,15 @@ jobs:
           STATUS=$(echo "$RUN_JSON" | jq -r .status)
           CONCLUSION=$(echo "$RUN_JSON" | jq -r .conclusion)
           URL=$(echo "$RUN_JSON" | jq -r .url)
-          BRANCH=$(echo "$RUN_JSON" | jq -r .headBranch)
-          HEAD_SHA=$(echo "$RUN_JSON" | jq -r .headSha)
-          WORKFLOW_NAME=$(echo "$RUN_JSON" | jq -r .workflowName)
+          if [ "$BRANCH" != "dev" ]; then
+            echo "Error: CI run was executed for branch '$BRANCH', expected 'dev'."
+            exit 1
+          fi
+
+          if [ "$CI_EVENT" != "push" ]; then
+            echo "Error: CI run event '$CI_EVENT' does not match required 'push'."
+            exit 1
+          fi
 
           echo "Found CI Run ID: $RUN_ID"
           echo "URL: $URL"
@@ -88,6 +94,11 @@ jobs:
             exit 1
           fi
 
+          if [ "$CI_EVENT" != "push" ]; then
+            echo "Error: CI run event '$CI_EVENT' does not match required 'push'."
+            exit 1
+          fi
+
           # 3. Enforce head SHA matches target commit
           if [ "$HEAD_SHA" != "${{ github.sha }}" ]; then
             echo "Error: CI run head SHA '$HEAD_SHA' does not match deployment target '${{ github.sha }}'."
@@ -101,8 +112,8 @@ jobs:
             exit 1
           fi
 
-          # 5. Verify all 7 individual required CI jobs are represented and successful
-          echo "Verifying all 7 required jobs in CI run $RUN_ID..."
+          # 5. Verify all 6 individual required CI jobs are represented and successful
+          echo "Verifying all 8 required jobs in CI run $RUN_ID..."
           JOBS_JSON=$(gh run view "$RUN_ID" --json jobs --jq '.jobs')
 
           REQUIRED_JOBS=(
@@ -112,6 +123,7 @@ jobs:
             "Web automated tests"
             "Vite build"
             "Supabase migration lint"
+            "actionlint + shellcheck"
             "Secret detection"
           )
 
@@ -128,7 +140,7 @@ jobs:
             echo "  [OK] $job: $JOB_CONCLUSION"
           done
 
-          echo "Commit-specific CI verification passed successfully: all 7 jobs verified."
+          echo "Commit-specific CI verification passed successfully: all 8 jobs verified."
 
       - name: Pre-flight environment hygiene
         run: ./scripts/check-env-hygiene.sh
@@ -155,7 +167,5 @@ jobs:
     needs: [production-gate]
     uses: ./.github/workflows/deploy-supabase.yml
     with:
-      project-ref: vdxspyumkvwawmqwfkzr
-    secrets:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD_PROD }}
+      target_env: production
+      confirm: ${{ github.event.inputs.confirm }}
