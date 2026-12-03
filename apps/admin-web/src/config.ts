@@ -7,10 +7,16 @@
 // environment. Enforced by CI (scripts/check-env-hygiene.sh) and documented
 // in docs/ENV.md.
 
+export type AppEnvironment = "development" | "test" | "staging" | "production";
+export type AppEnvMode = AppEnvironment | "legacy";
+
 export const env = {
+  appEnv: (import.meta.env.VITE_APP_ENV as string | undefined)?.trim() || undefined,
   supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
   supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
-} as const
+  supabaseProjectRefDev: (import.meta.env.VITE_SUPABASE_PROJECT_REF_DEV as string | undefined)?.trim() || undefined,
+  supabaseProjectRefProd: (import.meta.env.VITE_SUPABASE_PROJECT_REF_PROD as string | undefined)?.trim() || undefined,
+} as const;
 
 // Optional (non-fatal) env values. Not validated by assertEnvConfigured so the
 // app still builds when they are absent; features that use them degrade
@@ -18,20 +24,130 @@ export const env = {
 // hosts /privacy and /terms.
 export const optionalEnv = {
   publicSiteUrl: import.meta.env.VITE_PUBLIC_SITE_URL as string | undefined,
-} as const
+} as const;
 
-type EnvKey = keyof typeof env
+type RequiredEnvKey = "supabaseUrl" | "supabaseAnonKey";
+
+const ALLOWED_ENVS: readonly AppEnvironment[] = [
+  "development",
+  "test",
+  "staging",
+  "production",
+];
+
+export class EnvConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EnvConfigError";
+  }
+}
+
+export function normalizeAppEnv(value: string | undefined): AppEnvMode {
+  const trimmed = value?.trim();
+  if (!trimmed) return "legacy";
+  if ((ALLOWED_ENVS as readonly string[]).includes(trimmed)) {
+    return trimmed as AppEnvironment;
+  }
+  throw new EnvConfigError(
+    `Invalid VITE_APP_ENV "${trimmed}". Allowed: ${ALLOWED_ENVS.join(", ")}.`,
+  );
+}
+
+export function parseSupabaseProjectRef(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new EnvConfigError(
+      "VITE_SUPABASE_URL must be a valid Supabase URL (https://<ref>.supabase.co or local http://127.0.0.1:54321).",
+    );
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLocal = host === "localhost" || host === "127.0.0.1" || host === "10.0.2.2";
+  if (isLocal) {
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new EnvConfigError("Local VITE_SUPABASE_URL must be http(s).");
+    }
+    return "local";
+  }
+  if (parsed.protocol !== "https:") {
+    throw new EnvConfigError("VITE_SUPABASE_URL must use https for non-local Supabase projects.");
+  }
+  const match = host.match(/^([a-z0-9-]+)\.supabase\.co$/);
+  if (!match) {
+    throw new EnvConfigError(
+      "VITE_SUPABASE_URL must be a Supabase project URL like https://<project-ref>.supabase.co.",
+    );
+  }
+  return match[1];
+}
+
+export function expectedSupabaseRefForEnv(
+  mode: AppEnvironment,
+  refs: { dev?: string; prod?: string },
+): string {
+  const dev = refs.dev?.trim() ?? "";
+  const prod = refs.prod?.trim() ?? "";
+  if (!dev || !prod) {
+    const missing = [
+      !dev ? "VITE_SUPABASE_PROJECT_REF_DEV" : null,
+      !prod ? "VITE_SUPABASE_PROJECT_REF_PROD" : null,
+    ].filter(Boolean).join(", ");
+    throw new EnvConfigError(
+      `Missing ${missing} while VITE_APP_ENV=${mode}. Set explicit, distinct project refs to activate strict environment validation.`,
+    );
+  }
+  if (dev === prod) {
+    throw new EnvConfigError(
+      "VITE_SUPABASE_PROJECT_REF_DEV and VITE_SUPABASE_PROJECT_REF_PROD must be different when strict environment validation is active.",
+    );
+  }
+  return mode === "production" ? prod : dev;
+}
+
+export interface AdminEnvInput {
+  appEnv?: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  supabaseProjectRefDev?: string;
+  supabaseProjectRefProd?: string;
+}
+
+export function validateConfig(input: AdminEnvInput): { appEnv: AppEnvMode; supabaseProjectRef: string } {
+  const missing: string[] = [];
+  const required: Array<[RequiredEnvKey, string | undefined]> = [
+    ["supabaseUrl", input.supabaseUrl],
+    ["supabaseAnonKey", input.supabaseAnonKey],
+  ];
+  for (const [key, value] of required) {
+    if (value === undefined || value.trim() === "") missing.push(key);
+  }
+  if (missing.length > 0) {
+    throw new EnvConfigError(
+      `Missing required environment variables: ${missing.join(", ")}. ` +
+        "Set VITE_* env vars (local .env, CI, Vercel). See docs/ENV.md.",
+    );
+  }
+
+  const mode = normalizeAppEnv(input.appEnv);
+  const supabaseProjectRef = parseSupabaseProjectRef(input.supabaseUrl!.trim());
+
+  if (mode !== "legacy") {
+    const expected = expectedSupabaseRefForEnv(mode, {
+      dev: input.supabaseProjectRefDev,
+      prod: input.supabaseProjectRefProd,
+    });
+    if (supabaseProjectRef !== expected) {
+      throw new EnvConfigError(
+        `Supabase project ref mismatch for VITE_APP_ENV=${mode}: expected "${expected}" but got "${supabaseProjectRef}". ` +
+          "Refusing to start to prevent cross-environment data access.",
+      );
+    }
+  }
+
+  return { appEnv: mode, supabaseProjectRef };
+}
 
 export function assertEnvConfigured(): void {
-  const missing = (Object.entries(env) as [EnvKey, string | undefined][]).filter(
-    ([, value]) => value === undefined || value === "",
-  )
-  if (missing.length > 0) {
-    throw new Error(
-      `[config] Missing required environment variables: ${missing
-        .map(([key]) => key)
-        .join(", ")}. ` +
-        "No environment defaults are allowed in source code — build with the required VITE_* values (see docs/ENV.md).",
-    )
-  }
+  validateConfig(env);
 }

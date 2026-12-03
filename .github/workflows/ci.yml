@@ -4,11 +4,16 @@ on:
   push:
     branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
+  # NOTE: pull_request_target is intentionally NOT used (fail-closed security).
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   env-hygiene:
@@ -63,9 +68,13 @@ jobs:
     name: Vite build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Offline synthetic CI fixtures. No real environment credentials in ordinary CI.
     env:
-      SUPABASE_URL: ${{ github.ref_name == 'main' && secrets.SUPABASE_URL_PROD || secrets.SUPABASE_URL_TEST }}
-      SUPABASE_ANON_KEY: ${{ github.ref_name == 'main' && secrets.SUPABASE_ANON_KEY_PROD || secrets.SUPABASE_ANON_KEY_TEST }}
+      SUPABASE_URL: http://127.0.0.1:54321
+      SUPABASE_ANON_KEY: ci-synthetic-anon-key
+      SUPABASE_PROJECT_REF_DEV: local
+      SUPABASE_PROJECT_REF_PROD: prodref
+      SUPABASE_PROJECT_REF_TEST: local
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -77,34 +86,68 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ env.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ env.SUPABASE_ANON_KEY }}
-          VITE_CLOUDINARY_CLOUD_NAME: djz0pypu1
-          VITE_CLOUDINARY_UPLOAD_PRESET: cluvo_preset
+          VITE_SUPABASE_PROJECT_REF_DEV: local
+          VITE_SUPABASE_PROJECT_REF_PROD: prodref
+          VITE_APP_ENV: test
+          VITE_CLOUDINARY_CLOUD_NAME: ci-synthetic-cloud
+          VITE_CLOUDINARY_UPLOAD_PRESET: ci-synthetic-preset
           VITE_APP_DEEPLINK_BASE: chigzo://
-          VITE_APP_URL: https://cluvo-nu.vercel.app
+          VITE_APP_URL: http://localhost:3000
+          VITE_PUBLIC_SITE_URL: http://localhost:3000
       - run: npm run build --workspace=apps/admin-web
         env:
           VITE_SUPABASE_URL: ${{ env.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ env.SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_PROJECT_REF_DEV: local
+          VITE_SUPABASE_PROJECT_REF_PROD: prodref
+          VITE_APP_ENV: test
+          VITE_PUBLIC_SITE_URL: http://localhost:3000
 
   supabase-migrations:
     name: Supabase migration lint
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
     env:
-      SUPABASE_PROJECT_REF: ${{ github.ref_name == 'main' && 'vdxspyumkvwawmqwfkzr' || 'ofvfasdgdwkehdcjugnf' }}
+      SUPABASE_DISABLE_TELEMETRY: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          # Pinned: v2.112.0 regressed `supabase link` (SchemaError on
-          # api-keys inserted_at — supabase/cli#6115)
+          # Pinned: v2.112.0 regressed `supabase link` (SchemaError on api-keys inserted_at — supabase/cli#6115)
           version: v2.111.0
-      - run: supabase link --project-ref ${{ env.SUPABASE_PROJECT_REF }}
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      - run: supabase db lint --linked
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      - name: Start ephemeral local database
+        run: supabase start
+      - name: Apply all migrations to ephemeral local database
+        run: supabase db reset --local
+      - name: Lint local schema after migrations
+        run: supabase db lint --local --fail-on error
+      - name: Stop ephemeral local database
+        if: always()
+        run: supabase stop || true
+
+  lint-workflows:
+    name: actionlint + shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        run: |
+          curl -sSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash -o /tmp/download-actionlint.sh
+          bash /tmp/download-actionlint.sh 1.7.12
+          ./actionlint
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: shellcheck scripts
+        run: shellcheck scripts/ci/*.sh
+      - name: shellcheck root env hygiene
+        run: shellcheck scripts/check-env-hygiene.sh
+      - name: bash syntax
+        run: bash -n scripts/ci/*.sh scripts/check-env-hygiene.sh
 
   detect-secrets:
     name: Secret detection
