@@ -131,3 +131,8 @@ jobs:
     uses: ./.github/workflows/deploy-supabase.yml
     with:
       target_env: test
+    # Pass protected environment-only deployment credentials by name (no inherit, no repo-level fallback).
+    # The reusable deploy job binds `environment` and receives these env-scoped secrets.
+    secrets:
+      SUPABASE_DEPLOY_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_ACCESS_TOKEN }}
+      SUPABASE_DEPLOY_DB_PASSWORD: ${{ secrets.SUPABASE_DEPLOY_DB_PASSWORD }}

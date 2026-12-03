@@ -13,11 +13,18 @@ on:
         default: ''
         description: 'For production callers, must be "deploy-prod".'
     # NO caller-supplied project-ref / expected-project-ref; trusted mapping is used.
-    # NO secrets inputs; protected environment-scoped credentials are used.
+    # Protected environment-only deployment credentials ONLY (names; values live in GitHub environments).
+    # Unique deployment-scoped names eliminate legacy repository/org-level credential fallback.
+    secrets:
+      SUPABASE_DEPLOY_ACCESS_TOKEN:
+        required: true
+      SUPABASE_DEPLOY_DB_PASSWORD:
+        required: true
 
 # SUPABASE_* secrets must be ENVIRONMENT-SCOPED (test/production) and NO repository-level SUPABASE_* must exist.
-# This workflow does not use `secrets: inherit`, no `secrets` block, no cross-env `||`, and relies on `environment` + owner remote verification.
-# Credential fallback cannot be disabled purely in YAML; mandatory remote scope verification is required (see docs).
+# This workflow does not use `secrets: inherit`; it declares the two required protected env-scoped deploy
+# credentials and relies on `environment` + owner remote verification. Credential fallback cannot be disabled
+# purely in YAML; mandatory remote scope verification is required (see docs).
 
 permissions:
   contents: read
@@ -94,8 +101,8 @@ jobs:
       SUPABASE_DISABLE_TELEMETRY: "1"
       # Protected environment-scoped vars/secrets (names only; values live in GitHub environments; NO repo-level fallback allowed).
       SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DEPLOY_DB_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
