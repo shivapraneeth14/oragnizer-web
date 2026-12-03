@@ -137,10 +137,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: actionlint
         uses: raven-actions/actionlint@v1
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
       - name: shellcheck scripts
-        uses: koalaman/shellcheck-action@v0.5
-        with:
-          scandir: scripts/ci
+        run: shellcheck scripts/ci/*.sh
       - name: shellcheck root env hygiene
         run: shellcheck scripts/check-env-hygiene.sh
       - name: bash syntax
