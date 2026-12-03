@@ -110,14 +110,17 @@ def main() -> int:
                         fail(f"{p}: job={job_name} passes password via CLI arg")
     ok("no secrets in run source; no password argv")
 
-    # 4. No `secrets:` block on reusable workflow_call.
+    # 4. No unsafe `secrets:` block on reusable workflow_call.
+    # Allowed ONLY for the protected env-scoped deploy credentials declared required (fail-closed).
     for p in files:
         d = load_yaml(p)
         on = get_on(d)
         if isinstance(on, dict) and isinstance(on.get("workflow_call"), dict):
-            if on["workflow_call"].get("secrets"):
-                # allow only if not used to smuggle cross-env; but we require no secrets inputs
-                fail(f"{p}: reusable workflow defines secrets block")
+            wf_secrets = on["workflow_call"].get("secrets") or {}
+            if wf_secrets:
+                bad = set(wf_secrets) - {"SUPABASE_DEPLOY_ACCESS_TOKEN", "SUPABASE_DEPLOY_DB_PASSWORD"}
+                if bad or any(not (isinstance(v, dict) and v.get("required") is True) for v in wf_secrets.values()):
+                    fail(f"{p}: reusable workflow secrets block must be limited to required env-scoped deploy credentials")
             inp = on["workflow_call"].get("inputs") or {}
             for bad in ("project-ref", "expected-project-ref", "expected_project_ref", "project_ref"):
                 if bad in inp:
