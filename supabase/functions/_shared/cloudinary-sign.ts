@@ -30,25 +30,25 @@ export function resolveUploadFolder(root: string, purpose: string): string {
   return `${normalizedRoot}/${suffix}`
 }
 
-/** HMAC-SHA1 hex signature over alphabetically sorted key=value parameters. */
-export async function cloudinaryUploadSignature(
+/**
+ * Cloudinary API signature: SHA-1 hex digest of the alphabetically sorted
+ * `key=value` parameters with the API secret appended to the end (no
+ * separator). This mirrors the SDK `api_sign_request` helper. It is NOT an
+ * HMAC: the secret is part of the hashed message, not the HMAC key.
+ */
+export async function cloudinarySignature(
   params: Record<string, string>,
   apiSecret: string,
 ): Promise<string> {
   const toSign = Object.keys(params)
     .sort()
     .map((key) => `${key}=${params[key]}`)
-    .join("&")
-  const encoder = new TextEncoder()
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(apiSecret),
-    { name: "HMAC", hash: "SHA-1" },
-    false,
-    ["sign"],
-  )
-  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(toSign))
-  return Array.from(new Uint8Array(signature))
+    .join("&") + apiSecret
+  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(toSign))
+  return Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("")
 }
+
+/** Signature for Cloudinary upload requests. */
+export const cloudinaryUploadSignature = cloudinarySignature

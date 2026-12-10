@@ -4,6 +4,7 @@ import { safeEqual } from "../_shared/crypto.ts"
 import { recordAlert } from "../_shared/alerts.ts"
 import { logError, logInfo } from "../_shared/logger.ts"
 import { cloudinaryPublicId, GRACE_DAYS } from "../_shared/deletion.ts"
+import { cloudinarySignature } from "../_shared/cloudinary-sign.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -21,8 +22,9 @@ const corsHeaders = {
 // function timeout).
 const BATCH_LIMIT = 5
 
-// Cloudinary unsigned-delete via the destroy API. Uses the account API key
-// and secret for Basic auth. Returns true on success, false on failure.
+// Cloudinary delete via the destroy API. Uses the account API key and a
+// SHA-1 signature over the request params (see _shared/cloudinary-sign.ts).
+// Returns true on success, false on failure.
 async function cloudinaryDestroy(publicId: string): Promise<boolean> {
   const apiKey = optionalEnv("CLOUDINARY_API_KEY")
   const apiSecret = optionalEnv("CLOUDINARY_API_SECRET")
@@ -30,15 +32,10 @@ async function cloudinaryDestroy(publicId: string): Promise<boolean> {
   if (!apiKey || !apiSecret || !cloud) return false
 
   const ts = Math.floor(Date.now() / 1000).toString()
-  const signatureInput = `public_id=${publicId}&timestamp=${ts}`
-  const encoder = new TextEncoder()
-  const key = await crypto.subtle.importKey(
-    "raw", encoder.encode(apiSecret),
-    { name: "HMAC", hash: "SHA-1" }, false, ["sign"],
+  const signature = await cloudinarySignature(
+    { public_id: publicId, timestamp: ts },
+    apiSecret,
   )
-  const sigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(signatureInput))
-  const signature = Array.from(new Uint8Array(sigBuf))
-    .map((b) => b.toString(16).padStart(2, "0")).join("")
 
   const res = await fetch(
     `https://api.cloudinary.com/v1_1/${cloud}/image/destroy`,
