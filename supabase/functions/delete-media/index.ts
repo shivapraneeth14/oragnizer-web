@@ -2,6 +2,7 @@ import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { cloudinaryPublicId } from "../_shared/deletion.ts"
+import { cloudinarySignature } from "../_shared/cloudinary-sign.ts"
 import { logError } from "../_shared/logger.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 
@@ -22,15 +23,10 @@ export async function cloudinaryDestroy(
   }
 
   const ts = Math.floor(Date.now() / 1000).toString()
-  const signatureInput = `public_id=${publicId}&timestamp=${ts}`
-  const encoder = new TextEncoder()
-  const key = await crypto.subtle.importKey(
-    "raw", encoder.encode(apiSecret),
-    { name: "HMAC", hash: "SHA-1" }, false, ["sign"],
+  const signature = await cloudinarySignature(
+    { public_id: publicId, timestamp: ts },
+    apiSecret,
   )
-  const sigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(signatureInput))
-  const signature = Array.from(new Uint8Array(sigBuf))
-    .map((b) => b.toString(16).padStart(2, "0")).join("")
 
   const res = await fetch(
     `https://api.cloudinary.com/v1_1/${cloud}/${resourceType}/destroy`,
