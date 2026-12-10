@@ -89,8 +89,6 @@ jobs:
           VITE_SUPABASE_PROJECT_REF_DEV: local
           VITE_SUPABASE_PROJECT_REF_PROD: prodref
           VITE_APP_ENV: test
-          VITE_CLOUDINARY_CLOUD_NAME: ci-synthetic-cloud
-          VITE_CLOUDINARY_UPLOAD_PRESET: ci-synthetic-preset
           VITE_APP_DEEPLINK_BASE: chigzo://
           VITE_APP_URL: http://localhost:3000
           VITE_PUBLIC_SITE_URL: http://localhost:3000

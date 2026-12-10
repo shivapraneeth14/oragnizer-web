@@ -25,6 +25,12 @@ Deno.test("BUG-001: cloudinaryPublicId extracts and normalizes Cloudinary public
     ),
     "chigzo/communities/banners/cover",
   )
+  assertEquals(
+    cloudinaryPublicId(
+      "https://res.cloudinary.com/demo/image/upload/v1612345678/chigzo/test/avatars/user_456.jpg",
+    ),
+    "chigzo/test/avatars/user_456",
+  )
   assertEquals(cloudinaryPublicId(nonCloudinary), null)
   assertEquals(cloudinaryPublicId(null), null)
 })

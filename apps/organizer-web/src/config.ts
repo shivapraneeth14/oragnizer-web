@@ -16,8 +16,6 @@ export const env = {
   supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
   supabaseProjectRefDev: (import.meta.env.VITE_SUPABASE_PROJECT_REF_DEV as string | undefined)?.trim() || undefined,
   supabaseProjectRefProd: (import.meta.env.VITE_SUPABASE_PROJECT_REF_PROD as string | undefined)?.trim() || undefined,
-  cloudinaryCloudName: import.meta.env.VITE_CLOUDINARY_CLOUD_NAME,
-  cloudinaryUploadPreset: import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET,
   appDeepLinkBase: import.meta.env.VITE_APP_DEEPLINK_BASE,
   appUrl: import.meta.env.VITE_APP_URL,
 } as const;
@@ -125,8 +123,6 @@ export interface OrganizerEnvInput {
   supabaseAnonKey?: string;
   supabaseProjectRefDev?: string;
   supabaseProjectRefProd?: string;
-  cloudinaryCloudName?: string;
-  cloudinaryUploadPreset?: string;
   appDeepLinkBase?: string;
   appUrl?: string;
 }
@@ -135,8 +131,6 @@ export function validateConfig(input: OrganizerEnvInput): { appEnv: AppEnvMode; 
   const missing = (Object.entries({
     supabaseUrl: input.supabaseUrl,
     supabaseAnonKey: input.supabaseAnonKey,
-    cloudinaryCloudName: input.cloudinaryCloudName,
-    cloudinaryUploadPreset: input.cloudinaryUploadPreset,
     appDeepLinkBase: input.appDeepLinkBase,
     appUrl: input.appUrl,
   }) as [EnvKey, string | undefined][])

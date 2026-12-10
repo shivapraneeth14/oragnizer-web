@@ -1,7 +1,5 @@
 import { env } from "../config"
-
-const cloudName = env.cloudinaryCloudName
-const uploadPreset = env.cloudinaryUploadPreset
+import { supabase } from "../supabase"
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10 MB
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"]
@@ -150,7 +148,8 @@ function isAbortError(err: unknown): boolean {
 /** Pull the most useful message out of a Cloudinary error response body. */
 function parseCloudinaryError(body: string): string {
   try {
-    const d = JSON.parse(body) as { error?: { message?: string } }
+    const d = JSON.parse(body) as { error?: { message?: string } | string }
+    if (typeof d?.error === "string") return d.error
     if (d?.error?.message) return d.error.message
   } catch {
     // non-JSON body — fall through
@@ -158,7 +157,50 @@ function parseCloudinaryError(body: string): string {
   return "Upload failed"
 }
 
-function uploadFile(
+interface UploadSignature {
+  cloudName: string
+  apiKey: string
+  uploadPreset: string
+  folder: string
+  resourceType: "image" | "video"
+  timestamp: string
+  signature: string
+}
+
+/**
+ * Ask the authenticated Supabase function for a signed upload. The server
+ * chooses the folder root (TEST: chigzo/test, PROD: chigzo) and holds the
+ * Cloudinary API secret, so the client never sees it.
+ */
+async function fetchUploadSignature(
+  purpose: string,
+  resourceType: "image" | "video",
+  signal?: AbortSignal,
+): Promise<UploadSignature> {
+  const { data, error } = await supabase.auth.getSession()
+  if (error || !data.session) {
+    throw new Error("Please sign in again before uploading.")
+  }
+  const response = await fetch(
+    `${env.supabaseUrl}/functions/v1/create-upload-signature`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${data.session.access_token}`,
+        apikey: env.supabaseAnonKey,
+      },
+      body: JSON.stringify({ purpose, resourceType }),
+      signal,
+    },
+  )
+  if (!response.ok) {
+    throw new Error(parseCloudinaryError(await response.text()))
+  }
+  return (await response.json()) as UploadSignature
+}
+
+async function uploadFile(
   file: File,
   resourceType: "image" | "video",
   timeoutMs: number,
@@ -166,21 +208,29 @@ function uploadFile(
   signal?: AbortSignal,
   extraParams: Record<string, string> = {},
 ): Promise<UploadResult> {
+  if (signal?.aborted) throw new Error(UPLOAD_CANCELLED)
+
+  const requestedFolder = folderParams(extraParams.folder).folder
+  if (!requestedFolder) throw new Error("Upload folder is required.")
+  // Production constants are `chigzo/<purpose>`; the server applies the
+  // environment root so the client cannot choose where the asset lands.
+  const purpose = requestedFolder.replace(/^chigzo\//, "")
+  const signed = await fetchUploadSignature(purpose, resourceType, signal)
+
   const formData = new FormData()
   formData.append("file", file)
-  formData.append("upload_preset", uploadPreset)
-  formData.append("cloud_name", cloudName)
-  for (const [key, value] of Object.entries(extraParams)) {
-    formData.append(key, value)
-  }
+  formData.append("api_key", signed.apiKey)
+  formData.append("timestamp", signed.timestamp)
+  formData.append("signature", signed.signature)
+  formData.append("folder", signed.folder)
+  formData.append("upload_preset", signed.uploadPreset)
 
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error(UPLOAD_CANCELLED))
-      return
-    }
     const xhr = new XMLHttpRequest()
-    xhr.open("POST", `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/upload`)
+    xhr.open(
+      "POST",
+      `https://api.cloudinary.com/v1_1/${signed.cloudName}/${signed.resourceType}/upload`,
+    )
     xhr.timeout = timeoutMs
     const onAbort = () => {
       xhr.abort()

@@ -6,8 +6,6 @@ const base = {
   supabaseAnonKey: "anon-key",
   supabaseProjectRefDev: "devref",
   supabaseProjectRefProd: "prodref",
-  cloudinaryCloudName: "cloud",
-  cloudinaryUploadPreset: "preset",
   appDeepLinkBase: "chigzo://",
   appUrl: "https://organizer.example.com",
 };
@@ -15,7 +13,7 @@ const base = {
 describe("organizer-web env config", () => {
   it("fails when required config is missing", () => {
     expect(() => validateConfig({ ...base, supabaseUrl: "" })).toThrow(EnvConfigError);
-    expect(() => validateConfig({ ...base, cloudinaryCloudName: undefined })).toThrow(/Missing required/);
+    expect(() => validateConfig({ ...base, supabaseAnonKey: undefined })).toThrow(/Missing required/);
   });
 
   it("fails on malformed urls/deeplink", () => {
