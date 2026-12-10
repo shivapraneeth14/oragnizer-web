@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Wait for and verify commit-specific CI completion (all 7 jobs)
+      - name: Wait for and verify commit-specific CI completion (all 6 jobs)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -25,7 +25,7 @@ jobs:
           # 1. Wait for CI workflow run to be registered (up to 60s)
           RUN_ID=""
           for i in $(seq 1 12); do
-            RUN_JSON=$(gh run list --workflow=ci.yml --branch=dev --commit="${{ github.sha }}" --json databaseId,status,conclusion,url,event,headBranch,headSha,workflowName --limit 1 --jq '.[0]')
+            RUN_JSON=$(gh run list --workflow=ci.yml --branch=dev --commit="${{ github.sha }}" --event push --json databaseId,status,conclusion,url,event,headBranch,headSha,workflowName --limit 1 --jq '.[0]')
             if [ -n "$RUN_JSON" ] && [ "$RUN_JSON" != "null" ]; then
               RUN_ID=$(echo "$RUN_JSON" | jq -r .databaseId)
               break
@@ -44,6 +44,7 @@ jobs:
           BRANCH=$(echo "$RUN_JSON" | jq -r .headBranch)
           HEAD_SHA=$(echo "$RUN_JSON" | jq -r .headSha)
           WORKFLOW_NAME=$(echo "$RUN_JSON" | jq -r .workflowName)
+          CI_EVENT=$(echo "$RUN_JSON" | jq -r .event)
 
           echo "Found CI Run ID: $RUN_ID ($URL)"
           echo "Workflow: $WORKFLOW_NAME | Branch: $BRANCH | Head SHA: $HEAD_SHA"
@@ -56,6 +57,11 @@ jobs:
 
           if [ "$BRANCH" != "dev" ]; then
             echo "Error: CI run was executed for branch '$BRANCH', expected 'dev'."
+            exit 1
+          fi
+
+          if [ "$CI_EVENT" != "push" ]; then
+            echo "Error: CI run event '$CI_EVENT' does not match required 'push'."
             exit 1
           fi
 
@@ -89,8 +95,8 @@ jobs:
             exit 1
           fi
 
-          # 5. Verify all 7 individual required CI jobs are represented and successful
-          echo "Verifying all 7 required jobs in CI run $RUN_ID..."
+          # 5. Verify all 6 individual required CI jobs are represented and successful
+          echo "Verifying all 8 required jobs in CI run $RUN_ID..."
           JOBS_JSON=$(gh run view "$RUN_ID" --json jobs --jq '.jobs')
 
           REQUIRED_JOBS=(
@@ -100,6 +106,7 @@ jobs:
             "Web automated tests"
             "Vite build"
             "Supabase migration lint"
+            "actionlint + shellcheck"
             "Secret detection"
           )
 
@@ -116,14 +123,16 @@ jobs:
             echo "  [OK] $job: $JOB_CONCLUSION"
           done
 
-          echo "Dev CI verification passed successfully: all 7 jobs completed with success."
+          echo "Dev CI verification passed successfully: all 8 jobs completed with success."
 
   deploy:
     name: Deploy to Test Supabase
     needs: [verify-ci]
     uses: ./.github/workflows/deploy-supabase.yml
     with:
-      project-ref: ofvfasdgdwkehdcjugnf
+      target_env: test
+    # Pass protected environment-only deployment credentials by name (no inherit, no repo-level fallback).
+    # The reusable deploy job binds `environment` and receives these env-scoped secrets.
     secrets:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD_TEST }}
+      SUPABASE_DEPLOY_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_ACCESS_TOKEN }}
+      SUPABASE_DEPLOY_DB_PASSWORD: ${{ secrets.SUPABASE_DEPLOY_DB_PASSWORD }}

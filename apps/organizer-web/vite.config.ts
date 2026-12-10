@@ -10,10 +10,11 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     env: {
+      VITE_APP_ENV: "test",
       VITE_SUPABASE_URL: "http://127.0.0.1:54321",
       VITE_SUPABASE_ANON_KEY: "mock-anon-key",
-      VITE_CLOUDINARY_CLOUD_NAME: "test-cloud",
-      VITE_CLOUDINARY_UPLOAD_PRESET: "test-preset",
+      VITE_SUPABASE_PROJECT_REF_DEV: "local",
+      VITE_SUPABASE_PROJECT_REF_PROD: "prodref",
       VITE_APP_DEEPLINK_BASE: "chigzo://",
       VITE_APP_URL: "http://localhost:3000",
     },

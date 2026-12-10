@@ -66,6 +66,7 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   "switch-active-beneficiary": { maxRequests: 10, windowSeconds: 600, action: "switch_active_beneficiary" },
   "get-wallet-statement": { maxRequests: 30, windowSeconds: 60, action: "get_wallet_statement" },
   "delete-media": { maxRequests: 20, windowSeconds: 300, action: "delete_media" },
+  "create-upload-signature": { maxRequests: 30, windowSeconds: 60, action: "create_upload_signature" },
 }
 
 export async function checkRateLimit(

@@ -1,0 +1,17 @@
+{
+  "comment": "TRUSTED environment-to-project mapping. Public identifiers only (not secrets). Callers must NOT override; deployment uses this trusted map keyed by target_env.",
+  "test": {
+    "target_env": "test",
+    "supabase_project_ref": "ofvfasdgdwkehdcjugnf",
+    "app_env": "test",
+    "razorpay_mode": "test",
+    "github_environment": "test"
+  },
+  "production": {
+    "target_env": "production",
+    "supabase_project_ref": "vdxspyumkvwawmqwfkzr",
+    "app_env": "production",
+    "razorpay_mode": "live",
+    "github_environment": "production"
+  }
+}

@@ -14,7 +14,9 @@ Never introduce environment-specific defaults or hardcoded configuration into so
 |---|---|---|
 | Supabase URL | `https://ofvfasdgdwkehdcjugnf.supabase.co` | `https://vdxspyumkvwawmqwfkzr.supabase.co` |
 | Supabase anon key | `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9mdmZhc2RnZHdrZWhkY2p1Z25mIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU1OTkxNDcsImV4cCI6MjEwMTE3NTE0N30.oaxiWOFClGzO1WqBihmLoZV69soVpfMv6gtUMnMakxY` | `sb_publishable_phag39UwA63y44O1703IkA_Ky6ebjwV` |
-| Cloudinary cloud / preset | `djz0pypu1` / `cluvo_preset` | `djz0pypu1` / `cluvo_preset` |
+| Cloudinary cloud / preset | `djz0pypu1` / `chigzo_test_preset` (signed) | `djz0pypu1` / `cluvo_preset` (switch to Signed for PROD) |
+| Cloudinary root folder | `chigzo/test` | `chigzo` |
+| Cloudinary API key / secret | same one pair (Supabase secrets only, never Vercel/client) | same one pair |
 | Razorpay | `rzp_test_*` (secrets) | `rzp_live_*` (secrets) |
 | Cashfree | sandbox (secrets) | production (secrets) |
 | Vercel deploy | dev preview / `cluvo-git-dev-shiva-praneeths-projects.vercel.app` | `cluvo-nu.vercel.app` |
@@ -67,9 +69,7 @@ instead of the admin dashboard (same for `/reset-password` links).
 | Variable | Purpose |
 |---|---|
 | `VITE_SUPABASE_URL` | Supabase REST/graphql endpoint |
-| `VITE_SUPABASE_ANON_KEY` | Supabase anon/publishable key |
-| `VITE_CLOUDINARY_CLOUD_NAME` | Cloudinary upload |
-| `VITE_CLOUDINARY_UPLOAD_PRESET` | Cloudinary unsigned upload preset |
+| `VITE_SUPABASE_ANON_KEY` | Supabase anon/publishable key (also used to call the signing function) |
 | `VITE_APP_DEEPLINK_BASE` | Mobile deep link base for share links (`chigzo://`) |
 | `VITE_APP_URL` | Web share base URL |
 
@@ -82,7 +82,23 @@ instead of the admin dashboard (same for `/reset-password` links).
 
 ### Edge functions — per-project Supabase secrets (missing ⇒ fail fast)
 
-`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_PUBLIC_KEY` (optional), `CASHFREE_WEBHOOK_SECRET`, `CASHFREE_ENV` (`sandbox`|`production` — selects Cashfree base URL), `ADMIN_EMAIL`, `ADMIN_PASSWORD` (optional), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SENDER_EMAIL` (Gmail SMTP for the password-reset OTP + confirmation emails — see below). `SUPABASE_ACCESS_TOKEN` / `SUPABASE_DB_PASSWORD_*` are CI/deploy-only secrets, never used at runtime.
+`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_ROOT_FOLDER` (`chigzo/test` in TEST, `chigzo` in PROD), `CLOUDINARY_UPLOAD_PRESET` (`chigzo_test_preset` in TEST, `cluvo_preset` in PROD), `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_PUBLIC_KEY` (optional), `CASHFREE_WEBHOOK_SECRET`, `CASHFREE_ENV` (`sandbox`|`production` — selects Cashfree base URL), `ADMIN_EMAIL`, `ADMIN_PASSWORD` (optional), `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SENDER_EMAIL` (Gmail SMTP for the password-reset OTP + confirmation emails — see below). `SUPABASE_ACCESS_TOKEN` / `SUPABASE_DB_PASSWORD_*` are CI/deploy-only secrets, never used at runtime.
+
+### Signed Cloudinary uploads (`create-upload-signature`)
+
+All three apps upload images/videos through the authenticated Edge Function
+`supabase/functions/create-upload-signature/index.ts`. The client sends only a
+logical purpose (e.g. `avatars`) and a resource type; the function signs
+`folder`, `timestamp` and `upload_preset` with `CLOUDINARY_API_SECRET` and
+returns the fields the client needs to POST directly to Cloudinary. The API
+secret is **never** present in browser/mobile code or Vercel.
+
+- TEST: root folder `chigzo/test`, preset `chigzo_test_preset` (Signed).
+- PROD: root folder `chigzo`, preset `cluvo_preset` (switch this preset to
+  Signed in the Cloudinary dashboard before using the PROD flow).
+- The same Cloudinary account/API key pair is used in both environments.
+- `delete-media` / `purge-deleted-accounts` already parse folder-prefixed
+  public IDs, so `chigzo/test/...` assets can be cleaned up.
 
 ### Password reset OTP edge functions (`forgot-password`, `verify-otp`, `change-password`)
 
