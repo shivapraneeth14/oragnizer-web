@@ -7,6 +7,8 @@ Deno.test("isOriginAllowed recognizes exact matches in default allowlist", () =>
   assert(isOriginAllowed("https://admin.cluvo.app", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("https://chigzo.com", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("https://www.chigzo.com", DEFAULT_ALLOWED_ORIGINS))
+  assert(isOriginAllowed("https://organizer.chigzo.com", DEFAULT_ALLOWED_ORIGINS))
+  assert(isOriginAllowed("https://admin.chigzo.com", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("https://cluvo-org.vercel.app", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("http://localhost:5173", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("http://localhost:3000", DEFAULT_ALLOWED_ORIGINS))
@@ -18,6 +20,8 @@ Deno.test("isOriginAllowed rejects untrusted origins", () => {
   assert(!isOriginAllowed("https://cluvo-org.vercel.app.evil.com", DEFAULT_ALLOWED_ORIGINS))
   assert(!isOriginAllowed("https://chigzo.com.evil.com", DEFAULT_ALLOWED_ORIGINS))
   assert(!isOriginAllowed("https://notchigzo.com", DEFAULT_ALLOWED_ORIGINS))
+  assert(!isOriginAllowed("https://evil-chigzo.com", DEFAULT_ALLOWED_ORIGINS))
+  assert(!isOriginAllowed("https://organizer.chigzo.com.evil.com", DEFAULT_ALLOWED_ORIGINS))
   assert(!isOriginAllowed("http://localhost:9999", DEFAULT_ALLOWED_ORIGINS))
 })
 
@@ -50,6 +54,14 @@ Deno.test("getCorsHeaders echoes chigzo.com attendee origin", () => {
   })
   const headers = getCorsHeaders(req)
   assertEquals(headers["Access-Control-Allow-Origin"], "https://chigzo.com")
+})
+
+Deno.test("getCorsHeaders echoes organizer.chigzo.com origin", () => {
+  const req = new Request("https://api.example.com", {
+    headers: { origin: "https://organizer.chigzo.com" },
+  })
+  const headers = getCorsHeaders(req)
+  assertEquals(headers["Access-Control-Allow-Origin"], "https://organizer.chigzo.com")
 })
 
 Deno.test("getCorsHeaders echoes localhost dev origin for local testing", () => {
