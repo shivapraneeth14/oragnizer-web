@@ -5,6 +5,8 @@ export const DEFAULT_ALLOWED_ORIGINS = [
   "https://www.cluvo.app",
   "https://org.cluvo.app",
   "https://admin.cluvo.app",
+  "https://chigzo.com",
+  "https://www.chigzo.com",
   "https://cluvo-org.vercel.app",
   "http://localhost:3000",
   "http://localhost:5173",
