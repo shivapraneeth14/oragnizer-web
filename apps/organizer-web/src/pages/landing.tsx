@@ -1,13 +1,16 @@
-import { useState, useEffect, useRef } from "react"
+import { lazy, Suspense, useState, useEffect, useRef } from "react"
 import { Link } from "react-router-dom"
 import { BrandLogo } from "ui"
 import { supabase } from "../supabase"
 import { useAuth } from "../auth-context"
 import EmailFirst from "../components/email-first"
-import NewUserFlow from "../components/new-user-flow"
 import OrganizerConsentGate from "../components/organizer-consent-gate"
 import WaitingForApproval, { type CommunityApplicationData } from "../components/waiting-for-approval"
 import type { CommunityData } from "../components/community-details-form"
+import { takePostLoginPath } from "../lib/post-login"
+import { SectionLoader } from "../components/loaders"
+
+const NewUserFlow = lazy(() => import("../components/new-user-flow"))
 
 type Flow = "auth" | "new" | "consent" | "waiting_approval"
 
@@ -134,7 +137,7 @@ export default function LandingPage() {
         }
         if (runId !== runIdRef.current) return
         if (upToDate) {
-          window.location.href = "/dashboard"
+          window.location.href = takePostLoginPath()
           return
         }
         setFlow("consent")
@@ -170,7 +173,7 @@ export default function LandingPage() {
 
   if (checkingSession) {
     return (
-      <div className="flex h-screen items-center justify-center bg-cluvo-primary">
+      <div className="flex h-dvh items-center justify-center bg-cluvo-primary">
         <svg className="h-8 w-8 animate-spin text-white" viewBox="0 0 24 24" fill="none">
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -180,58 +183,92 @@ export default function LandingPage() {
   }
 
   return (
-    <div className="bg-cluvo-primary">
-      <div className="flex min-h-screen flex-col md:flex-row">
-        <div className="hidden md:flex md:w-[58%] items-center justify-center">
-          <div className="flex flex-col items-start">
-            <BrandLogo variant="light" height={112} />
-            <p className="mt-6 text-lg font-light tracking-wider text-white/70">
+    <div className="min-h-dvh bg-neutral-50">
+      <div className="flex min-h-dvh flex-col lg:flex-row">
+        <div className={`relative hidden overflow-hidden bg-cluvo-primary p-14 lg:w-[54%] lg:flex-col lg:justify-between ${flow === "auth" ? "lg:flex" : ""}`}>
+          <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-white/5" />
+          <div className="pointer-events-none absolute -bottom-32 -left-16 h-96 w-96 rounded-full bg-cluvo-secondary/30 blur-2xl" />
+
+          <div className="relative">
+            <BrandLogo variant="light" height={28} />
+            <p className="mt-2 text-[11px] font-medium tracking-[0.08em] text-white/70">
               Connecting communities
             </p>
           </div>
+
+          <div className="relative max-w-lg">
+            <span className="chigzo-eyebrow text-white/70">Made for organizers</span>
+            <h1 className="mt-6 font-display text-[42px] font-bold leading-[1.08] tracking-[-0.045em] text-white xl:text-[54px]">
+              Bring your community together.
+            </h1>
+            <p className="mt-5 max-w-md text-sm leading-relaxed text-white/60">
+              One calm home for your events, members, media, and payouts. Built for the people who bring people together.
+            </p>
+
+            <div className="mt-9 flex flex-wrap items-center gap-x-8 gap-y-3 text-xs font-medium text-white/55">
+              <span className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#c97858]" />
+                Events &amp; ticketing
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#c97858]" />
+                Members &amp; media
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#c97858]" />
+                Payouts &amp; check-in
+              </span>
+            </div>
+          </div>
+
+          <p className="relative text-xs text-white/70">
+            Made for the people who bring people together.
+          </p>
         </div>
 
-        <div className="flex w-full md:w-[42%]">
-          <div className="w-full bg-white shadow-2xl md:rounded-l-[140px] md:min-h-screen flex flex-col">
+        <div className="flex w-full flex-1 items-center justify-center px-5 py-10 sm:px-10 lg:min-h-dvh">
+          <div className={`w-full ${flow === "auth" ? "max-w-md" : "max-w-2xl"}`}>
+            <div className={`mb-8 flex flex-col items-center text-center ${flow === "auth" ? "lg:hidden" : ""}`}>
+              <BrandLogo height={34} />
+              <p className="mt-2 text-[11px] font-medium tracking-[0.08em] text-neutral-500">Connecting communities</p>
+            </div>
+
             {user && (
-              <div className="flex items-center justify-end gap-3 px-6 pt-4">
-                <span className="text-xs text-neutral-400">Signed in as {user.email}</span>
+              <div className="mb-4 flex items-center justify-end gap-3 px-1">
+                <span className="truncate text-xs text-neutral-500">Signed in as {user.email}</span>
                 <button
                   type="button"
                   onClick={() => { signOut(); setFlow("auth") }}
-                  className="text-xs text-neutral-400 transition hover:text-neutral-600"
+                  className="text-xs text-neutral-500 transition hover:text-cluvo-primary"
                 >
                   Sign out
                 </button>
               </div>
             )}
-            <div className="flex-1 flex items-center justify-center px-6 py-12 md:px-14">
-              <div className="w-full max-w-sm mx-auto">
-                <div className="mb-8 flex flex-col items-center text-center md:hidden">
-                  <BrandLogo height={40} />
-                  <p className="mt-3 text-sm font-light tracking-wider text-neutral-500">Connecting communities</p>
-                </div>
 
+            <div className="chigzo-card chigzo-card-shadow p-6 sm:p-8">
                 {flow === "auth" && <EmailFirst />}
                 {flow === "new" && (
-                  <NewUserFlow
-                    onBack={() => setFlow("auth")}
-                    initialData={reapplyData}
-                    onSubmitted={async () => {
-                      if (!userId) return
-                      const { data: app } = await supabase
-                        .from("community_applications")
-                        .select("*")
-                        .eq("user_id", userId)
-                        .order("created_at", { ascending: false })
-                        .limit(1)
-                        .maybeSingle()
-                      if (app) {
-                        setExistingApplication(app as CommunityApplicationData)
-                        setFlow("waiting_approval")
-                      }
-                    }}
-                  />
+                  <Suspense fallback={<SectionLoader label="Preparing your community form..." />}>
+                    <NewUserFlow
+                      onBack={() => setFlow("auth")}
+                      initialData={reapplyData}
+                      onSubmitted={async () => {
+                        if (!userId) return
+                        const { data: app } = await supabase
+                          .from("community_applications")
+                          .select("*")
+                          .eq("user_id", userId)
+                          .order("created_at", { ascending: false })
+                          .limit(1)
+                          .maybeSingle()
+                        if (app) {
+                          setExistingApplication(app as CommunityApplicationData)
+                          setFlow("waiting_approval")
+                        }
+                      }}
+                    />
+                  </Suspense>
                 )}
                 {flow === "waiting_approval" && existingApplication && (
                   <WaitingForApproval
@@ -265,7 +302,7 @@ export default function LandingPage() {
                         supabase.from("community_applications").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
                       ])
                       if (commRes.data && commRes.data.length > 0) {
-                        window.location.href = "/dashboard"
+                        window.location.href = takePostLoginPath()
                       } else if (appRes.data) {
                         setExistingApplication(appRes.data as CommunityApplicationData)
                       }
@@ -275,7 +312,6 @@ export default function LandingPage() {
                 {flow === "consent" && (
                   <OrganizerConsentGate onBack={() => setFlow("auth")} />
                 )}
-              </div>
             </div>
           </div>
         </div>
@@ -289,17 +325,17 @@ export default function LandingPage() {
 
 function LegalFooter() {
   return (
-    <div className="border-t border-white/15 bg-cluvo-primary-dark px-6 py-6">
-      <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 text-sm text-white/70 sm:flex-row">
+    <div className="border-t border-neutral-200 bg-neutral-50 px-6 pt-8 pb-[calc(2rem_+_env(safe-area-inset-bottom))]">
+      <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 text-[13px] text-neutral-500 sm:flex-row">
         <span>&copy; {new Date().getFullYear()} chigzo</span>
         <div className="flex items-center gap-6">
-          <Link to="/privacy" className="transition hover:text-white">
+          <Link to="/privacy" className="transition hover:text-cluvo-primary">
             Privacy Policy
           </Link>
-          <Link to="/terms" className="transition hover:text-white">
+          <Link to="/terms" className="transition hover:text-cluvo-primary">
             Terms
           </Link>
-          <a href="mailto:chigzo.app@gmail.com" className="transition hover:text-white">
+          <a href="mailto:chigzo.app@gmail.com" className="transition hover:text-cluvo-primary">
             Contact
           </a>
         </div>
@@ -310,24 +346,27 @@ function LegalFooter() {
 
 function FeaturesSection() {
   return (
-    <div className="bg-white py-24 px-6">
+    <div className="border-t border-neutral-200 bg-white px-6 py-20 sm:py-24">
       <div className="mx-auto max-w-6xl">
-        <div className="text-center">
-          <h2 className="text-3xl font-bold text-neutral-900">Everything you need to run a community</h2>
-          <p className="mt-4 text-lg text-neutral-500">
+        <div className="max-w-2xl">
+          <span className="chigzo-eyebrow">Everything in sync</span>
+          <h2 className="mt-4 font-display text-3xl font-bold tracking-[-0.045em] text-cluvo-primary sm:text-4xl">
+            Everything you need to run a community
+          </h2>
+          <p className="mt-4 text-base leading-relaxed text-neutral-500">
             From events to payments, chigzo has you covered.
           </p>
         </div>
-        <div className="mt-16 grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {features.map((f) => (
-            <div key={f.title} className="rounded-xl border border-neutral-200 bg-white p-6 shadow-soft transition hover:shadow-medium">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-cluvo-primary/10">
-                <svg className="h-6 w-6 text-cluvo-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+            <div key={f.title} className="chigzo-card p-6 transition hover:border-neutral-300 hover:shadow-[var(--shadow-soft)]">
+              <div className="chigzo-icon-tile">
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
                   <path strokeLinecap="round" strokeLinejoin="round" d={f.svg} />
                 </svg>
               </div>
-              <h3 className="mt-4 text-lg font-semibold text-neutral-900">{f.title}</h3>
-              <p className="mt-2 text-sm text-neutral-500">{f.desc}</p>
+              <h3 className="mt-5 font-display text-base font-bold text-neutral-800">{f.title}</h3>
+              <p className="mt-2 text-[13px] leading-relaxed text-neutral-500">{f.desc}</p>
             </div>
           ))}
         </div>

@@ -36,12 +36,12 @@ export default function Privacy() {
 
   return (
     <div>
-      <h3 className="text-xl font-semibold text-neutral-900">Privacy & Legal</h3>
+      <h3 className="font-display text-[22px] font-bold tracking-[-0.045em] text-cluvo-primary">Privacy & Legal</h3>
       <p className="mt-1 text-sm text-neutral-500">
         Read our policies and manage your account.
       </p>
 
-      <div className="mt-5 divide-y divide-neutral-200 rounded-xl border border-neutral-200 bg-white">
+      <div className="mt-5 divide-y divide-neutral-200 chigzo-card">
         {rows.map((row) => (
           <button
             key={row.id}

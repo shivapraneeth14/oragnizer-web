@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { supabase } from "../../supabase"
 import type { Event } from "shared"
+import Dialog from "../dialog"
 
 interface Props {
   event: Event
@@ -81,10 +82,10 @@ export default function CancellationProgressModal({
   const isReview = job?.status === "requires_manual_review"
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 shadow-xl sm:p-6">
+    <Dialog onClose={onClose} labelledBy="cancellation-progress-title" backdrop="dim">
+      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-5 shadow-[var(--shadow-strong)] sm:p-6">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-neutral-900">
+          <h3 id="cancellation-progress-title" className="font-display text-lg font-bold tracking-[-0.03em] text-cluvo-primary">
             {isFinished ? "Event Cancelled" : isReview ? "Action Required" : "Cancelling Event..."}
           </h3>
           <span
@@ -123,7 +124,7 @@ export default function CancellationProgressModal({
           <div className="rounded-lg bg-neutral-50 p-3">
             <span className="text-xs text-neutral-500">Processed</span>
             <p className="text-base font-semibold text-neutral-900">
-              {succeeded} <span className="text-xs font-normal text-neutral-400">/ {total}</span>
+              {succeeded} <span className="text-xs font-normal text-neutral-500">/ {total}</span>
             </p>
           </div>
           <div className="rounded-lg bg-neutral-50 p-3">
@@ -161,14 +162,15 @@ export default function CancellationProgressModal({
 
         <div className="mt-5 flex justify-end">
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+            className="chigzo-btn chigzo-btn-primary"
           >
             {isFinished ? "Done" : "Close"}
           </button>
         </div>
       </div>
-    </div>
+    </Dialog>
   )
 }
 

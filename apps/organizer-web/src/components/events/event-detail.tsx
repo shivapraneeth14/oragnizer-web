@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback, useRef, type ReactNode } from "react"
 import { supabase } from "../../supabase"
 import { copyText } from "../../lib/clipboard"
+import { cloudinaryImageUrl } from "../../lib/cloudinary"
 import { shareBase, isMobileDevice } from "../../lib/share"
 import { fetchOrganizerContacts, type OrgContact } from "../../lib/organizer-contacts"
 import {
@@ -105,6 +106,22 @@ function formatTimeAgo(dateStr: string) {
 
 export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckIn }: Props) {
   const [activeTab, setActiveTab] = useState<"registrations" | "discussion">("registrations")
+  const registrationsTabRef = useRef<HTMLButtonElement>(null)
+  const discussionTabRef = useRef<HTMLButtonElement>(null)
+
+  const handleTabKeyDown = (event: React.KeyboardEvent) => {
+    const keys = ["ArrowLeft", "ArrowRight", "Home", "End"]
+    if (!keys.includes(event.key)) return
+    event.preventDefault()
+
+    let next: "registrations" | "discussion" = activeTab
+    if (event.key === "Home") next = "registrations"
+    else if (event.key === "End") next = "discussion"
+    else next = activeTab === "registrations" ? "discussion" : "registrations"
+
+    setActiveTab(next)
+    ;(next === "registrations" ? registrationsTabRef : discussionTabRef).current?.focus()
+  }
   const [registrations, setRegistrations] = useState<RegistrationWithDetails[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -141,6 +158,17 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
       if (session) setCurrentUserId(session.user.id)
     })
   }, [])
+
+  useEffect(() => {
+    if (!showShareOptions && !menuForId) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      setShowShareOptions(false)
+      setMenuForId(null)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [showShareOptions, menuForId])
 
   useEffect(() => {
     if (!currentUserId || !event.community_id) return
@@ -503,262 +531,329 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
         Back to Events
       </button>
 
-      <div className="mx-auto max-w-3xl">
+      <div>
         {event.image_url && (
-          <div className="overflow-hidden rounded-xl">
-            <img src={event.image_url} alt="" className="h-56 w-full object-cover" />
+          <img
+            src={cloudinaryImageUrl(event.image_url, { width: 1400 })}
+            alt=""
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
+            className="h-[220px] w-full rounded-[13px] object-cover object-[center_48%] sm:h-[258px]"
+          />
+        )}
+
+        <div className="mt-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <h1 className="min-w-0 font-display text-[26px] font-extrabold leading-tight tracking-[-0.045em] text-cluvo-primary sm:text-[30px]">
+            {event.title}
+          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            {canEditEvent(event) && (
+              <button
+                onClick={onEdit}
+                className="chigzo-btn chigzo-btn-outline chigzo-btn-sm"
+              >
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                </svg>
+                Edit
+              </button>
+            )}
+            {canCancelEvent(event) && (
+              <button
+                onClick={onCancel}
+                className="chigzo-btn chigzo-btn-outline chigzo-btn-sm"
+              >
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <circle cx="12" cy="12" r="10" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m15 9-6 6m0-6 6 6" />
+                </svg>
+                Cancel
+              </button>
+            )}
+            {!isEventClosed(event) && event.status !== "cancelled" && event.status !== "cancelling" && onCheckIn && (
+              <button
+                onClick={onCheckIn}
+                className="chigzo-btn chigzo-btn-primary chigzo-btn-sm"
+              >
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10" />
+                </svg>
+                Check In
+              </button>
+            )}
+            <div className="relative">
+              <button
+                aria-haspopup="menu"
+                aria-expanded={showShareOptions}
+                onClick={async () => {
+                  const url = `${shareBase()}events/${event.id}`;
+                  if (navigator.share && isMobileDevice()) {
+                    try {
+                      await navigator.share({ title: `Check out ${event.title} on chigzo`, url });
+                    } catch {
+                      // user cancelled — do nothing
+                    }
+                  } else {
+                    setShowShareOptions(!showShareOptions);
+                  }
+                }}
+                className={`chigzo-btn chigzo-btn-sm ${shareCopied ? "chigzo-btn-primary" : "chigzo-btn-outline"}`}
+              >
+                {shareCopied ? (
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                    <circle cx="18" cy="5" r="3" />
+                    <circle cx="6" cy="12" r="3" />
+                    <circle cx="18" cy="19" r="3" />
+                    <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" />
+                    <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" />
+                  </svg>
+                )}
+                {shareCopied ? 'Copied!' : 'Share'}
+              </button>
+
+              {showShareOptions && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setShowShareOptions(false)} />
+                  <div className="absolute right-0 top-full z-50 mt-2 w-48 chigzo-card shadow-lg" role="menu" aria-label="Share event">
+                    <div className="p-1.5" role="none">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          const text = encodeURIComponent(`Check out ${event.title} on chigzo!\n${shareBase()}events/${event.id}`);
+                          window.open(`https://wa.me/?text=${text}`, '_blank');
+                          setShowShareOptions(false);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-neutral-700 hover:bg-neutral-100"
+                      >
+                        <svg className="h-5 w-5 text-green-500" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
+                        WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          window.location.href = `mailto:?subject=${encodeURIComponent(`Check out ${event.title} on chigzo`)}&body=${encodeURIComponent(`${shareBase()}events/${event.id}`)}`;
+                          setShowShareOptions(false);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-neutral-700 hover:bg-neutral-100"
+                      >
+                        <svg className="h-5 w-5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                        </svg>
+                        Email
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={async () => {
+                          const ok = await copyText(`${shareBase()}events/${event.id}`);
+                          if (!ok) return;
+                          setShareCopied(true);
+                          setShowShareOptions(false);
+                          setTimeout(() => setShareCopied(false), 2000);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-neutral-700 hover:bg-neutral-100"
+                      >
+                        <svg className="h-5 w-5 text-neutral-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                        </svg>
+                        Copy Link
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {isEventClosed(event) && (
+          <div className="mt-6 flex items-center gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-600">
+            <svg className="h-4 w-4 shrink-0 text-neutral-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+            <span>This event has concluded and is closed. It is in read-only mode — attendees, registrations, and ticket revenues remain viewable.</span>
           </div>
         )}
 
-        <div className="mt-6 space-y-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <h2 className="text-2xl font-bold text-neutral-900">{event.title}</h2>
-              {event.description && (() => {
-                const sections = event.description!.split(/\n(?=## )/)
-                const parsed = sections.map(s => {
-                  const match = s.match(/^## (.+?)\n([\s\S]*)$/)
-                  return match ? { title: match[1], content: match[2] } : null
-                }).filter(Boolean) as { title: string; content: string }[]
-                if (parsed.length === 0) {
-                  return <p className="mt-2 text-sm text-neutral-600">{event.description}</p>
-                }
-                if (parsed.length === 1) {
-                  return (
-                    <div className="mt-2">
-                      <h4 className="text-sm font-semibold text-neutral-800">{parsed[0].title}</h4>
-                      <p className="mt-1 text-sm text-neutral-600 whitespace-pre-line">{parsed[0].content}</p>
-                    </div>
-                  )
-                }
-                const section = parsed[descTabIndex] ?? parsed[0]
-                return (
-                  <div className="mt-2">
-                    <div className="flex flex-wrap gap-4 border-b border-neutral-200 mb-3">
-                      {parsed.map((s, i) => (
-                        <button
-                          key={s.title}
-                          onClick={() => setDescTabIndex(i)}
-                          className={`pb-1 text-xs font-medium border-b-2 transition-colors ${
-                            descTabIndex === i
-                              ? "border-blue-600 text-blue-600"
-                              : "border-transparent text-neutral-400 hover:text-neutral-600"
-                          }`}
-                        >
-                          {s.title}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-sm text-neutral-600 whitespace-pre-line">{section.content}</p>
-                  </div>
-                )
-              })()}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {canEditEvent(event) && (
-                <button
-                  onClick={onEdit}
-                  className="flex items-center gap-1.5 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 transition-colors"
-                >
-                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                  </svg>
-                  Edit
-                </button>
-              )}
-              {canCancelEvent(event) && (
-                <button
-                  onClick={onCancel}
-                  className="flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-100 transition-colors"
-                >
-                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
-                  Cancel
-                </button>
-              )}
-              {!isEventClosed(event) && event.status !== "cancelled" && event.status !== "cancelling" && onCheckIn && (
-                <button
-                  onClick={onCheckIn}
-                  className="flex items-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-100 transition-colors"
-                >
-                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
-                  </svg>
-                  Check In
-                </button>
-              )}
-              <div className="relative">
-                <button
-                  onClick={async () => {
-                    const url = `${shareBase()}events/${event.id}`;
-                    if (navigator.share && isMobileDevice()) {
-                      try {
-                        await navigator.share({ title: `Check out ${event.title} on chigzo`, url });
-                      } catch {
-                        // user cancelled — do nothing
-                      }
-                    } else {
-                      setShowShareOptions(!showShareOptions);
-                    }
-                  }}
-                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                    shareCopied
-                      ? "border-green-600 bg-green-600 text-white"
-                      : "border-neutral-300 text-neutral-600 hover:bg-neutral-50"
-                  }`}
-                >
-                  {shareCopied ? (
-                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
-                  ) : (
-                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
-                    </svg>
-                  )}
-                  {shareCopied ? 'Copied!' : 'Share'}
-                </button>
-
-                {showShareOptions && (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setShowShareOptions(false)} />
-                    <div className="absolute right-0 top-full z-50 mt-2 w-48 rounded-xl border border-neutral-200 bg-white shadow-lg">
-                      <div className="p-1.5">
-                        <button
-                          onClick={() => {
-                            const text = encodeURIComponent(`Check out ${event.title} on chigzo!\n${shareBase()}events/${event.id}`);
-                            window.open(`https://wa.me/?text=${text}`, '_blank');
-                            setShowShareOptions(false);
-                          }}
-                          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-neutral-700 hover:bg-neutral-100"
-                        >
-                          <svg className="h-5 w-5 text-green-500" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
-                          WhatsApp
-                        </button>
-                        <button
-                          onClick={() => {
-                            window.location.href = `mailto:?subject=${encodeURIComponent(`Check out ${event.title} on chigzo`)}&body=${encodeURIComponent(`${shareBase()}events/${event.id}`)}`;
-                            setShowShareOptions(false);
-                          }}
-                          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-neutral-700 hover:bg-neutral-100"
-                        >
-                          <svg className="h-5 w-5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                          </svg>
-                          Email
-                        </button>
-                        <button
-                          onClick={async () => {
-                            await copyText(`${shareBase()}events/${event.id}`);
-                            setShareCopied(true);
-                            setShowShareOptions(false);
-                            setTimeout(() => setShareCopied(false), 2000);
-                          }}
-                          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-neutral-700 hover:bg-neutral-100"
-                        >
-                          <svg className="h-5 w-5 text-neutral-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                          </svg>
-                          Copy Link
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
+        <div className="mt-6 grid items-start gap-[22px] lg:grid-cols-[1.65fr_0.85fr]">
+          <section className="chigzo-card min-h-[318px] overflow-hidden" aria-label="Event information">
+            <div className="px-6 pb-4 pt-6 sm:px-7">
               {(() => {
                 const displayStatus = getEventDisplayStatus(event)
                 return (
-                  <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium ${eventStatusColors[displayStatus]}`}>
+                  <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold ${eventStatusColors[displayStatus]}`}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-current" />
                     {getEventStatusLabel(displayStatus)}
                   </span>
                 )
               })()}
             </div>
-          </div>
 
-          {isEventClosed(event) && (
-            <div className="mb-4 flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-600">
-              <svg className="h-4 w-4 shrink-0 text-neutral-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
-              <span>This event has concluded and is closed. It is in read-only mode — attendees, registrations, and ticket revenues remain viewable.</span>
-            </div>
-          )}
+            {event.description ? (() => {
+              const sections = event.description!.split(/\n(?=## )/)
+              const parsed = sections.map(s => {
+                const match = s.match(/^## (.+?)\n([\s\S]*)$/)
+                return match ? { title: match[1], content: match[2] } : null
+              }).filter(Boolean) as { title: string; content: string }[]
 
-          <div className="grid grid-cols-2 gap-x-4 gap-y-4 rounded-xl border border-neutral-200 bg-white p-4 sm:gap-x-8 sm:p-6">
-            <DetailItem label="Start" value={formatDateTime(event.start_date)} />
-            {event.end_date ? <DetailItem label="End" value={formatDateTime(event.end_date)} /> : null}
-            {event.location ? <DetailItem label="Location" value={event.location} /> : null}
+              if (parsed.length === 0) {
+                return (
+                  <div className="px-6 pb-7 sm:px-7">
+                    <h2 className="font-display text-base font-extrabold tracking-[-0.025em] text-cluvo-primary">About</h2>
+                    <p className="mt-3 text-sm leading-relaxed text-neutral-600 whitespace-pre-line">{event.description}</p>
+                  </div>
+                )
+              }
+
+              const section = parsed[descTabIndex] ?? parsed[0]
+              return (
+                <div>
+                  {parsed.length > 1 && (
+                    <div className="flex flex-wrap gap-7 border-b border-neutral-200 px-6 sm:px-7">
+                      {parsed.map((s, i) => (
+                        <button
+                          key={s.title}
+                          onClick={() => setDescTabIndex(i)}
+                          className={`relative pb-3 text-[13px] transition-colors ${
+                            descTabIndex === i
+                              ? "font-bold text-cluvo-primary"
+                              : "font-semibold text-neutral-500 hover:text-neutral-700"
+                          }`}
+                        >
+                          {s.title}
+                          {descTabIndex === i && (
+                            <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-cluvo-primary" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="px-6 py-7 sm:px-7">
+                    <h2 className="font-display text-base font-extrabold tracking-[-0.025em] text-cluvo-primary">{section.title}</h2>
+                    <p className="mt-3 text-sm leading-relaxed text-neutral-600 whitespace-pre-line">{section.content}</p>
+                  </div>
+                </div>
+              )
+            })() : (
+              <div className="px-6 py-7 sm:px-7">
+                <h2 className="font-display text-base font-extrabold tracking-[-0.025em] text-cluvo-primary">About</h2>
+                <p className="mt-3 text-sm text-neutral-500">No description added yet.</p>
+              </div>
+            )}
+          </section>
+
+          <aside className="chigzo-card px-6 py-6 sm:px-[25px]" aria-label="Event details">
+            <DetailRow icon={<CalendarIcon />} label="Start" value={formatDateTime(event.start_date)} />
+            {event.end_date ? <DetailRow icon={<CalendarIcon />} label="End" value={formatDateTime(event.end_date)} /> : null}
+            {event.location ? <DetailRow icon={<PinIcon />} label="Location" value={event.location} /> : null}
             {event.capacity ? (
-              <DetailItem label="Capacity" value={`${event.booked_count || 0} / ${event.capacity}`} />
+              <DetailRow icon={<UsersIcon />} label="Capacity" value={`${event.booked_count || 0} / ${event.capacity}`} />
             ) : null}
-            <DetailItem label="Price" value={formatPrice(event.price)} />
-          </div>
+            <DetailRow icon={<TicketIcon />} label="Price" value={formatPrice(event.price)} />
+          </aside>
+        </div>
 
-          {/* Tab bar */}
-          <div className="flex gap-6 border-b border-neutral-200">
-            <button
-              onClick={() => setActiveTab("registrations")}
-              className={`pb-2 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === "registrations"
-                  ? "border-blue-600 text-blue-600"
-                  : "border-transparent text-neutral-500 hover:text-neutral-700"
-              }`}
-            >
-              Registrations {!loading && `(${registrations.length})`}
-            </button>
-            <button
-              onClick={() => setActiveTab("discussion")}
-              className={`pb-2 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === "discussion"
-                  ? "border-blue-600 text-blue-600"
-                  : "border-transparent text-neutral-500 hover:text-neutral-700"
-              }`}
-            >
-              Discussion {!messagesLoading && `(${messages.length})`}
-            </button>
-          </div>
+          <div className="chigzo-card mt-6 overflow-hidden">
+            {/* Tabs */}
+            <div role="tablist" aria-label="Event sections" className="flex gap-7 border-b border-neutral-200 px-6 pt-5 sm:px-7">
+              <button
+                ref={registrationsTabRef}
+                id="event-tab-registrations"
+                role="tab"
+                aria-selected={activeTab === "registrations"}
+                aria-controls="event-tabpanel-registrations"
+                tabIndex={activeTab === "registrations" ? 0 : -1}
+                onKeyDown={handleTabKeyDown}
+                onClick={() => setActiveTab("registrations")}
+                className={`relative pb-4 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cluvo-primary focus-visible:ring-offset-2 ${
+                  activeTab === "registrations"
+                    ? "font-bold text-cluvo-primary"
+                    : "font-semibold text-neutral-500 hover:text-neutral-700"
+                }`}
+              >
+                Registrations {!loading && `(${registrations.length})`}
+                {activeTab === "registrations" && (
+                  <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-cluvo-primary" />
+                )}
+              </button>
+              <button
+                ref={discussionTabRef}
+                id="event-tab-discussion"
+                role="tab"
+                aria-selected={activeTab === "discussion"}
+                aria-controls="event-tabpanel-discussion"
+                tabIndex={activeTab === "discussion" ? 0 : -1}
+                onKeyDown={handleTabKeyDown}
+                onClick={() => setActiveTab("discussion")}
+                className={`relative pb-4 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cluvo-primary focus-visible:ring-offset-2 ${
+                  activeTab === "discussion"
+                    ? "font-bold text-cluvo-primary"
+                    : "font-semibold text-neutral-500 hover:text-neutral-700"
+                }`}
+              >
+                Discussion {!messagesLoading && `(${messages.length})`}
+                {activeTab === "discussion" && (
+                  <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-cluvo-primary" />
+                )}
+              </button>
+            </div>
 
           {/* Registrations tab */}
           {activeTab === "registrations" && (
-            <div>
-              {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
+            <div
+              role="tabpanel"
+              id="event-tabpanel-registrations"
+              aria-labelledby="event-tab-registrations"
+              tabIndex={0}
+            >
+              {error && <p className="px-6 pt-4 text-sm text-red-500 sm:px-7">{error}</p>}
               {contactsError && (
-                <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  <span>Couldn't load attendee emails. Other details are still available.</span>
+                <div className="mx-6 mt-4 flex items-center justify-between gap-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800 sm:mx-7">
+                  <span className="flex items-center gap-2.5">
+                    <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01" />
+                    </svg>
+                    Couldn't load attendee emails. Other details are still available.
+                  </span>
                   <button
                     onClick={() => setContactsRefreshKey((k) => k + 1)}
-                    className="shrink-0 font-medium text-amber-900 underline hover:no-underline"
+                    className="shrink-0 text-xs font-extrabold text-amber-900 underline hover:no-underline"
                   >
                     Retry
                   </button>
                 </div>
               )}
               {loading ? (
-                <div className="flex justify-center py-10">
+                <div className="flex justify-center py-14">
                   <svg className="h-5 w-5 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                   </svg>
                 </div>
               ) : registrations.length === 0 ? (
-                <div className="rounded-xl border border-neutral-200 py-10 text-center">
+                <div className="mx-6 my-5 rounded-xl border border-neutral-200 py-10 text-center sm:mx-7">
                   <svg className="mx-auto h-8 w-8 text-neutral-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
                   </svg>
-                  <p className="mt-2 text-sm text-neutral-400">No registrations yet.</p>
+                  <p className="mt-2 text-sm text-neutral-500">No registrations yet.</p>
                 </div>
               ) : (
                 <>
                   {/* Mobile: stacked cards */}
-                  <div className="space-y-2 md:hidden">
+                  <div className="space-y-2 px-5 pb-5 pt-4 md:hidden">
                     {registrations.map((reg) => {
                       const isFree = event.price === 0
                       const payment = reg.payments
                       return (
-                        <div key={reg.id} className="rounded-xl border border-neutral-200 bg-white p-3 text-sm">
+                        <div key={reg.id} className="chigzo-card p-3 text-sm">
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
                               <p className="font-medium text-neutral-900 truncate">
@@ -799,15 +894,15 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                   </div>
 
                   {/* Desktop: table */}
-                  <div className="hidden overflow-x-auto rounded-xl border border-neutral-200 md:block">
+                  <div className="hidden overflow-x-auto px-6 pb-6 pt-4 md:block sm:px-7">
                     <table className="w-full text-sm">
                       <thead>
-                        <tr className="border-b border-neutral-200 bg-neutral-50 text-left text-xs font-medium text-neutral-500">
-                          <th className="px-4 py-3">Name</th>
+                        <tr className="bg-neutral-100 text-left text-[11px] font-bold text-neutral-500">
+                          <th className="rounded-l-lg px-4 py-3">Name</th>
                           <th className="px-4 py-3">Email</th>
                           <th className="px-4 py-3">Status</th>
                           <th className="px-4 py-3">Payment</th>
-                          <th className="px-4 py-3">Date</th>
+                          <th className="rounded-r-lg px-4 py-3">Date</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-neutral-100">
@@ -816,34 +911,34 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                           const payment = reg.payments
                           return (
                             <tr key={reg.id} className="hover:bg-neutral-50">
-                              <td className="px-4 py-3 text-neutral-900">
+                              <td className="px-4 py-4 font-semibold text-neutral-900">
                                 {[reg.profiles?.first_name, reg.profiles?.last_name].filter(Boolean).join(" ") || "—"}
                               </td>
-                              <td className="px-4 py-3 text-neutral-500">{reg.profiles?.email || "—"}</td>
-                              <td className="px-4 py-3">
-                                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${regStatusColors[reg.status]}`}>
+                              <td className="px-4 py-4 text-neutral-500">{reg.profiles?.email || "—"}</td>
+                              <td className="px-4 py-4">
+                                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${regStatusColors[reg.status]}`}>
                                   {reg.status.charAt(0).toUpperCase() + reg.status.slice(1)}
                                 </span>
                               </td>
-                              <td className="px-4 py-3">
+                              <td className="px-4 py-4">
                                 {isFree ? (
-                                  <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-600">Free</span>
+                                  <span className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-semibold text-neutral-600">Free</span>
                                 ) : payment ? (
                                   <>
-                                    <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${payStatusColors[payment.status]}`}>
+                                    <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${payStatusColors[payment.status]}`}>
                                       {payment.status.charAt(0).toUpperCase() + payment.status.slice(1)}
                                     </span>
                                     {payment.amount > 0 && (
-                                      <span className="ml-2 text-xs font-medium text-neutral-600">
+                                      <span className="ml-2 text-xs font-semibold text-neutral-600">
                                         ₹{(payment.amount / 100).toFixed(0)}
                                       </span>
                                     )}
                                   </>
                                 ) : (
-                                  <span className="text-xs text-neutral-400">—</span>
+                                  <span className="text-xs text-neutral-500">—</span>
                                 )}
                               </td>
-                              <td className="px-4 py-3 text-xs text-neutral-500">
+                              <td className="px-4 py-4 text-xs text-neutral-500">
                                 {new Date(reg.registered_at).toLocaleDateString("en-US", {
                                   month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
                                 })}
@@ -861,10 +956,16 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
 
           {/* Discussion tab */}
           {activeTab === "discussion" && (
-            <div className="space-y-4">
+            <div
+              role="tabpanel"
+              id="event-tabpanel-discussion"
+              aria-labelledby="event-tab-discussion"
+              tabIndex={0}
+              className="space-y-4 p-5 sm:p-6"
+            >
               {/* Messages */}
               {event.discussion_enabled && (
-                <div className="rounded-xl border border-neutral-200 bg-white">
+                <div className="chigzo-card">
                   <div className="px-4 py-3 border-b border-neutral-100">
                     <h4 className="text-sm font-semibold text-neutral-700">Messages</h4>
                   </div>
@@ -885,7 +986,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                       <svg className="mx-auto h-8 w-8 text-neutral-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                       </svg>
-                      <p className="mt-2 text-sm text-neutral-400">No messages yet.</p>
+                      <p className="mt-2 text-sm text-neutral-500">No messages yet.</p>
                     </div>
                   ) : (
                     <div className="divide-y divide-neutral-100 max-h-96 overflow-y-auto">
@@ -897,7 +998,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                 type="text"
                                 value={editText}
                                 onChange={(e) => setEditText(e.target.value)}
-                                className="flex-1 rounded-lg border border-neutral-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                                className="flex-1 chigzo-input"
                                 autoFocus
                               />
                               <button
@@ -923,19 +1024,20 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                   <span className="text-sm font-medium text-neutral-900">
                                     {[msg.profiles?.first_name, msg.profiles?.last_name].filter(Boolean).join(" ") || "Unknown"}
                                   </span>
-                                  <span className="text-xs text-neutral-400">{formatTimeAgo(msg.created_at)}</span>
+                                  <span className="text-xs text-neutral-500">{formatTimeAgo(msg.created_at)}</span>
                                   {msg.created_at !== msg.updated_at && (
-                                    <span className="text-xs text-neutral-400 italic">(edited)</span>
+                                    <span className="text-xs text-neutral-500 italic">(edited)</span>
                                   )}
                                 </div>
                                 <p className="mt-0.5 text-sm text-neutral-700">{msg.content}</p>
                               </div>
                               {msg.user_id === currentUserId && (
-                                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                                <div className="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
                                   <button
                                     onClick={() => { setEditingId(msg.id); setEditText(msg.content) }}
                                     className="rounded p-1 text-neutral-400 hover:text-neutral-600 hover:bg-neutral-100"
                                     title="Edit"
+                                    aria-label="Edit message"
                                   >
                                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                                       <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -945,6 +1047,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                     onClick={() => deleteMessage(msg.id)}
                                     className="rounded p-1 text-neutral-400 hover:text-red-600 hover:bg-red-50"
                                     title="Delete"
+                                    aria-label="Delete message"
                                   >
                                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                                       <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -956,8 +1059,11 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                 <div className="relative shrink-0">
                                   <button
                                     onClick={() => setMenuForId(menuForId === msg.id ? null : msg.id)}
-                                    className="rounded p-1 text-neutral-400 opacity-0 group-hover:opacity-100 hover:text-neutral-600 hover:bg-neutral-100 transition-opacity"
+                                    className="rounded p-1 text-neutral-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-neutral-600 hover:bg-neutral-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                                     title="More"
+                                    aria-label="Message actions"
+                                    aria-haspopup="menu"
+                                    aria-expanded={menuForId === msg.id}
                                   >
                                     <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
                                       <path d="M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z" />
@@ -966,9 +1072,11 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                   {menuForId === msg.id && (
                                     <>
                                       <div className="fixed inset-0 z-10" onClick={() => setMenuForId(null)} />
-                                      <div className="absolute right-0 top-full z-20 mt-1 w-44 rounded-lg border border-neutral-200 bg-white py-1 shadow-medium">
+                                      <div className="absolute right-0 top-full z-20 mt-1 w-44 rounded-lg border border-neutral-200 bg-white py-1 shadow-medium" role="menu" aria-label="Message actions">
                                         {restrictedUserIds.has(msg.user_id) ? (
                                           <button
+                                            type="button"
+                                            role="menuitem"
                                             onClick={() => { setMenuForId(null); unrestrictUserByUserId(msg.user_id) }}
                                             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
                                           >
@@ -979,6 +1087,8 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                           </button>
                                         ) : (
                                           <button
+                                            type="button"
+                                            role="menuitem"
                                             onClick={() => { setMenuForId(null); restrictUser(msg.user_id) }}
                                             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
                                           >
@@ -1022,12 +1132,12 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                     onChange={(e) => setNewMessage(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage() } }}
                     placeholder="Type a message..."
-                    className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary"
+                    className="flex-1 chigzo-input"
                   />
                   <button
                     onClick={sendMessage}
                     disabled={sending || !newMessage.trim()}
-                    className="w-full rounded-lg bg-cluvo-primary px-4 py-2 text-sm font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50 disabled:cursor-not-allowed sm:w-auto"
+                    className="w-full chigzo-btn chigzo-btn-primary disabled:opacity-50 disabled:cursor-not-allowed sm:w-auto"
                   >
                     {sending ? "Sending..." : "Send"}
                   </button>
@@ -1036,7 +1146,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
 
               {/* Restricted users */}
               {event.discussion_enabled && (
-                <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-3">
+                <div className="chigzo-card p-4 space-y-3">
                   <h4 className="text-sm font-semibold text-neutral-700">Restricted Users</h4>
 
                   {restrictedUsers.length > 0 && (
@@ -1084,7 +1194,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                             className="flex w-full items-center gap-2 px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-50"
                           >
                             <span>{[u.first_name, u.last_name].filter(Boolean).join(" ") || u.email}</span>
-                            <span className="text-xs text-neutral-400">{u.email}</span>
+                            <span className="text-xs text-neutral-500">{u.email}</span>
                           </button>
                         ))}
                       </div>
@@ -1098,7 +1208,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                   <svg className="mx-auto h-8 w-8 text-neutral-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
                   </svg>
-                  <p className="mt-2 text-sm text-neutral-400">Discussion is disabled. Enable it in event settings.</p>
+                  <p className="mt-2 text-sm text-neutral-500">Discussion is disabled. Enable it in event settings.</p>
                 </div>
               )}
             </div>
@@ -1110,11 +1220,79 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
   )
 }
 
-function DetailItem({ label, value }: { label: string; value: string }) {
+function DetailRow({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
-    <div>
-      <p className="text-xs font-medium text-neutral-500">{label}</p>
-      <p className="mt-0.5 text-sm text-neutral-900">{value}</p>
+    <div className="mb-4 flex gap-3.5 border-b border-neutral-200/70 pb-4 last:mb-0 last:border-0 last:pb-0">
+      {icon}
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-neutral-500">{label}</p>
+        <p className="mt-1 text-[13px] font-bold leading-snug text-neutral-800">{value}</p>
+      </div>
     </div>
+  )
+}
+
+function DetailIcon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      className="mt-0.5 h-[17px] w-[17px] shrink-0 text-neutral-400"
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  )
+}
+
+function CalendarIcon() {
+  return (
+    <DetailIcon>
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <rect width="18" height="18" x="3" y="4" rx="2" />
+      <path d="M3 10h18" />
+      <path d="M8 14h.01" />
+      <path d="M12 14h.01" />
+      <path d="M16 14h.01" />
+      <path d="M8 18h.01" />
+      <path d="M12 18h.01" />
+      <path d="M16 18h.01" />
+    </DetailIcon>
+  )
+}
+
+function PinIcon() {
+  return (
+    <DetailIcon>
+      <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+      <circle cx="12" cy="10" r="3" />
+    </DetailIcon>
+  )
+}
+
+function UsersIcon() {
+  return (
+    <DetailIcon>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <circle cx="9" cy="7" r="4" />
+    </DetailIcon>
+  )
+}
+
+function TicketIcon() {
+  return (
+    <DetailIcon>
+      <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+      <path d="M13 5v2" />
+      <path d="M13 11v2" />
+      <path d="M13 17v2" />
+    </DetailIcon>
   )
 }

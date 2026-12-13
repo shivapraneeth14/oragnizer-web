@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { supabase } from "../supabase"
 import { useAuth } from "../auth-context"
+import { takePostLoginPath } from "../lib/post-login"
 import TermsCheckbox from "./terms-checkbox"
 
 interface Props {
@@ -38,7 +39,7 @@ export default function OrganizerConsentGate({ onBack }: Props) {
         setSubmitError("Could not record your agreement. Check your connection and try again.")
         return
       }
-      window.location.href = "/dashboard"
+      window.location.href = takePostLoginPath()
     } catch {
       setSubmitError("Connection error. Check your internet and try again.")
     } finally {
@@ -56,8 +57,8 @@ export default function OrganizerConsentGate({ onBack }: Props) {
         &larr; Sign out
       </button>
 
-      <h2 className="text-xl font-semibold text-neutral-900">Agree to our policies</h2>
-      <p className="mt-1 text-sm text-neutral-500">
+      <h2 className="font-display text-[26px] font-bold leading-tight tracking-[-0.045em] text-cluvo-primary">Agree to our policies</h2>
+      <p className="mt-2 text-[13px] leading-relaxed text-neutral-500">
         Please review and agree to our policies before continuing to your dashboard.
       </p>
 
@@ -73,7 +74,7 @@ export default function OrganizerConsentGate({ onBack }: Props) {
         type="button"
         onClick={handleAccept}
         disabled={submitting || !accepted}
-        className="mt-6 w-full rounded-lg bg-cluvo-primary px-6 py-2.5 text-sm font-medium text-white transition hover:bg-cluvo-primary-dark disabled:opacity-50"
+        className="chigzo-btn chigzo-btn-primary mt-6 w-full"
       >
         {submitting ? "Saving..." : "I Agree & Continue"}
       </button>

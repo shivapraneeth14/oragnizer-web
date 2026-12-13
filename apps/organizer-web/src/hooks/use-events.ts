@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import { supabase } from "../supabase"
 import { canEditEvent, canCancelEvent, isEventClosed } from "../lib/event-lifecycle"
+import { buildEventQueryFilters, type EventFilters } from "../lib/event-filters"
 import type { Event } from "shared"
 
 export type EventFormData = {
@@ -102,24 +103,45 @@ export function toDatetimeLocal(dateStr: string): string {
 
 const PAGE_SIZE = 20
 
-export function useEvents(communityId: string | undefined) {
+export function useEvents(communityId: string | undefined, filters?: EventFilters) {
   const [events, setEvents] = useState<Event[]>([])
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const pageRef = useRef(0)
 
+  const filtersRef = useRef(filters)
+  filtersRef.current = filters
+  const filtersKey = filters
+    ? `${filters.preset}|${filters.search}|${filters.from}|${filters.to}`
+    : ""
+
   const fetch = useCallback(async (append = false) => {
-    if (!communityId) return
+    if (!communityId) {
+      setEvents([])
+      setTotal(0)
+      setHasMore(false)
+      setLoading(false)
+      setLoadingMore(false)
+      return
+    }
     if (append) { setLoadingMore(true) } else { setLoading(true); pageRef.current = 0 }
     const from = pageRef.current * PAGE_SIZE
     const to = from + PAGE_SIZE - 1
-    const { data, error } = await supabase
+    const queryFilters = buildEventQueryFilters(filtersRef.current)
+
+    let query = supabase
       .from("events")
-      .select("*")
+      .select("*", { count: "exact" })
       .eq("community_id", communityId)
       .is("deleted_at", null)
+    if (queryFilters.searchPattern) query = query.ilike("title", queryFilters.searchPattern)
+    if (queryFilters.fromIso) query = query.gte("start_date", queryFilters.fromIso)
+    if (queryFilters.toIso) query = query.lte("start_date", queryFilters.toIso)
+
+    const { data, error, count } = await query
       .order("start_date", { ascending: false })
       .range(from, to)
     if (error) {
@@ -127,12 +149,17 @@ export function useEvents(communityId: string | undefined) {
     } else {
       const items = data as Event[]
       setEvents(append ? (prev) => [...prev, ...items] : items)
-      setHasMore(items.length >= PAGE_SIZE)
+      const loaded = from + items.length
+      setHasMore(count != null ? loaded < count : items.length >= PAGE_SIZE)
+      setTotal(count ?? loaded)
       pageRef.current += 1
     }
     setLoading(false)
     setLoadingMore(false)
-  }, [communityId])
+    // filtersKey is the stable identity for `filters`; including the object
+    // itself would refetch on every parent render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [communityId, filtersKey])
 
   useEffect(() => { fetch() }, [fetch])
 
@@ -266,5 +293,5 @@ export function useEvents(communityId: string | undefined) {
     return null
   }, [fetch])
 
-  return { events, loading, loadingMore, hasMore, error, createEvent, updateEvent, cancelEvent, refresh: fetch, fetchNextPage }
+  return { events, total, loading, loadingMore, hasMore, error, createEvent, updateEvent, cancelEvent, refresh: fetch, fetchNextPage }
 }

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react"
 import { useAuth } from "../../auth-context"
 import { useProfile } from "../../hooks/use-profile"
-import { uploadToCloudinary, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
+import { uploadToCloudinary, cloudinaryImageUrl, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
 
 export default function EditProfile() {
   const { user, session } = useAuth()
@@ -160,7 +160,7 @@ export default function EditProfile() {
 
   return (
     <div>
-      <h3 className="text-xl font-semibold text-neutral-900">Edit Profile</h3>
+      <h3 className="font-display text-[22px] font-bold tracking-[-0.045em] text-cluvo-primary">Edit Profile</h3>
       <p className="mt-1 text-sm text-neutral-500">Update your personal info and community details.</p>
 
       {error && (
@@ -178,19 +178,26 @@ export default function EditProfile() {
         <button
           onClick={() => bannerRef.current?.click()}
           disabled={uploadingBanner}
+          aria-label="Change community banner"
           className="group relative h-36 w-full overflow-hidden rounded-xl bg-gradient-to-r from-cluvo-primary/20 to-cluvo-primary/5 transition hover:opacity-90 disabled:opacity-50"
         >
           {community?.banner_url ? (
-            <img src={community.banner_url} alt="" className="h-full w-full object-cover" />
+            <img
+              src={cloudinaryImageUrl(community.banner_url, { width: 1400, height: 480, crop: "fill" })}
+              alt=""
+              loading="eager"
+              decoding="async"
+              className="h-full w-full object-cover"
+            />
           ) : null}
-          <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition group-hover:bg-black/20">
+          <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition group-hover:bg-black/20 [@media(hover:none)]:bg-black/20">
             {uploadingBanner ? (
               <svg className="h-6 w-6 animate-spin text-white" viewBox="0 0 24 24" fill="none">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
               </svg>
             ) : (
-              <svg className="h-6 w-6 text-white opacity-0 transition group-hover:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <svg className="h-6 w-6 text-white opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
               </svg>
             )}
@@ -201,21 +208,28 @@ export default function EditProfile() {
           <button
             onClick={() => avatarRef.current?.click()}
             disabled={uploading}
+            aria-label="Change community avatar"
             className="group relative flex h-20 w-20 items-center justify-center rounded-full border-4 border-white bg-cluvo-primary/20 text-2xl font-bold text-cluvo-primary shadow-md transition hover:opacity-90 disabled:opacity-50"
           >
             {community?.community_avatar_url ? (
-              <img src={community.community_avatar_url} alt="" className="h-full w-full rounded-full object-cover" />
+              <img
+                src={cloudinaryImageUrl(community.community_avatar_url, { width: 200, height: 200, crop: "fill" })}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className="h-full w-full rounded-full object-cover"
+              />
             ) : (
               user?.email?.charAt(0).toUpperCase() || "U"
             )}
-            <div className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 transition group-hover:bg-black/20">
+            <div className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 transition group-hover:bg-black/20 [@media(hover:none)]:bg-black/20">
               {uploading ? (
                 <svg className="h-5 w-5 animate-spin text-white" viewBox="0 0 24 24" fill="none">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                 </svg>
               ) : (
-                <svg className="h-5 w-5 text-white opacity-0 transition group-hover:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <svg className="h-5 w-5 text-white opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
                 </svg>
               )}
@@ -225,25 +239,27 @@ export default function EditProfile() {
       </div>
 
       {/* Personal */}
-      <div className="mt-8 rounded-xl border border-neutral-200 bg-white p-4 shadow-soft sm:p-6">
+      <div className="mt-8 chigzo-card p-4 shadow-soft sm:p-6">
         <h4 className="text-sm font-semibold text-neutral-700">Personal</h4>
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-neutral-500">First name</label>
-            <input value={firstName} onChange={(e) => setFirstName(e.target.value)}
-              className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+            <label htmlFor="profile-first-name" className="mb-1 block text-xs font-medium text-neutral-500">First name</label>
+            <input id="profile-first-name" value={firstName} onChange={(e) => setFirstName(e.target.value)}
+              className="w-full chigzo-input" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-neutral-500">Last name</label>
-            <input value={lastName} onChange={(e) => setLastName(e.target.value)}
-              className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+            <label htmlFor="profile-last-name" className="mb-1 block text-xs font-medium text-neutral-500">Last name</label>
+            <input id="profile-last-name" value={lastName} onChange={(e) => setLastName(e.target.value)}
+              className="w-full chigzo-input" />
           </div>
         </div>
         <div className="mt-4">
-          <label className="mb-1 block text-xs font-medium text-neutral-500">Username</label>
+          <label htmlFor="profile-username" className="mb-1 block text-xs font-medium text-neutral-500">Username</label>
           <div className="relative">
-            <input value={username} onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 pr-8 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+            <input id="profile-username" value={username} onChange={(e) => setUsername(e.target.value)}
+              aria-invalid={usernameAvailable === false}
+              aria-describedby={usernameAvailable === false ? "profile-username-error" : undefined}
+              className="w-full chigzo-input pr-8" />
             <span className="absolute right-3 top-1/2 -translate-y-1/2">
               {checkingUsername ? (
                 <svg className="h-4 w-4 animate-spin text-neutral-400" viewBox="0 0 24 24" fill="none">
@@ -262,24 +278,26 @@ export default function EditProfile() {
             </span>
           </div>
           {usernameAvailable === false && (
-            <p className="mt-0.5 text-xs text-red-500">This username is taken</p>
+            <p id="profile-username-error" className="mt-0.5 text-xs text-red-500">This username is taken</p>
           )}
         </div>
         <div className="mt-4">
-          <label className="mb-1 block text-xs font-medium text-neutral-500">Email</label>
+          <span className="mb-1 block text-xs font-medium text-neutral-500">Email</span>
           <p className="text-sm text-neutral-700">{user?.email || "—"}</p>
         </div>
       </div>
 
       {/* Community */}
       {community && (
-        <div className="mt-6 rounded-xl border border-neutral-200 bg-white p-4 shadow-soft sm:p-6">
+        <div className="mt-6 chigzo-card p-4 shadow-soft sm:p-6">
           <h4 className="text-sm font-semibold text-neutral-700">Community</h4>
           <div className="mt-4">
-            <label className="mb-1 block text-xs font-medium text-neutral-500">Name *</label>
+            <label htmlFor="community-edit-name" className="mb-1 block text-xs font-medium text-neutral-500">Name *</label>
             <div className="relative">
-              <input value={commName} onChange={(e) => setCommName(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 pr-8 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+              <input id="community-edit-name" value={commName} onChange={(e) => setCommName(e.target.value)}
+                aria-invalid={commNameAvailable === false}
+                aria-describedby={commNameAvailable === false ? "community-edit-name-error" : undefined}
+                className="w-full chigzo-input pr-8" />
               <span className="absolute right-3 top-1/2 -translate-y-1/2">
                 {checkingCommName ? (
                   <svg className="h-4 w-4 animate-spin text-neutral-400" viewBox="0 0 24 24" fill="none">
@@ -298,45 +316,48 @@ export default function EditProfile() {
               </span>
             </div>
             {commNameAvailable === false && (
-              <p className="mt-0.5 text-xs text-red-500">This name is taken</p>
+              <p id="community-edit-name-error" className="mt-0.5 text-xs text-red-500">This name is taken</p>
             )}
           </div>
           <div className="mt-4">
-            <label className="mb-1 block text-xs font-medium text-neutral-500">Description *</label>
-            <textarea value={commDesc} onChange={(e) => setCommDesc(e.target.value)} rows={3}
-              className="w-full resize-none rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+            <label htmlFor="community-edit-description" className="mb-1 block text-xs font-medium text-neutral-500">Description *</label>
+            <textarea id="community-edit-description" value={commDesc} onChange={(e) => setCommDesc(e.target.value)} rows={3}
+              aria-required="true"
+              className="w-full resize-none chigzo-input" />
             {!commDesc.trim() && (
               <p className="mt-0.5 text-xs text-red-500">Description is required</p>
             )}
           </div>
           <div className="mt-4">
-            <label className="mb-1 block text-xs font-medium text-neutral-500">Category</label>
-            <input value={commCategory} onChange={(e) => setCommCategory(e.target.value)}
-              className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+            <label htmlFor="community-edit-category" className="mb-1 block text-xs font-medium text-neutral-500">Category</label>
+            <input id="community-edit-category" value={commCategory} onChange={(e) => setCommCategory(e.target.value)}
+              className="w-full chigzo-input" />
           </div>
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">City</label>
-              <input value={commCity} onChange={(e) => setCommCity(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+              <label htmlFor="community-edit-city" className="mb-1 block text-xs font-medium text-neutral-500">City</label>
+              <input id="community-edit-city" value={commCity} onChange={(e) => setCommCity(e.target.value)}
+                className="w-full chigzo-input" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">State</label>
-              <input value={commState} onChange={(e) => setCommState(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+              <label htmlFor="community-edit-state" className="mb-1 block text-xs font-medium text-neutral-500">State</label>
+              <input id="community-edit-state" value={commState} onChange={(e) => setCommState(e.target.value)}
+                className="w-full chigzo-input" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">Country</label>
-              <input value={commCountry} onChange={(e) => setCommCountry(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+              <label htmlFor="community-edit-country" className="mb-1 block text-xs font-medium text-neutral-500">Country</label>
+              <input id="community-edit-country" value={commCountry} onChange={(e) => setCommCountry(e.target.value)}
+                className="w-full chigzo-input" />
             </div>
           </div>
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">Contact email</label>
+              <label htmlFor="community-edit-email" className="mb-1 block text-xs font-medium text-neutral-500">Contact email</label>
               <div className="relative">
-                <input type="email" value={commEmail} onChange={(e) => setCommEmail(e.target.value)}
-                  className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 pr-8 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+                <input id="community-edit-email" type="email" value={commEmail} onChange={(e) => setCommEmail(e.target.value)}
+                  aria-invalid={commEmailAvailable === false}
+                  aria-describedby={commEmailAvailable === false ? "community-edit-email-error" : undefined}
+                  className="w-full chigzo-input pr-8" />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2">
                   {checkingCommEmail ? (
                     <svg className="h-4 w-4 animate-spin text-neutral-400" viewBox="0 0 24 24" fill="none">
@@ -355,13 +376,13 @@ export default function EditProfile() {
                 </span>
               </div>
               {commEmailAvailable === false && (
-                <p className="mt-0.5 text-xs text-red-500">This email is already in use by another community</p>
+                <p id="community-edit-email-error" className="mt-0.5 text-xs text-red-500">This email is already in use by another community</p>
               )}
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">Contact phone</label>
-              <input type="tel" value={commPhone} onChange={(e) => setCommPhone(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20" />
+              <label htmlFor="community-edit-phone" className="mb-1 block text-xs font-medium text-neutral-500">Contact phone</label>
+              <input id="community-edit-phone" type="tel" value={commPhone} onChange={(e) => setCommPhone(e.target.value)}
+                className="w-full chigzo-input" />
             </div>
           </div>
         </div>
@@ -371,7 +392,7 @@ export default function EditProfile() {
         <button
           onClick={handleSave}
           disabled={saving || checkingUsername || checkingCommName || checkingCommEmail || usernameAvailable === false || commNameAvailable === false || commEmailAvailable === false || (!!community && !commDesc.trim())}
-          className="w-full rounded-lg bg-cluvo-primary px-6 py-2.5 text-sm font-medium text-white transition hover:bg-cluvo-primary-dark disabled:opacity-50 sm:w-auto"
+          className="chigzo-btn chigzo-btn-primary w-full sm:w-auto"
         >
           {saving ? "Saving..." : "Save Changes"}
         </button>

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { supabase } from "../../supabase"
-import { uploadToCloudinary, uploadVideoToCloudinary, videoPosterUrl, UPLOAD_CANCELLED, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
+import { uploadToCloudinary, uploadVideoToCloudinary, cloudinaryImageUrl, videoPosterUrl, UPLOAD_CANCELLED, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
 import { useEvents } from "../../hooks/use-events"
 import DropdownSelect from "../dropdown-select"
 import VideoPreviewModal from "./video-preview-modal"
@@ -40,6 +40,7 @@ export default function MediaSection({ communityId }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const uploadAbortRef = useRef<AbortController | null>(null)
   const { events } = useEvents(communityId)
+  const selectedEvent = events.find((event) => event.id === selectedEventId)
 
   useEffect(() => () => uploadAbortRef.current?.abort(), [])
 
@@ -167,10 +168,10 @@ export default function MediaSection({ communityId }: Props) {
 
   return (
     <div>
-      <h3 className="text-xl font-semibold text-neutral-900">Media Gallery</h3>
+      <h3 className="font-display text-[22px] font-bold tracking-[-0.045em] text-cluvo-primary">Media Gallery</h3>
       <p className="mt-2 text-sm text-neutral-500">Manage photos and videos for your community and events.</p>
       {uploadError && (
-        <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600">{uploadError}</div>
+        <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{uploadError}</div>
       )}
 
       <input
@@ -182,110 +183,287 @@ export default function MediaSection({ communityId }: Props) {
       />
 
       {/* Community Media */}
-      <div className="mt-8">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-lg font-semibold text-neutral-800">Community Photos & Videos</h4>
+      <section className="mt-8" aria-labelledby="community-media-heading">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 id="community-media-heading" className="font-display text-base font-bold tracking-[-0.03em] text-neutral-800">Community Photos & Videos</h4>
+            {!communityMediaLoading && communityMedia.length > 0 && (
+              <p className="mt-0.5 text-xs text-neutral-500">{mediaCounts(communityMedia)}</p>
+            )}
+          </div>
           <div className="flex gap-2">
             <button
+              type="button"
               onClick={() => triggerUpload("community", "image")}
               disabled={uploading}
-              className="flex items-center gap-1 rounded-lg bg-cluvo-primary px-3 py-1.5 text-sm font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50"
+              aria-label="Add community photo"
+              className="chigzo-btn chigzo-btn-primary flex items-center gap-1.5 disabled:opacity-50"
             >
               + Photo
             </button>
             <button
+              type="button"
               onClick={() => triggerUpload("community", "video")}
               disabled={uploading}
-              className="flex items-center gap-1 rounded-lg border border-cluvo-primary px-3 py-1.5 text-sm font-medium text-cluvo-primary hover:bg-cluvo-primary/5 disabled:opacity-50"
+              aria-label="Add community video"
+              className="chigzo-btn chigzo-btn-outline flex items-center gap-1.5 disabled:opacity-50"
             >
               + Video
             </button>
           </div>
         </div>
+
         {communityMediaLoading ? (
-          <div className="mt-4 flex justify-center py-12">
-            <svg className="h-6 w-6 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-          </div>
+          <MediaSkeletonRow />
         ) : communityMediaError ? (
-          <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600">{communityMediaError}</div>
+          <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{communityMediaError}</div>
         ) : (
           <>
-        {uploadTarget === "community" && <UploadProgress percent={uploadProgress} type={uploadType} onCancel={() => uploadAbortRef.current?.abort()} />}
-        <MediaLoadProgress loaded={communityLoaded} total={communityMedia.length} />
-        <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-          {communityMedia.map((item) => (
-            <MediaCard key={`${item.id}:${communityGen}`} item={item} onDelete={handleDelete} onPreview={() => setPreview(item)} onLoaded={() => setCommunityLoaded((n) => n + 1)} />
-          ))}
-          {communityMedia.length === 0 && !uploading && (
-            <p className="col-span-full py-8 text-center text-sm text-neutral-400">No media yet. Add photos and videos for your community.</p>
-          )}
-        </div>
-        </>
+            {uploadTarget === "community" && <UploadProgress percent={uploadProgress} type={uploadType} onCancel={() => uploadAbortRef.current?.abort()} />}
+            <MediaLoadProgress loaded={communityLoaded} total={communityMedia.length} />
+            {communityMedia.length > 0 ? (
+              <MediaShelf
+                label="Community media"
+                items={communityMedia}
+                gen={communityGen}
+                onDelete={handleDelete}
+                onPreview={setPreview}
+                onLoaded={() => setCommunityLoaded((n) => n + 1)}
+              />
+            ) : !uploading ? (
+              <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-neutral-200 bg-white px-6 py-12 text-center">
+                <span className="chigzo-icon-tile">
+                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                  </svg>
+                </span>
+                <p className="mt-4 text-[13px] text-neutral-500">No media yet. Add photos and videos for your community.</p>
+              </div>
+            ) : null}
+          </>
         )}
-      </div>
+      </section>
 
       {/* Event Media */}
-      <div className="mt-12">
-        <h4 className="text-lg font-semibold text-neutral-800">Event Media</h4>
+      <section className="mt-12" aria-labelledby="event-media-heading">
+        <h4 id="event-media-heading" className="font-display text-base font-bold tracking-[-0.03em] text-neutral-800">Event Media</h4>
         <p className="mt-1 text-sm text-neutral-500">Select an event to manage its photos and videos.</p>
-        <div className="mt-3 max-w-xs">
-          <DropdownSelect
-            value={selectedEventId}
-            onChange={setSelectedEventId}
-            options={events.map((ev) => ({ value: ev.id, label: ev.title }))}
-            placeholder="Select an event..."
-            emptyText="No events"
-          />
+
+        <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+          <div className="w-full max-w-xs">
+            <label htmlFor="media-event-select" className="chigzo-label">Event</label>
+            <DropdownSelect
+              id="media-event-select"
+              value={selectedEventId}
+              onChange={(value) => {
+                setSelectedEventId(value)
+                setEventMedia([])
+                setEventLoaded(0)
+              }}
+              options={events.map((ev) => ({ value: ev.id, label: ev.title }))}
+              placeholder="Select an event..."
+              emptyText="No events"
+            />
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => triggerUpload("event", "image")}
+              disabled={uploading || !selectedEventId}
+              aria-label="Add event photo"
+              className="chigzo-btn chigzo-btn-primary flex items-center gap-1.5 disabled:opacity-50"
+            >
+              + Photo
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerUpload("event", "video")}
+              disabled={uploading || !selectedEventId}
+              aria-label="Add event video"
+              className="chigzo-btn chigzo-btn-outline flex items-center gap-1.5 disabled:opacity-50"
+            >
+              + Video
+            </button>
+          </div>
         </div>
-        {selectedEventId && (
+
+        {!selectedEventId ? (
+          <p className="mt-4 rounded-xl border border-dashed border-neutral-200 bg-white px-4 py-8 text-center text-sm text-neutral-500">
+            Select an event to see its photos and videos.
+          </p>
+        ) : (
           <div className="mt-4">
-            <div className="flex gap-2 mb-4">
-              <button
-                onClick={() => triggerUpload("event", "image")}
-                disabled={uploading}
-                className="flex items-center gap-1 rounded-lg bg-cluvo-primary px-3 py-1.5 text-sm font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50"
-              >
-                + Photo
-              </button>
-              <button
-                onClick={() => triggerUpload("event", "video")}
-                disabled={uploading}
-                className="flex items-center gap-1 rounded-lg border border-cluvo-primary px-3 py-1.5 text-sm font-medium text-cluvo-primary hover:bg-cluvo-primary/5 disabled:opacity-50"
-              >
-                + Video
-              </button>
-            </div>
+            {!eventMediaLoading && eventMedia.length > 0 && (
+              <p className="mb-3 text-xs text-neutral-500">{mediaCounts(eventMedia)}</p>
+            )}
             {uploadTarget === "event" && <UploadProgress percent={uploadProgress} type={uploadType} onCancel={() => uploadAbortRef.current?.abort()} />}
             <MediaLoadProgress loaded={eventLoaded} total={eventMedia.length} />
             {eventMediaLoading ? (
-              <div className="flex justify-center py-12">
-                <svg className="h-6 w-6 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-              </div>
+              <MediaSkeletonRow />
             ) : eventMediaError ? (
-              <div className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600">{eventMediaError}</div>
-            ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {eventMedia.map((item) => (
-                <MediaCard key={`${item.id}:${eventGen}`} item={item} onDelete={handleDelete} onPreview={() => setPreview(item)} onLoaded={() => setEventLoaded((n) => n + 1)} />
-              ))}
-              {eventMedia.length === 0 && !uploading && (
-                <p className="col-span-full py-8 text-center text-sm text-neutral-400">No media for this event yet.</p>
-              )}
-            </div>
-            )}
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{eventMediaError}</div>
+            ) : eventMedia.length > 0 ? (
+              <MediaShelf
+                label={`${selectedEvent?.title ?? "Event"} media`}
+                items={eventMedia}
+                gen={eventGen}
+                onDelete={handleDelete}
+                onPreview={setPreview}
+                onLoaded={() => setEventLoaded((n) => n + 1)}
+              />
+            ) : !uploading ? (
+              <p className="py-8 text-center text-sm text-neutral-500">No media for this event yet.</p>
+            ) : null}
           </div>
         )}
-      </div>
+      </section>
+
       <VideoPreviewModal item={preview} onClose={() => setPreview(null)} />
     </div>
   )
 }
+
+function mediaCounts(items: MediaItem[]): string {
+  const photos = items.filter((item) => item.type === "image").length
+  const videos = items.filter((item) => item.type === "video").length
+  const parts: string[] = []
+  if (photos) parts.push(`${photos} photo${photos === 1 ? "" : "s"}`)
+  if (videos) parts.push(`${videos} video${videos === 1 ? "" : "s"}`)
+  return parts.join(" · ")
+}
+
+function MediaSkeletonRow() {
+  return (
+    <div className="mt-4 flex gap-3 overflow-hidden">
+      {[0, 1, 2, 3].map((index) => (
+        <div key={index} className="w-[150px] shrink-0 sm:w-[190px] lg:w-[220px]">
+          <div className="aspect-[4/3] animate-pulse rounded-xl bg-neutral-100" />
+          <div className="mt-2 h-4 w-16 animate-pulse rounded bg-neutral-100" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function MediaShelf({
+  label,
+  items,
+  gen,
+  onDelete,
+  onPreview,
+  onLoaded,
+}: {
+  label: string
+  items: MediaItem[]
+  gen: number
+  onDelete: (item: MediaItem) => void
+  onPreview: (item: MediaItem) => void
+  onLoaded: () => void
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [canScrollLeft, setCanScrollLeft] = useState(false)
+  const [canScrollRight, setCanScrollRight] = useState(false)
+
+  const updateOverflow = useCallback(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    setCanScrollLeft(el.scrollLeft > 4)
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4)
+  }, [])
+
+  useEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    updateOverflow()
+    const observer = new ResizeObserver(updateOverflow)
+    observer.observe(el)
+    el.addEventListener("scroll", updateOverflow, { passive: true })
+    return () => {
+      observer.disconnect()
+      el.removeEventListener("scroll", updateOverflow)
+    }
+  }, [updateOverflow, items.length])
+
+  const scrollByPage = (direction: 1 | -1) => {
+    const el = scrollerRef.current
+    if (!el) return
+    el.scrollBy({ left: direction * Math.max(el.clientWidth * 0.8, 180), behavior: "smooth" })
+  }
+
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "ArrowRight") {
+      event.preventDefault()
+      scrollByPage(1)
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault()
+      scrollByPage(-1)
+    } else if (event.key === "Home") {
+      event.preventDefault()
+      scrollerRef.current?.scrollTo({ left: 0, behavior: "smooth" })
+    } else if (event.key === "End") {
+      event.preventDefault()
+      const el = scrollerRef.current
+      if (el) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" })
+    }
+  }
+
+  return (
+    <div className="relative mt-4">
+      <div
+        ref={scrollerRef}
+        role="region"
+        aria-label={label}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        className="chigzo-scroll-x flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain pb-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cluvo-primary focus-visible:ring-offset-2"
+      >
+        {items.map((item) => (
+          <div
+            key={`${item.id}:${gen}`}
+            className="w-[150px] shrink-0 snap-start sm:w-[190px] lg:w-[220px]"
+          >
+            <MediaCard
+              item={item}
+              onDelete={onDelete}
+              onPreview={onPreview}
+              onLoaded={onLoaded}
+            />
+          </div>
+        ))}
+      </div>
+
+      {canScrollLeft && (
+        <button
+          type="button"
+          onClick={() => scrollByPage(-1)}
+          aria-label={`Scroll ${label} left`}
+          className="absolute left-1 top-1/2 z-10 hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 shadow-md transition hover:bg-neutral-50 sm:flex"
+        >
+          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+      )}
+
+      {canScrollRight && (
+        <>
+          <div className="pointer-events-none absolute inset-y-0 right-0 z-[1] w-10 bg-gradient-to-l from-neutral-50 to-transparent" />
+          <button
+            type="button"
+            onClick={() => scrollByPage(1)}
+            aria-label={`Scroll ${label} right`}
+            className="absolute right-1 top-1/2 z-10 hidden h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 shadow-md transition hover:bg-neutral-50 sm:flex"
+          >
+            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
 
 function MediaCard({ item, onDelete, onPreview, onLoaded }: { item: MediaItem; onDelete: (item: MediaItem) => void; onPreview?: (item: MediaItem) => void; onLoaded?: () => void }) {
   const isVideo = item.type === "video"
@@ -302,52 +480,66 @@ function MediaCard({ item, onDelete, onPreview, onLoaded }: { item: MediaItem; o
     if (isVideo && !item.thumbnail_url) report()
   }, [isVideo, item.thumbnail_url, report])
 
-  const clickable = isVideo && onPreview
-  return (
-    <div className="group relative rounded-xl border border-neutral-200 bg-white overflow-hidden shadow-soft">
-      <button
-        type="button"
-        onClick={() => onPreview?.(item)}
-        className={`block w-full text-left ${clickable ? "cursor-pointer" : "cursor-default"}`}
-      >
-      <div className="aspect-[4/3] overflow-hidden">
-        {isVideo ? (
-          <div className="relative flex h-full items-center justify-center bg-neutral-900">
-            {item.thumbnail_url && !imgError ? (
-              <img
-                src={item.thumbnail_url}
-                alt=""
-                className="h-full w-full object-cover"
-                onLoad={() => report()}
-                onError={() => { setImgError(true); report() }}
-              />
-            ) : (
-              <svg className="h-10 w-10 text-white/60" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M8 5v14l11-7z" />
-              </svg>
-            )}
-            <div className="absolute inset-0 flex items-center justify-center">
-              <svg className="h-10 w-10 text-white/80" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M8 5v14l11-7z" />
-              </svg>
-            </div>
+  const media = (
+    <div className="aspect-[4/3] overflow-hidden">
+      {isVideo ? (
+        <div className="relative flex h-full items-center justify-center bg-neutral-900">
+          {item.thumbnail_url && !imgError ? (
+            <img
+              src={cloudinaryImageUrl(item.thumbnail_url, { width: 600, height: 450, crop: "fill" })}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover"
+              onLoad={() => report()}
+              onError={() => { setImgError(true); report() }}
+            />
+          ) : (
+            <svg className="h-10 w-10 text-white/60" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+          )}
+          <div className="absolute inset-0 flex items-center justify-center">
+            <svg className="h-10 w-10 text-white/80" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M8 5v14l11-7z" />
+            </svg>
           </div>
-        ) : (
-          <img
-            src={item.url}
-            alt={item.caption || ""}
-            className="h-full w-full object-cover"
-            onLoad={() => report()}
-            onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; report() }}
-          />
-        )}
-      </div>
-      </button>
-      <div className="absolute right-1.5 top-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+        </div>
+      ) : (
+        <img
+          src={cloudinaryImageUrl(item.url, { width: 600, height: 450, crop: "fill" })}
+          alt={item.caption || ""}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+          onLoad={() => report()}
+          onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; report() }}
+        />
+      )}
+    </div>
+  )
+
+  return (
+    <div className="group relative chigzo-card overflow-hidden">
+      {isVideo ? (
         <button
+          type="button"
+          onClick={() => onPreview?.(item)}
+          aria-label={`Play ${item.caption || "video"}`}
+          className="block w-full cursor-pointer text-left"
+        >
+          {media}
+        </button>
+      ) : (
+        <div>{media}</div>
+      )}
+      <div className="absolute right-1.5 top-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+        <button
+          type="button"
           onClick={(e) => { e.stopPropagation(); onDelete(item) }}
-          className="flex h-7 w-7 items-center justify-center rounded-full bg-red-500 text-white hover:bg-red-600 shadow"
+          className="flex h-7 w-7 items-center justify-center rounded-full bg-red-500 text-white shadow hover:bg-red-600"
           title="Delete"
+          aria-label={`Delete ${isVideo ? "video" : "photo"}`}
         >
           <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />

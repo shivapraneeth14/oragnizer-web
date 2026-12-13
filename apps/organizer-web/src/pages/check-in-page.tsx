@@ -1,11 +1,13 @@
-import { useState, useCallback } from "react"
+import { lazy, Suspense, useState, useCallback } from "react"
 import { supabase } from "../supabase"
 import EventSelector, { type EventOption } from "../components/check-in/event-selector"
 import StatsCards from "../components/check-in/stats-cards"
 import CheckInList from "../components/check-in/check-in-list"
-import ScanModal from "../components/check-in/scan-modal"
 import ScanResultOverlay, { type ScanResult } from "../components/check-in/scan-result"
 import ManualLookup from "../components/check-in/manual-lookup"
+import { ModalLoader } from "../components/loaders"
+
+const ScanModal = lazy(() => import("../components/check-in/scan-modal"))
 
 export default function CheckInPage({ communityId }: { communityId: string | undefined }) {
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
@@ -69,13 +71,12 @@ export default function CheckInPage({ communityId }: { communityId: string | und
   }, [handleScan])
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-6 space-y-6">
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold text-neutral-800">Check-In</h1>
+      <div className="flex items-center justify-end gap-3">
         <button
           onClick={() => setScanOpen(true)}
-          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
+          className="chigzo-btn chigzo-btn-primary flex items-center gap-2"
         >
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
@@ -103,11 +104,15 @@ export default function CheckInPage({ communityId }: { communityId: string | und
       <CheckInList eventId={selectedEventId} communityId={communityId} refreshKey={refreshKey} />
 
       {/* Scan modal */}
-      <ScanModal
-        open={scanOpen}
-        onClose={() => setScanOpen(false)}
-        onScan={handleScan}
-      />
+      {scanOpen && (
+        <Suspense fallback={<ModalLoader label="Opening camera..." />}>
+          <ScanModal
+            open
+            onClose={() => setScanOpen(false)}
+            onScan={handleScan}
+          />
+        </Suspense>
+      )}
 
       {/* Scan result overlay */}
       <ScanResultOverlay result={scanResult} onDismiss={() => setScanResult(null)} />

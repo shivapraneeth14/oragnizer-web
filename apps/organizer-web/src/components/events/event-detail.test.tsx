@@ -135,4 +135,27 @@ describe("EventDetail registrations", () => {
     })
     expect(screen.queryByText(/Couldn't load attendee emails/)).not.toBeInTheDocument()
   })
+
+  it("exposes accessible tabs and switches them with arrow keys", async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.get(`${BASE_URL}/rest/v1/event_messages`, () => HttpResponse.json([])),
+      http.get(`${BASE_URL}/rest/v1/event_restricted_users`, () => HttpResponse.json([])),
+    )
+    renderDetail(mockRegistrations(0, null))
+
+    const registrations = screen.getByRole("tab", { name: /Registrations/ })
+    const discussion = screen.getByRole("tab", { name: /Discussion/ })
+
+    expect(registrations.getAttribute("aria-selected")).toBe("true")
+    expect(discussion.getAttribute("aria-selected")).toBe("false")
+    expect(screen.getByRole("tabpanel", { name: /Registrations/ })).toBeTruthy()
+
+    registrations.focus()
+    await user.keyboard("{ArrowRight}")
+
+    expect(discussion.getAttribute("aria-selected")).toBe("true")
+    expect(registrations.getAttribute("aria-selected")).toBe("false")
+    expect(screen.getByRole("tabpanel", { name: /Discussion/ })).toBeTruthy()
+  })
 })

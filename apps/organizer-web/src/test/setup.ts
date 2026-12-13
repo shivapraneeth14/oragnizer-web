@@ -1,8 +1,22 @@
-import "@testing-library/jest-dom/vitest"
+import type {} from "@testing-library/jest-dom/vitest"
+import * as matchers from "@testing-library/jest-dom/matchers"
 import { cleanup } from "@testing-library/react"
 import { setupServer } from "msw/node"
-import { afterAll, afterEach, beforeAll, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, expect, vi } from "vitest"
 import { handlers } from "./mocks/handlers"
+
+// Register the jest-dom matchers on the `expect` the test runner actually
+// uses. Importing "@testing-library/jest-dom/vitest" resolves `vitest` from
+// this package's location, which can be a *different* copy than the runner's
+// when the repo has both npm and Deno (.deno) node_modules present.
+expect.extend(matchers)
+
+// With `globals: true` the runner injects its own `expect`; register there too
+// in case the imported one is a separate instance.
+const globalExpect = (globalThis as { expect?: typeof expect }).expect
+if (globalExpect && globalExpect !== expect) {
+  globalExpect.extend(matchers)
+}
 
 export const server = setupServer(...handlers)
 
@@ -42,6 +56,16 @@ window.ResizeObserver = class ResizeObserver {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver
+
+// jsdom does not implement the native <dialog> modal methods.
+if (typeof HTMLDialogElement !== "undefined") {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "")
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open")
+  }
+}
 
 // Polyfill URL.createObjectURL and revokeObjectURL
 if (typeof URL.createObjectURL === "undefined") {

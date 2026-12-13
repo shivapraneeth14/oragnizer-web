@@ -1,12 +1,15 @@
+import { lazy, Suspense } from "react"
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom"
 import { AuthProvider } from "./auth-context"
 import LandingPage from "./pages/landing"
-import DashboardPage from "./pages/dashboard"
 import PrivacyPolicyPage from "./pages/privacy-policy"
 import TermsPage from "./pages/terms"
 import DataDeletionPage from "./pages/data-deletion"
 import ProtectedRoute from "./components/protected-route"
 import ErrorBoundary from "./components/error-boundary"
+import { PageLoader } from "./components/loaders"
+
+const DashboardPage = lazy(() => import("./pages/dashboard"))
 
 export default function App() {
   return (
@@ -19,10 +22,12 @@ export default function App() {
           <Route path="/terms" element={<TermsPage />} />
           <Route path="/data-deletion" element={<DataDeletionPage />} />
           <Route
-            path="/dashboard"
+            path="/dashboard/*"
             element={
               <ProtectedRoute>
-                <DashboardPage />
+                <Suspense fallback={<PageLoader label="Loading your dashboard..." />}>
+                  <DashboardPage />
+                </Suspense>
               </ProtectedRoute>
             }
           />

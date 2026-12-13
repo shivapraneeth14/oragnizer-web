@@ -12,6 +12,7 @@ const BASE_URL = "http://127.0.0.1:54321"
 vi.mock("../../lib/cloudinary", () => ({
   uploadToCloudinary: vi.fn(),
   uploadVideoToCloudinary: vi.fn(),
+  cloudinaryImageUrl: (url: string) => url,
   videoPosterUrl: vi.fn((url: string) => url.replace(".mp4", ".jpg")),
   UPLOAD_CANCELLED: "UPLOAD_CANCELLED",
   CLOUDINARY_FOLDERS: {
@@ -122,7 +123,7 @@ describe("MediaSection (Media Gallery & Asset Deletion Guard)", () => {
     vi.mocked(uploadToCloudinary).mockRejectedValueOnce(new Error("Upload timed out"))
 
     render(<MediaSection communityId="comm_mock_123" />)
-    await user.click(screen.getByRole("button", { name: "+ Photo" }))
+    await user.click(screen.getByRole("button", { name: "Add community photo" }))
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } })
 
@@ -141,7 +142,7 @@ describe("MediaSection (Media Gallery & Asset Deletion Guard)", () => {
     )
 
     render(<MediaSection communityId="comm_mock_123" />)
-    await user.click(screen.getByRole("button", { name: "+ Photo" }))
+    await user.click(screen.getByRole("button", { name: "Add community photo" }))
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } })
 

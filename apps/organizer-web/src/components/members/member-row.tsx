@@ -21,30 +21,36 @@ interface Props {
 export default function MemberRow({ member, currentUserId, communityId, onRemoved, card }: Props) {
   const [removing, setRemoving] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const isOwner = member.role === "OWNER"
   const isSelf = member.user_id === currentUserId
 
   const handleRemove = async () => {
     setRemoving(true)
+    setError(null)
     try {
       const token = (await import("../../supabase")).supabase.auth.getSession()
       const accessToken = (await token).data.session?.access_token
-      if (!accessToken) return
+      if (!accessToken) {
+        setError("Your session expired. Please sign in again.")
+        return
+      }
 
       const { supabaseFetch } = await import("../../supabase-fetch")
       const res = await supabaseFetch("/functions/v1/remove-member", accessToken,
         { community_id: communityId, user_id: member.user_id })
       const data = await res.json()
       if (!res.ok) {
-        alert(data.error || "Failed to remove member")
+        setError(data.error || "Failed to remove member")
       } else {
         onRemoved()
       }
     } catch {
-      alert("Something went wrong")
+      setError("Something went wrong. Please try again.")
+    } finally {
+      setRemoving(false)
+      setConfirm(false)
     }
-    setRemoving(false)
-    setConfirm(false)
   }
 
   const fullName = [member.first_name, member.last_name].filter(Boolean).join(" ").trim()
@@ -57,7 +63,7 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
 
   const rolePill = (
     <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
-      isOwner ? "bg-cluvo-primary/10 text-cluvo-primary" : "bg-neutral-100 text-neutral-600"
+      isOwner ? "bg-cluvo-soft text-cluvo-primary" : "bg-neutral-100 text-neutral-600"
     }`}>
       {member.role}
     </span>
@@ -68,6 +74,7 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
       <div className="flex items-center justify-end gap-2">
         <span className="text-xs text-red-600">Remove?</span>
         <button
+          type="button"
           onClick={handleRemove}
           disabled={removing}
           className="rounded bg-red-500 px-2 py-1 text-xs font-medium text-white hover:bg-red-600 disabled:opacity-50"
@@ -75,6 +82,7 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
           {removing ? "..." : "Yes"}
         </button>
         <button
+          type="button"
           onClick={() => setConfirm(false)}
           className="rounded bg-neutral-200 px-2 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-300"
         >
@@ -83,6 +91,7 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
       </div>
     ) : (
       <button
+        type="button"
         onClick={() => setConfirm(true)}
         className="text-xs font-medium text-red-500 hover:text-red-700 transition-colors"
       >
@@ -93,7 +102,7 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
 
   if (card) {
     return (
-      <div className="rounded-xl border border-neutral-200 bg-white p-3">
+      <div className="chigzo-card p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cluvo-primary/10 text-xs font-bold text-cluvo-primary">
@@ -107,6 +116,9 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
           <span className="text-neutral-500">Joined {joined}</span>
           {removeControl}
         </div>
+        {error && (
+          <p role="alert" className="mt-2 text-xs text-red-600">{error}</p>
+        )}
       </div>
     )
   }
@@ -123,7 +135,10 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
       </td>
       <td className="px-4 py-3">{rolePill}</td>
       <td className="px-4 py-3 text-neutral-500">{joined}</td>
-      <td className="px-4 py-3 text-right">{removeControl}</td>
+      <td className="px-4 py-3 text-right">
+        {removeControl}
+        {error && <p role="alert" className="mt-1 text-xs text-red-600">{error}</p>}
+      </td>
     </tr>
   )
 }

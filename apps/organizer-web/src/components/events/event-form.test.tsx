@@ -12,6 +12,7 @@ const { mockUploadImage, mockUploadVideo } = vi.hoisted(() => ({
 vi.mock("../../lib/cloudinary", () => ({
   uploadToCloudinary: mockUploadImage,
   uploadVideoToCloudinary: mockUploadVideo,
+  cloudinaryImageUrl: (url: string) => url,
   videoPosterUrl: (url: string) => url,
   UPLOAD_CANCELLED: "UPLOAD_CANCELLED",
   CLOUDINARY_FOLDERS: {

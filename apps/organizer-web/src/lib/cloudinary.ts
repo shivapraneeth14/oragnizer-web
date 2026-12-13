@@ -350,6 +350,49 @@ export async function uploadVideoToCloudinary(file: File, options: UploadOptions
   return result.eagerUrl ?? cloudinaryPlayableVideoUrl(result.secureUrl)
 }
 
+export interface CloudinaryImageOptions {
+  width?: number
+  height?: number
+  /** `fill` crops to the exact box; `limit` (default) preserves the frame. */
+  crop?: "limit" | "fill"
+}
+
+/**
+ * Adds delivery transformations (modern format + auto quality + a capped size)
+ * to an uploaded Cloudinary image. Non-Cloudinary URLs are returned unchanged.
+ * Video poster URLs (`/video/upload/....jpg`) are treated as images.
+ */
+export function cloudinaryImageUrl(url: string, options: CloudinaryImageOptions = {}): string {
+  if (!url) return url
+
+  const imageMarker = "/image/upload/"
+  const videoMarker = "/video/upload/"
+  let marker = ""
+  if (url.includes(imageMarker)) {
+    marker = imageMarker
+  } else if (url.includes(videoMarker) && /\.(jpe?g|png|webp)(\?.*)?$/i.test(url)) {
+    marker = videoMarker
+  } else {
+    return url
+  }
+
+  const idx = url.indexOf(marker)
+  const rest = url.slice(idx + marker.length)
+  // Already transformed (avoids stacking on re-render).
+  if (/\b(?:f_auto|q_auto)\b/.test(rest.split("/")[0])) return url
+
+  const parts = ["f_auto", "q_auto"]
+  if (options.width) parts.push(`w_${Math.round(options.width)}`)
+  if (options.height) parts.push(`h_${Math.round(options.height)}`)
+  if (options.height && options.crop === "fill") {
+    parts.push("c_fill", "g_auto")
+  } else {
+    parts.push("c_limit")
+  }
+
+  return url.slice(0, idx + marker.length) + parts.join(",") + "/" + rest
+}
+
 export function videoPosterUrl(videoUrl: string): string {
   return videoUrl.replace(/\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i, ".jpg$2")
 }

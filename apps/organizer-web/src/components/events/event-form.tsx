@@ -3,16 +3,18 @@ import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from "react-lea
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 import type { LatLngLiteral } from "leaflet"
-import { uploadToCloudinary, uploadVideoToCloudinary, videoPosterUrl, UPLOAD_CANCELLED, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
+import { uploadToCloudinary, uploadVideoToCloudinary, cloudinaryImageUrl, videoPosterUrl, UPLOAD_CANCELLED, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
 import { reverseGeocode, searchPlaces } from "../../lib/geocode"
 import type { PlaceResult } from "../../lib/geocode"
 import type { EventFormData, DescriptionFields } from "../../hooks/use-events"
 import { emptyForm, composeDescription, parseDescription, emptyDescriptionFields, toDatetimeLocal } from "../../hooks/use-events"
 import DropdownSelect from "../dropdown-select"
+import Dialog from "../dialog"
 
 interface Props {
   initial?: EventFormData
   saving: boolean
+  error?: string | null
   onSave: (data: EventFormData) => Promise<void>
   onClose: () => void
 }
@@ -27,7 +29,7 @@ const eventCategories = [
 
 const pinIcon = L.divIcon({
   className: "",
-  html: `<svg width="32" height="32" viewBox="0 0 24 24" fill="#C2185B" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>`,
+  html: `<svg width="32" height="32" viewBox="0 0 24 24" fill="#183D35" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>`,
   iconSize: [32, 32],
   iconAnchor: [16, 32],
 })
@@ -62,7 +64,7 @@ function parseCoord(value: string): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-export default function EventForm({ initial, saving, onSave, onClose }: Props) {
+export default function EventForm({ initial, saving, error, onSave, onClose }: Props) {
   const [form, setForm] = useState<EventFormData>(initial || emptyForm)
   const [uploading, setUploading] = useState(false)
   const [imageProgress, setImageProgress] = useState<number | null>(null)
@@ -297,14 +299,30 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
 
   const isEditing = !!initial
 
+  const handleClose = () => {
+    abortVideoUpload()
+    abortImageUpload()
+    onClose()
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-xl">
+    <Dialog
+      onClose={handleClose}
+      labelledBy="event-form-title"
+      backdrop="dim"
+      dismissible={!placeOpen}
+    >
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white shadow-[var(--shadow-strong)]">
         <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-4 sm:px-6">
-          <h3 className="text-lg font-semibold text-neutral-900">
+          <h3 id="event-form-title" className="font-display text-lg font-bold tracking-[-0.03em] text-cluvo-primary">
             {isEditing ? "Edit Event" : "Create Event"}
           </h3>
-          <button onClick={() => { abortVideoUpload(); abortImageUpload(); onClose() }} className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600"
+            aria-label="Close event form"
+          >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
@@ -319,9 +337,15 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
             <div className="flex items-center gap-3">
               <div className="relative flex h-20 w-32 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50">
                 {form.image_url ? (
-                  <img src={form.image_url} alt="" className="h-full w-full object-cover" />
+                  <img
+                    src={cloudinaryImageUrl(form.image_url, { width: 256, height: 160, crop: "fill" })}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover"
+                  />
                 ) : (
-                  <span className="text-xs text-neutral-400">No image</span>
+                  <span className="text-xs text-neutral-500">No image</span>
                 )}
                 {uploading && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60">
@@ -360,7 +384,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
               </div>
             </div>
             {imageError && <p className="mt-1.5 text-xs text-red-500">{imageError}</p>}
-            <p className="mt-1 text-[11px] text-neutral-400">JPEG, PNG, WebP or GIF · up to 10 MB</p>
+            <p className="mt-1 text-[11px] text-neutral-500">JPEG, PNG, WebP or GIF · up to 10 MB</p>
           </div>
 
           {/* Video (optional) */}
@@ -377,8 +401,14 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
               <div className="relative flex h-20 w-32 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-900">
                 {form.video_url ? (
                   <>
-                    <img src={videoPosterUrl(form.video_url)} alt="" className="h-full w-full object-cover"
-                      onError={(e) => { (e.target as HTMLImageElement).style.display = "none" }} />
+                    <img
+                      src={cloudinaryImageUrl(videoPosterUrl(form.video_url), { width: 256, height: 160, crop: "fill" })}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                      onError={(e) => { (e.target as HTMLImageElement).style.display = "none" }}
+                    />
                     <div className="absolute inset-0 flex items-center justify-center">
                       <svg className="h-7 w-7 text-white/80" fill="currentColor" viewBox="0 0 24 24">
                         <path d="M8 5v14l11-7z" />
@@ -386,7 +416,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
                     </div>
                   </>
                 ) : (
-                  <span className="text-xs text-neutral-400">No video</span>
+                  <span className="text-xs text-neutral-500">No video</span>
                 )}
                 {videoUploading && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60">
@@ -425,15 +455,16 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
               </div>
             </div>
             {videoError && <p className="mt-1.5 text-xs text-red-500">{videoError}</p>}
-            <p className="mt-1 text-[11px] text-neutral-400">MP4, WebM, MOV, M4V or OGG · up to 100 MB · 4K max</p>
+            <p className="mt-1 text-[11px] text-neutral-500">MP4, WebM, MOV, M4V or OGG · up to 100 MB · 4K max</p>
           </div>
 
           {/* Title */}
           <div>
-            <label className="mb-1 block text-xs font-medium text-neutral-500">Title *</label>
-            <input value={form.title} onChange={(e) => update("title", e.target.value)}
+            <label htmlFor="event-title" className="mb-1 block text-xs font-medium text-neutral-500">Title *</label>
+            <input id="event-title" value={form.title} onChange={(e) => update("title", e.target.value)}
               placeholder="Event title"
-              className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+              aria-required="true"
+              className="chigzo-input"
             />
           </div>
 
@@ -442,42 +473,42 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
             <label className="mb-1 block text-xs font-medium text-neutral-500">Description</label>
 
             <div>
-              <label className="mb-1 block text-xs text-neutral-400">About this event</label>
-              <textarea value={descFields.about} onChange={(e) => updateDesc("about", e.target.value)}
+              <label htmlFor="event-description-about" className="mb-1 block text-xs text-neutral-500">About this event</label>
+              <textarea id="event-description-about" value={descFields.about} onChange={(e) => updateDesc("about", e.target.value)}
                 placeholder="What is this event about?" rows={2}
-                className="w-full resize-none rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+                className="chigzo-input resize-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs text-neutral-400">What you'll get</label>
-              <textarea value={descFields.highlights} onChange={(e) => updateDesc("highlights", e.target.value)}
+              <label htmlFor="event-description-highlights" className="mb-1 block text-xs text-neutral-500">What you'll get</label>
+              <textarea id="event-description-highlights" value={descFields.highlights} onChange={(e) => updateDesc("highlights", e.target.value)}
                 placeholder="Key takeaways, benefits, what attendees will gain…" rows={2}
-                className="w-full resize-none rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+                className="chigzo-input resize-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs text-neutral-400">Schedule / Agenda</label>
-              <textarea value={descFields.schedule} onChange={(e) => updateDesc("schedule", e.target.value)}
+              <label htmlFor="event-description-schedule" className="mb-1 block text-xs text-neutral-500">Schedule / Agenda</label>
+              <textarea id="event-description-schedule" value={descFields.schedule} onChange={(e) => updateDesc("schedule", e.target.value)}
                 placeholder="Timeline, session times, breaks…" rows={2}
-                className="w-full resize-none rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+                className="chigzo-input resize-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs text-neutral-400">What to bring <span className="text-neutral-300">(optional)</span></label>
-              <textarea value={descFields.bring} onChange={(e) => updateDesc("bring", e.target.value)}
+              <label htmlFor="event-description-bring" className="mb-1 block text-xs text-neutral-500">What to bring <span className="text-neutral-300">(optional)</span></label>
+              <textarea id="event-description-bring" value={descFields.bring} onChange={(e) => updateDesc("bring", e.target.value)}
                 placeholder="Items attendees should bring…" rows={1}
-                className="w-full resize-none rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+                className="chigzo-input resize-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs text-neutral-400">Additional info <span className="text-neutral-300">(optional)</span></label>
-              <textarea value={descFields.notes} onChange={(e) => updateDesc("notes", e.target.value)}
+              <label htmlFor="event-description-notes" className="mb-1 block text-xs text-neutral-500">Additional info <span className="text-neutral-300">(optional)</span></label>
+              <textarea id="event-description-notes" value={descFields.notes} onChange={(e) => updateDesc("notes", e.target.value)}
                 placeholder="Parking, dress code, refund policy, etc…" rows={1}
-                className="w-full resize-none rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+                className="chigzo-input resize-none"
               />
             </div>
           </div>
@@ -485,25 +516,31 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
           {/* Start / End Date */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">Start *</label>
-              <input type="datetime-local" value={form.start_date}
+              <label htmlFor="event-start-date" className="mb-1 block text-xs font-medium text-neutral-500">Start *</label>
+              <input id="event-start-date" type="datetime-local" value={form.start_date}
+                aria-required="true"
+                aria-invalid={Boolean(errors.start)}
+                aria-describedby={errors.start ? "event-start-error" : undefined}
                 onChange={(e) => { setErrors((p) => ({ ...p, start: undefined })); update("start_date", e.target.value) }}
                 min={initial ? undefined : toDatetimeLocal(new Date().toISOString())}
                 className={`w-full rounded-lg border px-3.5 py-2 text-sm outline-none transition focus:ring-1 focus:ring-cluvo-primary/20 ${
                   errors.start ? "border-red-400 focus:border-red-500" : "border-neutral-300 focus:border-cluvo-primary"
                 }`}
               />
-              {errors.start && <p className="mt-1 text-xs text-red-500">{errors.start}</p>}
+              {errors.start && <p id="event-start-error" className="mt-1 text-xs text-red-500">{errors.start}</p>}
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">End *</label>
-              <input type="datetime-local" value={form.end_date}
+              <label htmlFor="event-end-date" className="mb-1 block text-xs font-medium text-neutral-500">End *</label>
+              <input id="event-end-date" type="datetime-local" value={form.end_date}
+                aria-required="true"
+                aria-invalid={Boolean(errors.end)}
+                aria-describedby={errors.end ? "event-end-error" : undefined}
                 onChange={(e) => { setErrors((p) => ({ ...p, end: undefined })); update("end_date", e.target.value) }}
                 className={`w-full rounded-lg border px-3.5 py-2 text-sm outline-none transition focus:ring-1 focus:ring-cluvo-primary/20 ${
                   errors.end ? "border-red-400 focus:border-red-500" : "border-neutral-300 focus:border-cluvo-primary"
                 }`}
               />
-              {errors.end && <p className="mt-1 text-xs text-red-500">{errors.end}</p>}
+              {errors.end && <p id="event-end-error" className="mt-1 text-xs text-red-500">{errors.end}</p>}
             </div>
           </div>
 
@@ -529,14 +566,15 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
                   if (e.key === "Escape") setPlaceOpen(false)
                 }}
                 placeholder="Search a place or address…"
+                aria-label="Search for a venue or address"
                 className="w-full rounded-lg border border-neutral-300 py-2 pl-9 pr-3 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
               />
               {placeOpen && (placeSearching || placeQuery.trim().length >= 3) && (
                 <div className="absolute z-[1100] mt-1 w-full overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-lg">
                   {placeSearching ? (
-                    <p className="px-3 py-2 text-xs text-neutral-400">Searching…</p>
+                    <p className="px-3 py-2 text-xs text-neutral-500">Searching…</p>
                   ) : placeResults.length === 0 ? (
-                    <p className="px-3 py-2 text-xs text-neutral-400">No matches found.</p>
+                    <p className="px-3 py-2 text-xs text-neutral-500">No matches found.</p>
                   ) : (
                     placeResults.map((p, i) => (
                       <button key={`${p.lat}-${p.lng}-${i}`} type="button" onClick={() => selectPlace(p)}
@@ -580,7 +618,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
                 </button>
               </div>
             ) : (
-              <p className="mt-2 text-xs text-neutral-400">Click on the map to drop a pin.</p>
+              <p className="mt-2 text-xs text-neutral-500">Click on the map to drop a pin.</p>
             )}
           </div>
 
@@ -597,7 +635,7 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
             {errors.location ? (
               <p className="mt-1 text-xs text-red-500">{errors.location}</p>
             ) : (
-              <p className="mt-1 text-xs text-neutral-400">
+              <p className="mt-1 text-xs text-neutral-500">
                 {locating ? "Looking up the address…" : "Auto-filled from the map pin — move the pin to change it."}
               </p>
             )}
@@ -606,27 +644,28 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
           {/* Capacity / Price */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">Capacity</label>
-              <input type="number" min="0" value={form.capacity}
+              <label htmlFor="event-capacity" className="mb-1 block text-xs font-medium text-neutral-500">Capacity</label>
+              <input id="event-capacity" type="number" min="0" value={form.capacity}
                 onChange={(e) => update("capacity", e.target.value)}
                 placeholder="Max attendees"
-                className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+                className="chigzo-input"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-neutral-500">Price (₹)</label>
-              <input type="number" min="0" step="0.01" value={form.price}
+              <label htmlFor="event-price" className="mb-1 block text-xs font-medium text-neutral-500">Price (₹)</label>
+              <input id="event-price" type="number" min="0" step="0.01" value={form.price}
                 onChange={(e) => update("price", e.target.value)}
                 placeholder="0 = Free"
-                className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+                className="chigzo-input"
               />
             </div>
           </div>
 
           {/* Category */}
           <div>
-            <label className="mb-1 block text-xs font-medium text-neutral-500">Category</label>
+            <label htmlFor="event-category" className="mb-1 block text-xs font-medium text-neutral-500">Category</label>
             <DropdownSelect
+              id="event-category"
               value={form.category}
               onChange={(v) => { setErrors((p) => ({ ...p, category: undefined })); update("category", v) }}
               options={eventCategories.map((c) => ({ value: c, label: c }))}
@@ -681,20 +720,25 @@ export default function EventForm({ initial, saving, onSave, onClose }: Props) {
           </div>
 
           {/* Actions */}
+          {error && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+              {error}
+            </div>
+          )}
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={() => { abortVideoUpload(); abortImageUpload(); onClose() }}
-              className="w-full rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-50 sm:w-auto"
+            <button type="button" onClick={handleClose}
+              className="chigzo-btn chigzo-btn-outline w-full sm:w-auto"
             >
               Cancel
             </button>
             <button type="submit" disabled={saving || locating || uploading || videoUploading || !form.title.trim() || !form.category}
-              className="w-full rounded-lg bg-cluvo-primary px-4 py-2 text-sm font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50 sm:w-auto"
+              className="chigzo-btn chigzo-btn-primary w-full disabled:opacity-50 sm:w-auto"
             >
               {saving ? "Saving..." : locating ? "Locating..." : isEditing ? "Save changes" : "Create event"}
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </Dialog>
   )
 }
