@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { cloudinaryImageUrl } from "../../lib/cloudinary"
+import Dialog from "../dialog"
 
 interface PreviewItem {
   id: string
@@ -42,22 +44,14 @@ export default function VideoPreviewModal({ item, onClose }: Props) {
   useEffect(() => {
     if (!item) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault()
-        handleClose()
-      }
       if (e.key === " ") {
         const video = videoRef.current
         if (video && !video.paused) e.preventDefault()
       }
     }
     document.addEventListener("keydown", onKey)
-    document.body.style.overflow = "hidden"
-    return () => {
-      document.removeEventListener("keydown", onKey)
-      document.body.style.overflow = ""
-    }
-  }, [item, handleClose])
+    return () => document.removeEventListener("keydown", onKey)
+  }, [item])
 
   if (!item) return null
 
@@ -76,28 +70,28 @@ export default function VideoPreviewModal({ item, onClose }: Props) {
   }
 
   return (
-    <div
-      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm sm:p-8"
-      onClick={handleClose}
+    <Dialog
+      onClose={handleClose}
+      labelledBy="video-preview-title"
+      backdrop="black"
+      className="animate-fade-in p-4 sm:p-8"
     >
-      <div
-        className="animate-zoom-in w-full max-w-5xl overflow-hidden rounded-2xl border border-white/10 bg-neutral-900 shadow-strong"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="animate-zoom-in w-full max-w-5xl overflow-hidden rounded-2xl border border-white/10 bg-neutral-900 shadow-strong">
         <div className="flex items-center justify-between gap-4 px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-cluvo-primary/15 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#E91E63]">
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white/80">
               <svg className="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M8 5v14l11-7z" />
               </svg>
               Video
             </span>
-            <span className="truncate text-sm font-medium text-white">
+            <span id="video-preview-title" className="truncate text-sm font-medium text-white">
               {item.caption || "Video preview"}
             </span>
           </div>
           <button
             ref={closeRef}
+            type="button"
             onClick={handleClose}
             aria-label="Close video player"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 transition hover:bg-white/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cluvo-primary"
@@ -116,6 +110,7 @@ export default function VideoPreviewModal({ item, onClose }: Props) {
               </svg>
               <p className="text-sm text-white/70">Could not play this video.</p>
               <button
+                type="button"
                 onClick={handleClose}
                 className="rounded-lg bg-white/10 px-4 py-1.5 text-sm font-medium text-white transition hover:bg-white/20"
               >
@@ -127,7 +122,7 @@ export default function VideoPreviewModal({ item, onClose }: Props) {
               <video
                 ref={videoRef}
                 src={item.url}
-                poster={item.thumbnail_url || undefined}
+                poster={item.thumbnail_url ? cloudinaryImageUrl(item.thumbnail_url, { width: 1200 }) : undefined}
                 controls
                 playsInline
                 autoPlay
@@ -144,11 +139,12 @@ export default function VideoPreviewModal({ item, onClose }: Props) {
               />
               {!playing && (
                 <button
+                  type="button"
                   onClick={play}
                   aria-label="Play video"
                   className="absolute inset-0 flex items-center justify-center bg-black/40 transition group"
                 >
-                  <span className="flex h-16 w-16 items-center justify-center rounded-full bg-cluvo-primary text-white shadow-lg transition group-hover:scale-110 group-hover:bg-[#E91E63] sm:h-20 sm:w-20">
+                  <span className="flex h-16 w-16 items-center justify-center rounded-full bg-cluvo-primary text-white shadow-lg transition group-hover:scale-110 group-hover:bg-cluvo-secondary sm:h-20 sm:w-20">
                     <svg className="ml-1 h-7 w-7 sm:h-8 sm:w-8" viewBox="0 0 24 24" fill="currentColor">
                       <path d="M8 5v14l11-7z" />
                     </svg>
@@ -167,6 +163,6 @@ export default function VideoPreviewModal({ item, onClose }: Props) {
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   )
 }

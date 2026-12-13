@@ -1,7 +1,7 @@
-export async function copyText(text: string): Promise<void> {
+export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
-    return
+    return true
   } catch {
     // Clipboard API unavailable — fall through to legacy path
   }
@@ -12,7 +12,9 @@ export async function copyText(text: string): Promise<void> {
   document.body.appendChild(textarea)
   textarea.select()
   try {
-    document.execCommand("copy")
+    return document.execCommand("copy")
+  } catch {
+    return false
   } finally {
     document.body.removeChild(textarea)
   }

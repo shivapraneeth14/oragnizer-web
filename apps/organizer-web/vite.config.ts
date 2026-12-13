@@ -30,8 +30,8 @@ export default defineConfig({
         name: "chigzo Organizer",
         short_name: "chigzo Organizer",
         description: "chigzo organizer dashboard for creating and managing events.",
-        theme_color: "#C2185B",
-        background_color: "#ffffff",
+        theme_color: "#183D35",
+        background_color: "#F7F5EF",
         display: "standalone",
         start_url: "/",
         scope: "/",
@@ -54,10 +54,29 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,png,svg,ico,woff2}"],
+        // Never pre-download feature chunks the visitor has not used. The
+        // city dataset alone is several megabytes.
+        globIgnores: [
+          "**/event-form-*.js",
+          "**/check-in-page-*.js",
+          "**/scan-modal-*.js",
+          "**/location-fields-*.js",
+          "**/city-select-*.js",
+          "**/new-user-flow-*.js",
+        ],
         navigateFallback: "/index.html",
         cleanupOutdatedCaches: true,
-        maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
+          {
+            // Lazy chunks are cached the first time they are actually used.
+            urlPattern: /\/assets\/.*\.(?:js|css)$/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "app-chunks",
+              expiration: { maxEntries: 60, maxAgeSeconds: 2592000 },
+            },
+          },
           {
             urlPattern: /\.(?:png|jpg|jpeg|svg|gif|webp)$/,
             handler: "CacheFirst",
@@ -71,6 +90,16 @@ export default defineConfig({
     }),
   ],
   server: { host: "0.0.0.0" },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom", "react-router-dom"],
+          "vendor-supabase": ["@supabase/supabase-js"],
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

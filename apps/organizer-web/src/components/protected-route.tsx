@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { Navigate } from "react-router-dom"
+import { Navigate, useLocation } from "react-router-dom"
 import { useAuth } from "../auth-context"
 import { supabaseFetch } from "../supabase-fetch"
+import { rememberPostLoginPath } from "../lib/post-login"
 
 export default function ProtectedRoute({ children }: { children: ReactNode }) {
   const { session, loading, blockSession } = useAuth()
+  const location = useLocation()
   const [checking, setChecking] = useState(false)
   const [allowed, setAllowed] = useState<boolean | null>(null)
   const [verifyError, setVerifyError] = useState<string | null>(null)
@@ -49,7 +51,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (loading || checking || (session && allowed === null)) {
     return (
-      <div className="flex h-screen items-center justify-center bg-neutral-50">
+      <div className="flex h-dvh items-center justify-center bg-neutral-50">
         <svg className="h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -60,8 +62,8 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (verifyError) {
     return (
-      <div className="flex h-screen items-center justify-center bg-neutral-50 p-6">
-        <div className="w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-6 text-center shadow-soft">
+      <div className="flex h-dvh items-center justify-center bg-neutral-50 p-6">
+        <div className="chigzo-card chigzo-card-shadow w-full max-w-sm p-6 text-center">
           <p className="text-sm text-neutral-600">{verifyError}</p>
           <div className="mt-5 flex flex-col gap-2">
             <button
@@ -71,7 +73,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
                 setAllowed(null)
                 setRetryKey((k) => k + 1)
               }}
-              className="w-full rounded-lg bg-cluvo-primary px-4 py-2.5 text-sm font-medium text-white transition hover:bg-cluvo-primary-dark"
+              className="chigzo-btn chigzo-btn-primary w-full"
             >
               Try again
             </button>
@@ -82,7 +84,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
                 setVerifyError(null)
                 setAllowed(false)
               }}
-              className="w-full rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-600 transition hover:bg-neutral-50"
+              className="chigzo-btn chigzo-btn-outline w-full"
             >
               Sign in again
             </button>
@@ -94,9 +96,9 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (deletionGrace) {
     return (
-      <div className="flex h-screen items-center justify-center bg-neutral-50 p-6">
-        <div className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-6 text-center shadow-soft">
-          <h1 className="text-lg font-semibold text-neutral-900">
+      <div className="flex h-dvh items-center justify-center bg-neutral-50 p-6">
+        <div className="chigzo-card chigzo-card-shadow w-full max-w-md p-6 text-center">
+          <h1 className="font-display text-lg font-bold tracking-[-0.03em] text-cluvo-primary">
             Your account is scheduled for deletion
           </h1>
           <p className="mt-2 text-sm text-neutral-600">
@@ -125,7 +127,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
                   // reliable restore path.
                 }
               }}
-              className="w-full rounded-lg bg-cluvo-primary px-4 py-2.5 text-sm font-medium text-white transition hover:bg-cluvo-primary-dark"
+              className="chigzo-btn chigzo-btn-primary w-full"
             >
               Keep my account
             </button>
@@ -136,7 +138,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
                 setDeletionGrace(false)
                 setAllowed(false)
               }}
-              className="w-full rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-600 transition hover:bg-neutral-50"
+              className="chigzo-btn chigzo-btn-outline w-full"
             >
               Sign out
             </button>
@@ -146,6 +148,9 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
     )
   }
 
-  if (!session || allowed === false) return <Navigate to="/" replace />
+  if (!session || allowed === false) {
+    rememberPostLoginPath(location.pathname)
+    return <Navigate to="/" replace />
+  }
   return <>{children}</>
 }

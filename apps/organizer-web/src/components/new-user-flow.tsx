@@ -83,10 +83,15 @@ export default function NewUserFlow({ onBack, initialData, onSubmitted }: Props)
 
   return (
     <div>
-      <button type="button" onClick={onBack} className="mb-4 text-sm text-cluvo-primary hover:underline">&larr; Back</button>
+      <button type="button" onClick={onBack} className="mb-5 inline-flex items-center gap-1.5 text-[13px] font-semibold text-cluvo-secondary transition hover:text-cluvo-primary">&larr; Back</button>
 
-      <h2 className="text-xl font-semibold text-neutral-900">Create Your Community</h2>
-      <p className="mt-1 text-sm text-neutral-500">
+      <div className="flex gap-1.5">
+        <span className={`h-1 flex-1 rounded-full ${communityStep === 1 ? "bg-cluvo-primary" : "bg-neutral-200"}`} />
+        <span className={`h-1 flex-1 rounded-full ${communityStep === 2 ? "bg-cluvo-primary" : "bg-neutral-200"}`} />
+      </div>
+
+      <h2 className="mt-5 font-display text-[26px] font-bold leading-tight tracking-[-0.045em] text-cluvo-primary">Create Your Community</h2>
+      <p className="mt-2 text-[13px] leading-relaxed text-neutral-500">
         Fill in your community details. Once submitted, our team will review and verify your community.
       </p>
 
@@ -113,7 +118,7 @@ export default function NewUserFlow({ onBack, initialData, onSubmitted }: Props)
           <button
             type="button"
             onClick={() => setCommunityStep(1)}
-            className="rounded-lg border border-neutral-300 px-5 py-2 text-sm font-medium text-neutral-600 transition hover:bg-neutral-50"
+            className="chigzo-btn chigzo-btn-outline"
           >
             Previous
           </button>
@@ -125,7 +130,7 @@ export default function NewUserFlow({ onBack, initialData, onSubmitted }: Props)
             type="button"
             onClick={() => setCommunityStep(2)}
             disabled={missingCommunityFields(communityData).step1.length > 0}
-            className="rounded-lg bg-cluvo-primary px-6 py-2 text-sm font-medium text-white transition hover:bg-cluvo-primary-dark disabled:opacity-50"
+            className="chigzo-btn chigzo-btn-primary"
           >
             Next
           </button>
@@ -134,7 +139,7 @@ export default function NewUserFlow({ onBack, initialData, onSubmitted }: Props)
             type="button"
             onClick={handleCreate}
             disabled={submitting || !termsAccepted || missingCommunityFields(communityData).step2.length > 0}
-            className="rounded-lg bg-cluvo-primary px-6 py-2 text-sm font-medium text-white transition hover:bg-cluvo-primary-dark disabled:opacity-50"
+            className="chigzo-btn chigzo-btn-primary"
           >
             {submitting ? "Submitting for Review..." : "Submit for Verification"}
           </button>
@@ -146,7 +151,7 @@ export default function NewUserFlow({ onBack, initialData, onSubmitted }: Props)
           if (missing.length === 0) return null
           return (
             <div className="mt-3 w-full text-right">
-              <p className="text-xs text-neutral-400">Complete: {missing.join(", ")}</p>
+              <p className="text-xs text-neutral-500">Complete: {missing.join(", ")}</p>
             </div>
           )
         })()}

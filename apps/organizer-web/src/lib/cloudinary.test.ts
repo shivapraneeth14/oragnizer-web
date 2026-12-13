@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { CLOUDINARY_FOLDERS, uploadToCloudinary } from "./cloudinary"
+import { CLOUDINARY_FOLDERS, cloudinaryImageUrl, uploadToCloudinary } from "./cloudinary"
 import { supabase } from "../supabase"
 
 class FakeXHR {
@@ -58,6 +58,45 @@ function stubSignature(folder = "chigzo/test/avatars") {
   vi.stubGlobal("fetch", fetchMock)
   return fetchMock
 }
+
+describe("cloudinaryImageUrl", () => {
+  const base =
+    "https://res.cloudinary.com/test-cloud/image/upload/v1700000000/chigzo/events/cover.jpg"
+
+  it("adds modern format, auto quality and a width cap", () => {
+    expect(cloudinaryImageUrl(base, { width: 600 })).toBe(
+      "https://res.cloudinary.com/test-cloud/image/upload/f_auto,q_auto,w_600,c_limit/v1700000000/chigzo/events/cover.jpg",
+    )
+  })
+
+  it("fills an exact box when requested", () => {
+    expect(cloudinaryImageUrl(base, { width: 240, height: 160, crop: "fill" })).toBe(
+      "https://res.cloudinary.com/test-cloud/image/upload/f_auto,q_auto,w_240,h_160,c_fill,g_auto/v1700000000/chigzo/events/cover.jpg",
+    )
+  })
+
+  it("leaves non-Cloudinary URLs untouched", () => {
+    const external = "https://example.supabase.co/storage/v1/object/public/banner.jpg"
+    expect(cloudinaryImageUrl(external, { width: 200 })).toBe(external)
+  })
+
+  it("does not stack transformations on an already transformed URL", () => {
+    const transformed = base.replace(
+      "/image/upload/",
+      "/image/upload/f_auto,q_auto,w_600/",
+    )
+    expect(cloudinaryImageUrl(transformed, { width: 300 })).toBe(transformed)
+  })
+
+  it("transforms video poster JPGs but not video files", () => {
+    expect(
+      cloudinaryImageUrl("https://res.cloudinary.com/c/video/upload/v1/a.jpg", { width: 600 }),
+    ).toContain("/video/upload/f_auto,q_auto,w_600,c_limit/")
+    expect(
+      cloudinaryImageUrl("https://res.cloudinary.com/c/video/upload/v1/a.mp4", { width: 600 }),
+    ).toBe("https://res.cloudinary.com/c/video/upload/v1/a.mp4")
+  })
+})
 
 describe("signed Cloudinary upload", () => {
   afterEach(() => {

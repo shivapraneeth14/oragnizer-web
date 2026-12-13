@@ -1,8 +1,9 @@
-import { useState, useCallback, useRef, useEffect } from "react"
+import { lazy, Suspense, useState, useCallback, useRef, useEffect } from "react"
 import PhoneInput from "react-phone-number-input"
 import "react-phone-number-input/style.css"
-import { Country, State, City } from "country-state-city"
 import DropdownSelect from "./dropdown-select"
+
+const LocationFields = lazy(() => import("./location-fields"))
 
 const categories = [
   "Technology", "Sports & Fitness", "Music & Arts",
@@ -73,11 +74,6 @@ export default function CommunityDetailsForm({ data, onChange, checkName, checkE
     onChange({ ...data, [key]: value })
   }, [data, onChange])
 
-  const countries = Country.getAllCountries()
-  const countryCode = data.country
-  const states = countryCode ? State.getStatesOfCountry(countryCode) : []
-  const cities = countryCode && data.state ? City.getCitiesOfState(countryCode, data.state) : []
-
   useEffect(() => {
     if (nameTimer.current) clearTimeout(nameTimer.current)
     const n = data.community_name.trim()
@@ -129,13 +125,17 @@ export default function CommunityDetailsForm({ data, onChange, checkName, checkE
   return step === 1 ? (
     <div className="space-y-4">
       <div>
-        <label className="mb-1 block text-xs font-medium text-neutral-600">Community name *</label>
+        <label htmlFor="community-name" className="chigzo-label">Community name *</label>
         <div className="relative">
           <input
+            id="community-name"
             value={data.community_name}
             onChange={(e) => update("community_name", e.target.value)}
             placeholder="My Awesome Community"
-            className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 pr-8 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+            aria-required="true"
+            aria-invalid={nameAvailable === false}
+            aria-describedby={nameAvailable === false ? "community-name-error" : undefined}
+            className="chigzo-input pr-8"
           />
           <span className="absolute right-3 top-1/2 -translate-y-1/2">
             {checkingName ? (
@@ -155,13 +155,14 @@ export default function CommunityDetailsForm({ data, onChange, checkName, checkE
           </span>
         </div>
         {nameAvailable === false && (
-          <p className="mt-0.5 text-xs text-red-500">This name is already taken</p>
+          <p id="community-name-error" className="mt-0.5 text-xs text-red-500">This name is already taken</p>
         )}
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-neutral-600">Category</label>
+        <label htmlFor="community-category" className="chigzo-label">Category</label>
         <DropdownSelect
+          id="community-category"
           value={data.category}
           onChange={(v) => update("category", v)}
           options={categories.map((c) => ({ value: c, label: c }))}
@@ -172,58 +173,43 @@ export default function CommunityDetailsForm({ data, onChange, checkName, checkE
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-neutral-600">Description *</label>
+        <label htmlFor="community-description" className="chigzo-label">Description *</label>
         <textarea
+          id="community-description"
           value={data.description}
           onChange={(e) => update("description", e.target.value)}
           placeholder="Tell people what your community is about..."
           rows={3}
-          className="w-full resize-none rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+          aria-required="true"
+          className="chigzo-input resize-none"
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-neutral-600">Country</label>
-          <DropdownSelect
-            value={data.country}
-            onChange={(v) => onChange({ ...data, country: v, state: "", city: "" })}
-            options={countries.map((c) => ({ value: c.isoCode, label: c.name }))}
-            placeholder="Country"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-neutral-600">State</label>
-          <DropdownSelect
-            value={data.state}
-            onChange={(v) => onChange({ ...data, state: v, city: "" })}
-            options={states.map((s) => ({ value: s.isoCode, label: s.name }))}
-            placeholder="State"
-            disabled={!data.country}
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-neutral-600">City</label>
-          <DropdownSelect
-            value={data.city}
-            onChange={(v) => update("city", v)}
-            options={cities.map((c) => ({ value: c.name, label: c.name }))}
-            placeholder="City"
-            disabled={!data.state}
-          />
-        </div>
-      </div>
+      <Suspense
+        fallback={
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="status" aria-live="polite">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-[66px] animate-pulse rounded-[9px] bg-neutral-100" />
+            ))}
+          </div>
+        }
+      >
+        <LocationFields data={data} onChange={onChange} />
+      </Suspense>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
-          <label className="mb-1 block text-xs font-medium text-neutral-600">Contact email</label>
+          <label htmlFor="community-email" className="chigzo-label">Contact email</label>
           <div className="relative">
             <input
+              id="community-email"
               type="email"
               value={data.contact_email}
               onChange={(e) => update("contact_email", e.target.value)}
               placeholder="community@example.com"
-              className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 pr-8 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+              aria-invalid={emailAvailable === false}
+              aria-describedby={emailAvailable === false ? "community-email-error" : undefined}
+              className="chigzo-input pr-8"
             />
             <span className="absolute right-3 top-1/2 -translate-y-1/2">
               {checkingEmail ? (
@@ -243,33 +229,36 @@ export default function CommunityDetailsForm({ data, onChange, checkName, checkE
             </span>
           </div>
           {emailAvailable === false && (
-            <p className="mt-0.5 text-xs text-red-500">This email is already associated with another community</p>
+            <p id="community-email-error" className="mt-0.5 text-xs text-red-500">This email is already associated with another community</p>
           )}
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-neutral-600">Contact phone</label>
+          <label htmlFor="community-phone" className="chigzo-label">Contact phone</label>
           <PhoneInput
+            id="community-phone"
+            aria-label="Contact phone"
             value={data.contact_phone}
             onChange={(v) => update("contact_phone", v || "")}
             defaultCountry="IN"
-            className="w-full rounded-lg border border-neutral-300 px-3.5 py-2 text-sm [&_.PhoneInputInput]:border-0 [&_.PhoneInputInput]:outline-none [&_.PhoneInputCountrySelect]:outline-none"
+            className="chigzo-input flex items-center [&_.PhoneInputInput]:border-0 [&_.PhoneInputInput]:bg-transparent [&_.PhoneInputInput]:outline-none [&_.PhoneInputCountrySelect]:outline-none"
           />
         </div>
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-neutral-600">Tags</label>
-        <div className="flex flex-wrap gap-1.5 rounded-lg border border-neutral-300 px-3.5 py-2">
+        <label htmlFor="community-tags" className="chigzo-label">Tags</label>
+        <div className="chigzo-input flex flex-wrap items-center gap-1.5">
           {data.tags.map((tag) => (
             <span
               key={tag}
-              className="flex items-center gap-1 rounded-full bg-cluvo-primary/10 px-2.5 py-0.5 text-xs font-medium text-cluvo-primary"
+              className="flex items-center gap-1 rounded-full bg-cluvo-soft px-2.5 py-0.5 text-xs font-semibold text-cluvo-primary"
             >
               {tag}
-              <button type="button" onClick={() => removeTag(tag)} className="hover:text-cluvo-primary-dark">&times;</button>
+              <button type="button" onClick={() => removeTag(tag)} className="hover:text-cluvo-primary-dark" aria-label={`Remove tag ${tag}`}>&times;</button>
             </span>
           ))}
           <input
+            id="community-tags"
             value={tagInput}
             onChange={(e) => setTagInput(e.target.value)}
             onKeyDown={(e) => {
@@ -277,6 +266,7 @@ export default function CommunityDetailsForm({ data, onChange, checkName, checkE
             }}
             onBlur={addTag}
             placeholder="Type + Enter to add"
+            aria-label="Add a tag"
             className="min-w-[100px] flex-1 border-0 p-0 text-sm outline-none"
           />
         </div>
@@ -287,17 +277,19 @@ export default function CommunityDetailsForm({ data, onChange, checkName, checkE
   ) : (
     <div className="space-y-4">
       <div>
-        <label className="mb-1 block text-xs font-medium text-neutral-600">Community rules</label>
+        <label htmlFor="community-rules" className="chigzo-label">Community rules</label>
         <textarea
+          id="community-rules"
           value={data.rules}
           onChange={(e) => update("rules", e.target.value)}
           placeholder="Any rules members should follow..."
           rows={2}
-          className="w-full resize-none rounded-lg border border-neutral-300 px-3.5 py-2 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+          aria-required="true"
+          className="chigzo-input resize-none"
         />
       </div>
 
-      <div className="space-y-3 rounded-lg border border-neutral-200 bg-neutral-50/50 px-4 py-3">
+      <div className="space-y-3 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4">
         <label className="flex items-start gap-3">
           <input
             type="checkbox"

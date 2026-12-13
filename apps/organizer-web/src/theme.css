@@ -1,0 +1,536 @@
+/* ============================================================================
+   chigzo organizer — green / cream design system
+   Organizer-only overrides layered on top of the shared `ui` styles.
+   Shared packages are intentionally untouched so admin-web keeps its theme.
+   ========================================================================== */
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Manrope";
+  src: url("/fonts/manrope-latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Brand ---------------------------------------------------------------- */
+  --color-cluvo-primary: #183d35;
+  --color-cluvo-primary-dark: #0f2a24;
+  --color-cluvo-secondary: #2f6b57;
+  --color-cluvo-accent: #c97858;
+  --color-cluvo-soft: #e5ece5;
+  --color-cluvo-ink: #26332e;
+  --color-cluvo-muted: #596b62;
+
+  /* Warm, green-tinted neutrals ----------------------------------------- */
+  --color-neutral-50: #f7f5ef;
+  --color-neutral-100: #f1eee5;
+  --color-neutral-200: #d7e1d7;
+  --color-neutral-300: #c9d6ca;
+  --color-neutral-400: #74867b;
+  --color-neutral-500: #596b62;
+  --color-neutral-600: #45584f;
+  --color-neutral-700: #34473f;
+  --color-neutral-800: #26332e;
+  --color-neutral-900: #183d35;
+  --color-neutral-950: #0f2a24;
+
+  /* Brand ramp for shared UI primitives --------------------------------- */
+  --color-brand-50: #eef4f0;
+  --color-brand-100: #e5ece5;
+  --color-brand-200: #d4e3d8;
+  --color-brand-300: #b7cec2;
+  --color-brand-400: #8fb2a1;
+  --color-brand-500: #5f8d77;
+  --color-brand-600: #2f6b57;
+  --color-brand-700: #183d35;
+  --color-brand-800: #122e28;
+  --color-brand-900: #0f2a24;
+  --color-brand-950: #0a1e1a;
+
+  /* Semantic ------------------------------------------------------------ */
+  --color-success: #2f6b57;
+  --color-warning: #966323;
+  --color-error: #a43f34;
+
+  /* Typography ---------------------------------------------------------- */
+  --font-sans: "DM Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Manrope", "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii --------------------------------------------------------------- */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-2xl: 16px;
+  --radius-3xl: 22px;
+
+  /* Shadows ------------------------------------------------------------- */
+  --shadow-soft: 0 1px 2px 0 rgb(24 61 53 / 0.05);
+  --shadow-medium: 0 8px 24px -12px rgb(24 61 53 / 0.28);
+  --shadow-strong: 0 24px 60px -24px rgb(24 61 53 / 0.35);
+
+  /* Semantic ramps ------------------------------------------------------ */
+  /* Success / info tones are folded into the community green ramp so
+     existing status utilities land inside the new palette. */
+  --color-green-50: #eef4f0;
+  --color-green-100: #e0ebe3;
+  --color-green-200: #c7dbd0;
+  --color-green-300: #a7c5b6;
+  --color-green-400: #79a58d;
+  --color-green-500: #4f7f68;
+  --color-green-600: #3a6a56;
+  --color-green-700: #2f6b57;
+  --color-green-800: #234f41;
+  --color-green-900: #183d35;
+
+  --color-emerald-50: #eef4f0;
+  --color-emerald-100: #e0ebe3;
+  --color-emerald-200: #c7dbd0;
+  --color-emerald-300: #a7c5b6;
+  --color-emerald-400: #79a58d;
+  --color-emerald-500: #4f7f68;
+  --color-emerald-600: #3a6a56;
+  --color-emerald-700: #2f6b57;
+  --color-emerald-800: #234f41;
+  --color-emerald-900: #183d35;
+
+  --color-blue-50: #eef4f0;
+  --color-blue-100: #e0ebe3;
+  --color-blue-200: #c7dbd0;
+  --color-blue-300: #a7c5b6;
+  --color-blue-400: #79a58d;
+  --color-blue-500: #4f7f68;
+  --color-blue-600: #2f6b57;
+  --color-blue-700: #234f41;
+  --color-blue-800: #183d35;
+  --color-blue-900: #0f2a24;
+
+  --color-rose-50: #fbeeeb;
+  --color-rose-100: #f6ddd7;
+  --color-rose-200: #eec3ba;
+  --color-rose-300: #e0a196;
+  --color-rose-400: #cf7d70;
+  --color-rose-500: #bf5f51;
+  --color-rose-600: #b4483c;
+  --color-rose-700: #963a30;
+  --color-rose-800: #7a3129;
+  --color-rose-900: #642b24;
+
+  /* Danger / warning. Text tones are contrast-checked against their own 50
+     backgrounds and white (AA 4.5:1). */
+  --color-red-50: #fbeeeb;
+  --color-red-100: #f6ddd7;
+  --color-red-200: #eec3ba;
+  --color-red-300: #dd9a8d;
+  --color-red-400: #c56a5c;
+  --color-red-500: #b54a3e;
+  --color-red-600: #a43f34;
+  --color-red-700: #8c342b;
+  --color-red-800: #732b24;
+  --color-red-900: #5c231e;
+  --color-red-950: #35110e;
+
+  --color-amber-50: #fbf4e4;
+  --color-amber-100: #f6e8c8;
+  --color-amber-200: #eed6a0;
+  --color-amber-300: #d9b268;
+  --color-amber-400: #b9822f;
+  --color-amber-500: #966323;
+  --color-amber-600: #7d511f;
+  --color-amber-700: #66421b;
+  --color-amber-800: #4f3317;
+  --color-amber-900: #3f2913;
+  --color-amber-950: #24170a;
+
+  --color-yellow-50: #fbf4e4;
+  --color-yellow-100: #f6e8c8;
+  --color-yellow-200: #eed6a0;
+  --color-yellow-300: #d9b268;
+  --color-yellow-400: #b9822f;
+  --color-yellow-500: #966323;
+  --color-yellow-600: #7d511f;
+  --color-yellow-700: #66421b;
+  --color-yellow-800: #4f3317;
+  --color-yellow-900: #3f2913;
+
+  --color-indigo-50: #eef4f0;
+  --color-indigo-100: #e0ebe3;
+  --color-indigo-200: #c7dbd0;
+  --color-indigo-300: #a7c5b6;
+  --color-indigo-400: #79a58d;
+  --color-indigo-500: #4f7f68;
+  --color-indigo-600: #2f6b57;
+  --color-indigo-700: #234f41;
+  --color-indigo-800: #183d35;
+  --color-indigo-900: #0f2a24;
+
+  --color-gray-50: #f7f5ef;
+  --color-gray-100: #f1eee5;
+  --color-gray-200: #e5e5dd;
+  --color-gray-300: #d7e1d7;
+  --color-gray-400: #8a9a90;
+  --color-gray-500: #596b62;
+  --color-gray-600: #45584f;
+  --color-gray-700: #34473f;
+  --color-gray-800: #26332e;
+  --color-gray-900: #183d35;
+
+  --color-slate-50: #f7f5ef;
+  --color-slate-100: #f1eee5;
+  --color-slate-200: #e5e5dd;
+  --color-slate-300: #d7e1d7;
+  --color-slate-400: #8a9a90;
+  --color-slate-500: #596b62;
+  --color-slate-600: #45584f;
+  --color-slate-700: #34473f;
+  --color-slate-800: #26332e;
+  --color-slate-900: #183d35;
+
+  --color-zinc-50: #f7f5ef;
+  --color-zinc-100: #f1eee5;
+  --color-zinc-200: #e5e5dd;
+  --color-zinc-300: #d7e1d7;
+  --color-zinc-400: #8a9a90;
+  --color-zinc-500: #596b62;
+  --color-zinc-600: #45584f;
+  --color-zinc-700: #34473f;
+  --color-zinc-800: #26332e;
+  --color-zinc-900: #183d35;
+
+  --color-stone-50: #f7f5ef;
+  --color-stone-100: #f1eee5;
+  --color-stone-200: #e5e5dd;
+  --color-stone-300: #d7e1d7;
+  --color-stone-400: #8a9a90;
+  --color-stone-500: #596b62;
+  --color-stone-600: #45584f;
+  --color-stone-700: #34473f;
+  --color-stone-800: #26332e;
+  --color-stone-900: #183d35;
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--color-cluvo-ink);
+  background-color: var(--color-neutral-50);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.045em;
+}
+
+::selection {
+  background: #cfe1d5;
+  color: #183d35;
+}
+
+/* --------------------------------------------------------------------------
+   Shared surfaces
+   -------------------------------------------------------------------------- */
+
+.chigzo-card {
+  border: 1px solid var(--color-neutral-200);
+  border-radius: var(--radius-xl);
+  background: #fff;
+}
+
+.chigzo-card-shadow {
+  box-shadow: var(--shadow-soft);
+}
+
+.chigzo-page-title {
+  font-family: var(--font-display);
+  font-size: 33px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  color: var(--color-cluvo-primary);
+}
+
+.chigzo-page-subtitle {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-cluvo-muted);
+}
+
+.chigzo-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-cluvo-secondary);
+}
+
+.chigzo-eyebrow::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-cluvo-accent);
+  flex: none;
+}
+
+.chigzo-icon-tile {
+  display: inline-grid;
+  place-items: center;
+  width: 45px;
+  height: 45px;
+  border-radius: 11px;
+  background: var(--color-cluvo-soft);
+  color: var(--color-cluvo-primary);
+  flex: none;
+}
+
+/* --------------------------------------------------------------------------
+   Buttons
+   -------------------------------------------------------------------------- */
+
+.chigzo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-lg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.chigzo-btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.chigzo-btn-primary {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid var(--color-cluvo-primary);
+  background: var(--color-cluvo-primary);
+  color: #fff;
+}
+
+.chigzo-btn-primary:hover {
+  background: var(--color-cluvo-primary-dark);
+  border-color: var(--color-cluvo-primary-dark);
+}
+
+.chigzo-btn-outline {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid var(--color-neutral-200);
+  background: #fff;
+  color: var(--color-cluvo-primary);
+}
+
+.chigzo-btn-outline:hover {
+  background: var(--color-neutral-100);
+}
+
+.chigzo-btn-ghost {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-cluvo-muted);
+}
+
+.chigzo-btn-ghost:hover {
+  background: var(--color-neutral-100);
+  color: var(--color-cluvo-primary);
+}
+
+.chigzo-btn-sm {
+  min-height: 40px;
+  padding: 0 15px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+/* --------------------------------------------------------------------------
+   Form controls
+   -------------------------------------------------------------------------- */
+
+.chigzo-input {
+  width: 100%;
+  border: 1px solid var(--color-neutral-300);
+  border-radius: 9px;
+  background: #fff;
+  padding: 11px 13px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--color-cluvo-ink);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.chigzo-input::placeholder {
+  color: var(--color-neutral-500);
+}
+
+.chigzo-input:focus {
+  outline: none;
+  border-color: var(--color-cluvo-secondary);
+  box-shadow: 0 0 0 3px rgb(47 107 87 / 0.12);
+}
+
+.chigzo-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-cluvo-ink);
+}
+
+/* --------------------------------------------------------------------------
+   Navigation
+   -------------------------------------------------------------------------- */
+
+.chigzo-nav-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  border-radius: var(--radius-md);
+  padding: 11px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #d4e3d8;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.chigzo-nav-item:hover {
+  background: rgb(255 255 255 / 0.06);
+  color: #fff;
+}
+
+.chigzo-nav-item[data-active="true"] {
+  background: var(--color-cluvo-secondary);
+  color: #fff;
+}
+
+/* --------------------------------------------------------------------------
+   Small utilities
+   -------------------------------------------------------------------------- */
+
+.chigzo-divider {
+  border-color: var(--color-neutral-200);
+}
+
+.chigzo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.chigzo-scrollbar {
+  scrollbar-color: var(--color-neutral-300) transparent;
+}
+
+/* Horizontal media shelves: thin scrollbar on desktop, hidden on touch. */
+.chigzo-scroll-x {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-neutral-300) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (hover: none) {
+  .chigzo-scroll-x {
+    scrollbar-width: none;
+  }
+
+  .chigzo-scroll-x::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Keep the existing animation utilities working on the new surfaces. */
+@keyframes chigzo-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chigzo-fade-up {
+  animation: chigzo-fade-up 0.35s ease-out both;
+}
+
+/* Make a card fully clickable without nesting block content in a button. */
+.chigzo-stretch-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Native <dialog> modal
+   -------------------------------------------------------------------------- */
+
+dialog.chigzo-dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+dialog.chigzo-dialog.chigzo-dialog--dim::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+dialog.chigzo-dialog.chigzo-dialog--darker::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+
+dialog.chigzo-dialog.chigzo-dialog--black::backdrop {
+  background: rgb(0 0 0 / 0.8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

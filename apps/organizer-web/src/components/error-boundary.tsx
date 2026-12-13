@@ -29,16 +29,16 @@ export default class ErrorBoundary extends Component<Props, State> {
       if (this.props.fallback) return this.props.fallback
 
       return (
-        <div className="flex min-h-screen items-center justify-center bg-neutral-50 p-8">
-          <div className="max-w-md text-center">
+        <div className="flex min-h-dvh items-center justify-center bg-neutral-50 p-8">
+          <div className="chigzo-card chigzo-card-shadow w-full max-w-md p-8 text-center">
             <svg className="mx-auto h-12 w-12 text-neutral-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
             </svg>
-            <h2 className="mt-4 text-lg font-semibold text-neutral-900">Something went wrong</h2>
+            <h2 className="mt-4 font-display text-lg font-bold tracking-[-0.03em] text-cluvo-primary">Something went wrong</h2>
             <p className="mt-2 text-sm text-neutral-500">Please refresh the page and try again.</p>
             <button
               onClick={() => window.location.reload()}
-              className="mt-6 rounded-lg bg-cluvo-primary px-6 py-2 text-sm font-medium text-white hover:bg-cluvo-primary-dark"
+              className="mt-6 chigzo-btn chigzo-btn-primary"
             >
               Refresh this page
             </button>

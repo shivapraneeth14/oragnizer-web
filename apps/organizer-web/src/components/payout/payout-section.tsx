@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from "react"
 import { supabase } from "../../supabase"
+import Dialog from "../dialog"
 
 interface Props {
   communityId: string | undefined
@@ -451,7 +452,7 @@ export default function PayoutSection({ communityId }: Props) {
     <div className="space-y-6">
       {/* Page Header */}
       <div>
-        <h3 className="text-xl font-bold text-neutral-900 tracking-tight">
+        <h3 className="font-display text-[22px] font-bold tracking-[-0.045em] text-cluvo-primary">
           Payouts & Financial Settlements
         </h3>
         <p className="mt-1 text-sm text-neutral-500">
@@ -522,12 +523,12 @@ export default function PayoutSection({ communityId }: Props) {
       )}
 
       {/* Top Card: Community Wallet Balance & Beneficiary Details */}
-      <div className="rounded-2xl border border-neutral-200/80 bg-white p-5 sm:p-6 shadow-xs">
+      <div className="chigzo-card p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-100 pb-5">
           <div>
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+              <span className="text-xs font-bold uppercase tracking-wider text-neutral-500">
                 Community Wallet Balance
               </span>
             </div>
@@ -535,7 +536,7 @@ export default function PayoutSection({ communityId }: Props) {
               <span className="text-3xl font-extrabold text-neutral-900">
                 {formatCurrency(walletBalance)}
               </span>
-              <span className="text-xs text-neutral-400">available funds</span>
+              <span className="text-xs text-neutral-500">available funds</span>
             </div>
           </div>
 
@@ -568,7 +569,7 @@ export default function PayoutSection({ communityId }: Props) {
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 pt-5 border-b border-neutral-100 pb-5">
             <div className="rounded-xl border border-neutral-100 bg-neutral-50/70 p-3">
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-neutral-500">
                 Net Earned
               </span>
               <div className="mt-1 text-base font-extrabold text-neutral-900">
@@ -660,15 +661,15 @@ export default function PayoutSection({ communityId }: Props) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] border-t border-amber-200/60 pt-2 text-neutral-700">
                   <div>
-                    <span className="text-neutral-400 block">Transfer Mode</span>
+                    <span className="text-neutral-500 block">Transfer Mode</span>
                     <span className="font-semibold text-neutral-800">{payout.payment_method || "Bank Transfer"}</span>
                   </div>
                   <div>
-                    <span className="text-neutral-400 block">Reference / UTR</span>
+                    <span className="text-neutral-500 block">Reference / UTR</span>
                     <span className="font-mono font-semibold text-neutral-900">{payout.reference_id || "—"}</span>
                   </div>
                   <div>
-                    <span className="text-neutral-400 block">Date Issued</span>
+                    <span className="text-neutral-500 block">Date Issued</span>
                     <span className="font-medium text-neutral-700">{fmtDateTime(payout.created_at)}</span>
                   </div>
                 </div>
@@ -693,14 +694,14 @@ export default function PayoutSection({ communityId }: Props) {
             <button
               type="button"
               onClick={() => setSelectedEventId(null)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 shadow-2xs transition-colors"
+              className="chigzo-btn chigzo-btn-outline min-h-0 px-3 py-1.5"
             >
               <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
               </svg>
               Back to All Events Collections
             </button>
-            <span className="text-xs text-neutral-400">
+            <span className="text-xs text-neutral-500">
               Showing detailed statement for <strong>{selectedEventSummary.title}</strong>
             </span>
           </div>
@@ -719,7 +720,7 @@ export default function PayoutSection({ communityId }: Props) {
                         <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-900">
                           Pending Payout Confirmation
                         </span>
-                        <h4 className="text-lg font-black text-neutral-900">
+                        <h4 className="font-display text-lg font-bold tracking-[-0.03em] text-cluvo-primary">
                           {formatCurrency(payout.money_out || payout.gross_amount || 0)}
                         </h4>
                       </div>
@@ -762,19 +763,19 @@ export default function PayoutSection({ communityId }: Props) {
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-white/70 rounded-xl p-3 border border-amber-200/60">
                     <div>
-                      <span className="text-neutral-400 block font-medium">Transfer Channel</span>
+                      <span className="text-neutral-500 block font-medium">Transfer Channel</span>
                       <span className="font-semibold text-neutral-900">{payout.payment_method || "Bank Transfer"}</span>
                     </div>
                     <div>
-                      <span className="text-neutral-400 block font-medium">Reference / UTR</span>
+                      <span className="text-neutral-500 block font-medium">Reference / UTR</span>
                       <span className="font-mono font-bold text-neutral-900 select-all">{payout.reference_id || "—"}</span>
                     </div>
                     <div>
-                      <span className="text-neutral-400 block font-medium">Date Dispatched</span>
+                      <span className="text-neutral-500 block font-medium">Date Dispatched</span>
                       <span className="font-medium text-neutral-700">{fmtDateTime(payout.created_at)}</span>
                     </div>
                     <div>
-                      <span className="text-neutral-400 block font-medium">Event</span>
+                      <span className="text-neutral-500 block font-medium">Event</span>
                       <span className="font-semibold text-neutral-900 truncate block">{selectedEventSummary.title}</span>
                     </div>
                   </div>
@@ -790,13 +791,13 @@ export default function PayoutSection({ communityId }: Props) {
           )}
 
           {/* Event Financial Statement Banner: 6 KPIs */}
-          <div className="rounded-2xl border border-neutral-200/80 bg-white p-5 shadow-xs space-y-4">
+          <div className="chigzo-card p-5 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-100 pb-3">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-cluvo-primary">
                   Event Financial Statement
                 </span>
-                <h4 className="text-lg font-bold text-neutral-900">{selectedEventSummary.title}</h4>
+                <h4 className="font-display text-lg font-bold tracking-[-0.03em] text-neutral-800">{selectedEventSummary.title}</h4>
               </div>
               <div className="flex items-center gap-2">
                 <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-semibold text-neutral-700">
@@ -827,20 +828,20 @@ export default function PayoutSection({ communityId }: Props) {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div className="rounded-xl bg-neutral-50 p-3">
-                  <span className="text-[11px] font-medium text-neutral-400">Organizer Earnings</span>
-                  <p className="text-base font-bold text-neutral-900 mt-0.5">
+                  <span className="text-[11px] font-medium text-neutral-500">Organizer Earnings</span>
+                  <p className="font-display text-base font-bold tracking-[-0.03em] text-cluvo-primary mt-0.5">
                     {formatCurrency(selectedEventSummary.earnings)}
                   </p>
                 </div>
                 <div className="rounded-xl bg-neutral-50 p-3">
-                  <span className="text-[11px] font-medium text-neutral-400">Refunds Deducted</span>
+                  <span className="text-[11px] font-medium text-neutral-500">Refunds Deducted</span>
                   <p className="text-base font-bold text-neutral-700 mt-0.5">
                     -{formatCurrency(selectedEventSummary.refunds)}
                   </p>
                 </div>
                 <div className="rounded-xl bg-neutral-50 p-3">
-                  <span className="text-[11px] font-medium text-neutral-400">Net Organizer Share</span>
-                  <p className="text-base font-bold text-neutral-900 mt-0.5">
+                  <span className="text-[11px] font-medium text-neutral-500">Net Organizer Share</span>
+                  <p className="font-display text-base font-bold tracking-[-0.03em] text-cluvo-primary mt-0.5">
                     {formatCurrency(selectedEventSummary.netShare)}
                   </p>
                 </div>
@@ -894,7 +895,7 @@ export default function PayoutSection({ communityId }: Props) {
                     <h5 className="font-bold text-neutral-900 text-sm group-hover:text-cluvo-primary transition-colors truncate">
                       {ev.title}
                     </h5>
-                    <p className="text-[11px] text-neutral-400 mt-0.5">
+                    <p className="text-[11px] text-neutral-500 mt-0.5">
                       {ev.startDate ? fmtDateTime(ev.startDate) : "No date"}
                     </p>
                   </div>
@@ -918,19 +919,19 @@ export default function PayoutSection({ communityId }: Props) {
                 {/* 4 Mini KPIs */}
                 <div className="mt-3.5 grid grid-cols-2 gap-2 text-[11px] border-t border-neutral-100 pt-3">
                   <div>
-                    <span className="text-neutral-400 block">Earnings</span>
+                    <span className="text-neutral-500 block">Earnings</span>
                     <span className="font-semibold text-neutral-900">{formatCurrency(ev.earnings)}</span>
                   </div>
                   <div>
-                    <span className="text-neutral-400 block">Refunds</span>
+                    <span className="text-neutral-500 block">Refunds</span>
                     <span className="font-semibold text-neutral-700">-{formatCurrency(ev.refunds)}</span>
                   </div>
                   <div>
-                    <span className="text-neutral-400 block">Settled</span>
+                    <span className="text-neutral-500 block">Settled</span>
                     <span className="font-semibold text-emerald-700">{formatCurrency(ev.settled)}</span>
                   </div>
                   <div>
-                    <span className="text-neutral-400 block">Remaining Due</span>
+                    <span className="text-neutral-500 block">Remaining Due</span>
                     <span className="font-bold text-cluvo-primary">{formatCurrency(ev.remainingBalance)}</span>
                   </div>
                 </div>
@@ -948,7 +949,7 @@ export default function PayoutSection({ communityId }: Props) {
       )}
 
       {/* Transaction History & Passbook */}
-      <div className="rounded-2xl border border-neutral-200/80 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+      <div className="chigzo-card p-5 sm:p-6 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h4 className="font-bold text-neutral-900 text-sm tracking-wide">
@@ -956,7 +957,7 @@ export default function PayoutSection({ communityId }: Props) {
                 ? `Transaction Passbook: ${selectedEventSummary.title}`
                 : "All Community Financial Transactions"}
             </h4>
-            <p className="text-xs text-neutral-400 mt-0.5">
+            <p className="text-xs text-neutral-500 mt-0.5">
               Ledger of ticket sales, customer refunds, and manual payout settlements.
             </p>
           </div>
@@ -981,13 +982,13 @@ export default function PayoutSection({ communityId }: Props) {
 
         {/* Transactions Table / Cards */}
         {loading ? (
-          <div className="py-8 text-center text-xs text-neutral-400">Loading financial transactions...</div>
+          <div className="py-8 text-center text-xs text-neutral-500">Loading financial transactions...</div>
         ) : statementUnavailable ? (
           <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-6 text-center text-xs text-amber-900">
             The transaction ledger could not be loaded. This is a statement display issue — your wallet balance and payment records are unchanged.
           </div>
         ) : displayedTransactions.length === 0 ? (
-          <div className="py-8 text-center text-xs text-neutral-400">
+          <div className="py-8 text-center text-xs text-neutral-500">
             No transactions match the selected filter.
           </div>
         ) : (
@@ -1028,7 +1029,7 @@ export default function PayoutSection({ communityId }: Props) {
                       <td className="px-4 py-3 text-neutral-900 font-medium">
                         <div>{tx.description}</div>
                         {tx.reference_id && (
-                          <div className="text-[10px] font-mono text-neutral-400 mt-0.5">
+                          <div className="text-[10px] font-mono text-neutral-500 mt-0.5">
                             Ref: {tx.reference_id}
                           </div>
                         )}
@@ -1042,7 +1043,7 @@ export default function PayoutSection({ communityId }: Props) {
                       <td className="px-4 py-3 text-right font-semibold text-red-600">
                         {isPendingPayout || tx.status === "disputed" ? (
                           <div className="flex flex-col items-end leading-tight">
-                            <span className="text-neutral-400">—</span>
+                            <span className="text-neutral-500">—</span>
                             <span className="text-[10px] font-semibold text-amber-700">
                               Reserved {formatCurrency(reservedAmount)}
                             </span>
@@ -1116,22 +1117,22 @@ export default function PayoutSection({ communityId }: Props) {
 
       {/* ================= DISPUTE DIALOG MODAL ================= */}
       {disputeTargetPayout && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-2xs"
-          onClick={() => !submittingDispute && setDisputeTargetPayout(null)}
+        <Dialog
+          onClose={() => setDisputeTargetPayout(null)}
+          labelledBy="dispute-payout-title"
+          backdrop="dark"
+          dismissible={!submittingDispute}
         >
-          <div
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-neutral-200 animate-in fade-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="chigzo-card w-full max-w-md p-6 shadow-[var(--shadow-strong)] animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
-              <h4 className="text-base font-bold text-neutral-900">
+              <h4 id="dispute-payout-title" className="font-display text-base font-bold tracking-[-0.03em] text-cluvo-primary">
                 Dispute Manual Settlement
               </h4>
               <button
                 type="button"
                 onClick={() => setDisputeTargetPayout(null)}
-                className="rounded-lg p-1 text-neutral-400 hover:text-neutral-700"
+                className="rounded-lg p-1 text-neutral-500 hover:text-neutral-700"
+                aria-label="Close dispute dialog"
               >
                 ✕
               </button>
@@ -1170,7 +1171,7 @@ export default function PayoutSection({ communityId }: Props) {
                   value={disputeReason}
                   onChange={(e) => setDisputeReason(e.target.value)}
                   placeholder="e.g. Funds not received in linked bank account; or amount credited does not match recorded figure."
-                  className="w-full rounded-lg border border-neutral-300 p-2.5 text-xs text-neutral-900 focus:border-cluvo-primary focus:outline-none"
+                  className="chigzo-input text-xs"
                 />
               </div>
 
@@ -1193,27 +1194,26 @@ export default function PayoutSection({ communityId }: Props) {
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {/* ================= TRANSACTION INSPECTION DRAWER/MODAL ================= */}
       {inspectedTx && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-2xs"
-          onClick={() => setInspectedTx(null)}
+        <Dialog
+          onClose={() => setInspectedTx(null)}
+          labelledBy="transaction-details-title"
+          backdrop="dim"
         >
-          <div
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-neutral-200 animate-in fade-in zoom-in-95 duration-150 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="chigzo-card w-full max-w-md p-6 shadow-[var(--shadow-strong)] animate-in fade-in zoom-in-95 duration-150 space-y-4">
             <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
-              <h4 className="text-base font-bold text-neutral-900">
+              <h4 id="transaction-details-title" className="font-display text-base font-bold tracking-[-0.03em] text-cluvo-primary">
                 Transaction Details
               </h4>
               <button
                 type="button"
                 onClick={() => setInspectedTx(null)}
-                className="rounded-lg p-1 text-neutral-400 hover:text-neutral-700"
+                className="rounded-lg p-1 text-neutral-500 hover:text-neutral-700"
+                aria-label="Close transaction details"
               >
                 ✕
               </button>
@@ -1221,38 +1221,38 @@ export default function PayoutSection({ communityId }: Props) {
 
             <div className="space-y-2.5 text-xs">
               <div className="flex justify-between py-1 border-b border-neutral-100">
-                <span className="text-neutral-400">Type</span>
+                <span className="text-neutral-500">Type</span>
                 <span className="font-semibold capitalize text-neutral-900">{inspectedTx.transaction_type.replace(/_/g, " ")}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-neutral-100">
-                <span className="text-neutral-400">Date</span>
+                <span className="text-neutral-500">Date</span>
                 <span className="font-medium text-neutral-800">{fmtDateTime(inspectedTx.created_at)}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-neutral-100">
-                <span className="text-neutral-400">Amount</span>
+                <span className="text-neutral-500">Amount</span>
                 <span className="font-bold text-neutral-900">
                   {formatCurrency(inspectedTx.money_in || inspectedTx.money_out || inspectedTx.gross_amount || 0)}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-neutral-100">
-                <span className="text-neutral-400">Reference</span>
+                <span className="text-neutral-500">Reference</span>
                 <span className="font-mono text-neutral-800 select-all">{inspectedTx.reference_id || "—"}</span>
               </div>
               {inspectedTx.event_title && (
                 <div className="flex justify-between py-1 border-b border-neutral-100">
-                  <span className="text-neutral-400">Event</span>
+                  <span className="text-neutral-500">Event</span>
                   <span className="font-semibold text-neutral-900">{inspectedTx.event_title}</span>
                 </div>
               )}
               {inspectedTx.attendee_name && (
                 <div className="flex justify-between py-1 border-b border-neutral-100">
-                  <span className="text-neutral-400">Attendee / Party</span>
+                  <span className="text-neutral-500">Attendee / Party</span>
                   <span className="font-medium text-neutral-800">{inspectedTx.attendee_name}</span>
                 </div>
               )}
               {inspectedTx.payment_method && (
                 <div className="flex justify-between py-1 border-b border-neutral-100">
-                  <span className="text-neutral-400">Payment Mode</span>
+                  <span className="text-neutral-500">Payment Mode</span>
                   <span className="font-medium text-neutral-800">{inspectedTx.payment_method}</span>
                 </div>
               )}
@@ -1279,12 +1279,12 @@ export default function PayoutSection({ communityId }: Props) {
             <button
               type="button"
               onClick={() => setInspectedTx(null)}
-              className="w-full rounded-xl bg-neutral-900 py-2.5 text-xs font-semibold text-white hover:bg-neutral-800 transition-colors"
+              className="chigzo-btn chigzo-btn-primary w-full"
             >
               Close
             </button>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   )

@@ -89,7 +89,7 @@ export default function ManualLookup({ eventId, communityId, onCheckIn }: Props)
   }
 
   return (
-    <div className="rounded-lg border border-neutral-200 bg-white p-4">
+    <div className="chigzo-card p-4">
       <h3 className="text-sm font-semibold text-neutral-700 mb-3">Manual Lookup</h3>
       <div className="mb-3 flex flex-col gap-2 sm:flex-row">
         <input
@@ -98,7 +98,7 @@ export default function ManualLookup({ eventId, communityId, onCheckIn }: Props)
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
           placeholder="Search by name, email, or booking ID..."
-          className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          className="flex-1 chigzo-input"
         />
         <button
           onClick={handleSearch}
@@ -122,7 +122,7 @@ export default function ManualLookup({ eventId, communityId, onCheckIn }: Props)
                   {[r.profiles?.first_name, r.profiles?.last_name].filter(Boolean).join(" ") || r.profiles?.username || "Unknown"}
                 </p>
                 <p className="text-xs text-neutral-500 truncate">{r.profiles?.email}</p>
-                <p className="text-xs text-neutral-400">#{r.id.split("-")[0]}</p>
+                <p className="text-xs text-neutral-500">#{r.id.split("-")[0]}</p>
               </div>
               <button
                 onClick={() => handleCheckIn(r)}

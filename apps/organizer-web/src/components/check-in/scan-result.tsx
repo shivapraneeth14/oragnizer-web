@@ -1,4 +1,5 @@
 import { useEffect } from "react"
+import Dialog from "../dialog"
 
 export interface ScanResult {
   success: boolean
@@ -52,13 +53,10 @@ export default function ScanResultOverlay({ result, onDismiss }: Props) {
           : "Failed"
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onDismiss}>
-      <div
-        className={`${bgColor} rounded-2xl p-8 text-white text-center max-w-sm mx-4 shadow-2xl`}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog onClose={onDismiss} labelledBy="scan-result-title" backdrop="dark">
+      <div className={`${bgColor} max-w-sm rounded-2xl p-8 text-center text-white shadow-2xl`}>
         <div className="text-5xl mb-4">{icon}</div>
-        <h3 className="text-xl font-bold mb-2">
+        <h3 id="scan-result-title" className="text-xl font-bold mb-2">
           {title}
         </h3>
         <p className="text-sm opacity-90 mb-1">{result.message}</p>
@@ -70,6 +68,6 @@ export default function ScanResultOverlay({ result, onDismiss }: Props) {
         )}
         <p className="text-xs opacity-50 mt-4">Tap anywhere to dismiss</p>
       </div>
-    </div>
+    </Dialog>
   )
 }

@@ -111,7 +111,7 @@ export default function PaymentAccounts({ communityId }: Props) {
 
   return (
     <div>
-      <h3 className="text-xl font-semibold text-neutral-900">Payment Accounts</h3>
+      <h3 className="font-display text-[22px] font-bold tracking-[-0.045em] text-cluvo-primary">Payment Accounts</h3>
       <p className="mt-2 text-sm text-neutral-500">
         Manage your saved bank accounts. The active account is used for withdrawals from the Payout page.
       </p>
@@ -147,7 +147,7 @@ export default function PaymentAccounts({ communityId }: Props) {
           </div>
         ))}
         {beneficiaries.length === 0 && (
-          <p className="text-sm text-neutral-400 py-4">No bank accounts saved yet.</p>
+          <p className="text-sm text-neutral-500 py-4">No bank accounts saved yet.</p>
         )}
       </div>
 
@@ -155,38 +155,38 @@ export default function PaymentAccounts({ communityId }: Props) {
         <div className="mt-6 space-y-4 rounded-lg border border-neutral-200 bg-neutral-50 p-4">
           <h4 className="text-sm font-semibold text-neutral-700">Add Bank Account</h4>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">Account Holder Name</label>
-            <input value={accountHolder} onChange={(e) => setAccountHolder(e.target.value)}
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-cluvo-primary focus:outline-none"
+            <label htmlFor="beneficiary-account-holder" className="block text-sm font-medium text-neutral-700 mb-1">Account Holder Name</label>
+            <input id="beneficiary-account-holder" value={accountHolder} onChange={(e) => setAccountHolder(e.target.value)}
+              className="w-full chigzo-input"
               placeholder="John Doe" />
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">IFSC Code</label>
-              <input value={ifsc} onChange={(e) => setIfsc(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-cluvo-primary focus:outline-none"
+              <label htmlFor="beneficiary-ifsc" className="block text-sm font-medium text-neutral-700 mb-1">IFSC Code</label>
+              <input id="beneficiary-ifsc" value={ifsc} onChange={(e) => setIfsc(e.target.value)}
+                className="w-full chigzo-input"
                 placeholder="HDFC0001234" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">Account Number</label>
-              <input value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-cluvo-primary focus:outline-none"
+              <label htmlFor="beneficiary-account-number" className="block text-sm font-medium text-neutral-700 mb-1">Account Number</label>
+              <input id="beneficiary-account-number" value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)}
+                className="w-full chigzo-input"
                 placeholder="1234567890" />
             </div>
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">Label (optional)</label>
-            <input value={label} onChange={(e) => setLabel(e.target.value)}
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-cluvo-primary focus:outline-none"
+            <label htmlFor="beneficiary-label" className="block text-sm font-medium text-neutral-700 mb-1">Label (optional)</label>
+            <input id="beneficiary-label" value={label} onChange={(e) => setLabel(e.target.value)}
+              className="w-full chigzo-input"
               placeholder="e.g. Personal, Business" />
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">
-            <button onClick={handleSaveBeneficiary} disabled={savingBeneficiary}
-              className="w-full rounded-lg bg-cluvo-primary px-6 py-2.5 text-sm font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50 sm:w-auto">
+            <button type="button" onClick={handleSaveBeneficiary} disabled={savingBeneficiary}
+              className="chigzo-btn chigzo-btn-primary w-full sm:w-auto">
               {savingBeneficiary ? "Saving..." : "Save"}
             </button>
-            <button onClick={() => { setShowAddForm(false); setError("") }}
-              className="w-full rounded-lg border border-neutral-300 px-6 py-2.5 text-sm font-medium text-neutral-600 hover:bg-neutral-100 sm:w-auto">
+            <button type="button" onClick={() => { setShowAddForm(false); setError("") }}
+              className="chigzo-btn chigzo-btn-outline w-full sm:w-auto">
               Cancel
             </button>
           </div>

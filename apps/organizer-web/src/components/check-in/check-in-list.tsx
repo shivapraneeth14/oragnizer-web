@@ -76,14 +76,14 @@ export default function CheckInList({ eventId, communityId, refreshKey }: Props)
 
   if (loading) {
     return (
-      <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center">
-        <div className="animate-pulse text-neutral-400">Loading records...</div>
+      <div className="chigzo-card p-8 text-center">
+        <div className="animate-pulse text-neutral-500">Loading records...</div>
       </div>
     )
   }
 
   return (
-    <div className="rounded-lg border border-neutral-200 bg-white overflow-hidden">
+    <div className="chigzo-card overflow-hidden">
       <div className="p-4 border-b border-neutral-100">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-semibold text-neutral-700">Check-in Records ({checkedIn}/{records.length})</h3>
@@ -93,12 +93,12 @@ export default function CheckInList({ eventId, communityId, refreshKey }: Props)
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filter by name, event, or ID..."
-          className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          className="w-full chigzo-input"
         />
       </div>
 
       {filtered.length === 0 ? (
-        <div className="p-8 text-center text-sm text-neutral-400">
+        <div className="p-8 text-center text-sm text-neutral-500">
           {records.length === 0 ? "No check-in records yet" : "No matches found"}
         </div>
       ) : (
@@ -118,7 +118,7 @@ export default function CheckInList({ eventId, communityId, refreshKey }: Props)
                 {r.checked_in_at ? (
                   <p className="text-xs text-green-600 font-medium">{formatTime(r.checked_in_at)}</p>
                 ) : (
-                  <p className="text-xs text-neutral-400">Not checked in</p>
+                  <p className="text-xs text-neutral-500">Not checked in</p>
                 )}
               </div>
             </div>

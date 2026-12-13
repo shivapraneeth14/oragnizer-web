@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
 export interface DropdownOption {
@@ -7,6 +7,7 @@ export interface DropdownOption {
 }
 
 interface Props {
+  id?: string
   value: string
   onChange: (value: string) => void
   options: DropdownOption[]
@@ -24,9 +25,10 @@ interface PopupPosition {
 }
 
 const inputClasses =
-  "w-full rounded-lg border border-neutral-300 px-3.5 py-2 pr-8 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
+  "chigzo-input pr-8"
 
 export default function DropdownSelect({
+  id,
   value,
   onChange,
   options,
@@ -43,6 +45,7 @@ export default function DropdownSelect({
   const rootRef = useRef<HTMLDivElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
 
   const selectedLabel = options.find((o) => o.value === value)?.label ?? ""
   const display = freeInput ? value : readOnly ? selectedLabel : open ? query : selectedLabel
@@ -129,11 +132,18 @@ export default function DropdownSelect({
     <div ref={rootRef} className="relative">
       <input
         ref={inputRef}
+        id={id}
         value={display}
         disabled={disabled}
         readOnly={readOnly}
         placeholder={placeholder}
         autoComplete="off"
+        role="combobox"
+        aria-label={placeholder}
+        aria-expanded={open}
+        aria-controls={listboxId}
+        aria-autocomplete="list"
+        aria-activedescendant={open && active >= 0 ? `${listboxId}-option-${active}` : undefined}
         onFocus={() => !disabled && setOpen(true)}
         onChange={(e) => {
           if (disabled || readOnly) return
@@ -148,6 +158,7 @@ export default function DropdownSelect({
         type="button"
         tabIndex={-1}
         disabled={disabled}
+        aria-hidden="true"
         onClick={() => {
           if (disabled) return
           setOpen((o) => !o)
@@ -170,25 +181,30 @@ export default function DropdownSelect({
         createPortal(
           <div
             ref={popupRef}
+            id={listboxId}
+            role="listbox"
+            aria-label={placeholder}
             style={{ top: position.top, left: position.left, width: position.width }}
-            className="fixed z-50 max-h-48 overflow-y-auto rounded-lg border border-neutral-200 bg-white py-1 shadow-medium"
+            className="fixed z-50 max-h-48 overflow-y-auto rounded-xl border border-neutral-200 bg-white py-1 shadow-medium"
           >
             {filtered.length === 0 ? (
-              <div className="px-3.5 py-2 text-sm text-neutral-400">{emptyText}</div>
+              <div className="px-3.5 py-2 text-sm text-neutral-500" role="status">{emptyText}</div>
             ) : (
               filtered.map((o, i) => (
-                <button
+                <div
                   key={o.value}
-                  type="button"
+                  id={`${listboxId}-option-${i}`}
+                  role="option"
+                  aria-selected={o.value === value}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(o)}
                   onMouseEnter={() => setActive(i)}
-                  className={`block w-full px-3.5 py-2 text-left text-sm hover:bg-neutral-50 ${
+                  className={`block w-full cursor-pointer px-3.5 py-2 text-left text-sm hover:bg-neutral-50 ${
                     i === active ? "bg-neutral-50" : ""
                   } ${o.value === value ? "bg-cluvo-primary/5 font-medium text-cluvo-primary" : "text-neutral-900"}`}
                 >
                   {o.label}
-                </button>
+                </div>
               ))
             )}
           </div>,

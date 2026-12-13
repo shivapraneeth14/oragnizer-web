@@ -12,7 +12,7 @@ export default function PrivacyPolicyPage() {
       </p>
       {privacySections.map((s) => (
         <section key={s.heading}>
-          <h2 className="text-lg font-semibold text-neutral-900">{s.heading}</h2>
+          <h2 className="font-display text-lg font-bold tracking-[-0.03em] text-neutral-800">{s.heading}</h2>
           <div className="mt-2 space-y-3">{s.body}</div>
         </section>
       ))}
