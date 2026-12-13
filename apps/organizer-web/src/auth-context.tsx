@@ -48,6 +48,9 @@ interface AuthContextType extends AuthState {
 
 const AuthContext = createContext<AuthContextType | null>(null)
 
+const SUSPENDED_MESSAGE = "Your account has been suspended. Please contact support."
+const ACCOUNT_CHECK_INTERVAL_MS = 60_000
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, {
     user: null,
@@ -142,6 +145,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     dispatch({ type: "SET_ERROR", error: message })
   }, [])
+
+  // Suspension watchdog: a GoTrue ban blocks new tokens but leaves an
+  // already-issued access token valid until it expires, so a suspended
+  // organizer sitting on a page would stay signed in. Poll the account row
+  // (RLS limits it to self) while the tab is visible and on refocus, then
+  // clear the session as soon as an admin sets profiles.deleted_at.
+  useEffect(() => {
+    if (!state.user) return
+    const userId = state.user.id
+    let inFlight = false
+
+    const tick = async () => {
+      if (inFlight) return
+      if (document.visibilityState === "hidden") return
+      inFlight = true
+      try {
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("deleted_at")
+          .eq("id", userId)
+          .maybeSingle()
+        if (error) return
+        if (data?.deleted_at) await blockSession(SUSPENDED_MESSAGE)
+      } catch {
+        // Transient network failure — keep the session.
+      } finally {
+        inFlight = false
+      }
+    }
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void tick()
+    }
+
+    void tick()
+    const intervalId = window.setInterval(tick, ACCOUNT_CHECK_INTERVAL_MS)
+    window.addEventListener("focus", onVisible)
+    document.addEventListener("visibilitychange", onVisible)
+    return () => {
+      window.clearInterval(intervalId)
+      window.removeEventListener("focus", onVisible)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
+  }, [state.user, blockSession])
 
   const checkUsername = useCallback(async (username: string): Promise<boolean> => {
     try {
