@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "flags": "node scripts/copy-flags.mjs",
+    "predev": "npm run flags",
     "dev": "vite",
+    "prebuild": "npm run flags",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -35,6 +38,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.0",
+    "country-flag-icons": "1.6.20",
     "jsdom": "^26.0.0",
     "msw": "^2.7.3",
     "typescript": "^5.7.0",

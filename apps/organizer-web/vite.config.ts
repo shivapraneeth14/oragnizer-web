@@ -63,6 +63,9 @@ export default defineConfig({
           "**/location-fields-*.js",
           "**/city-select-*.js",
           "**/new-user-flow-*.js",
+          // Country flags are static assets fetched on demand; precaching all
+          // ~265 of them would add megabytes to every service worker install.
+          "**/flags/*.svg",
         ],
         navigateFallback: "/index.html",
         cleanupOutdatedCaches: true,

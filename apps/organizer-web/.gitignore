@@ -9,6 +9,9 @@ dist/
 *.tsbuildinfo
 *.log
 
+# Generated country flag SVGs (see scripts/copy-flags.mjs)
+public/flags/
+
 # Vercel CLI local state
 .vercel/
 .vercel

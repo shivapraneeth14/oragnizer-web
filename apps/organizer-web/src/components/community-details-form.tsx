@@ -240,6 +240,7 @@ export default function CommunityDetailsForm({ data, onChange, checkName, checkE
             value={data.contact_phone}
             onChange={(v) => update("contact_phone", v || "")}
             defaultCountry="IN"
+            flagUrl="/flags/{XX}.svg"
             className="chigzo-input flex items-center [&_.PhoneInputInput]:border-0 [&_.PhoneInputInput]:bg-transparent [&_.PhoneInputInput]:outline-none [&_.PhoneInputCountrySelect]:outline-none"
           />
         </div>
