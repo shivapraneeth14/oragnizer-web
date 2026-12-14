@@ -22,7 +22,13 @@ interface PopupPosition {
   top: number
   left: number
   width: number
+  maxHeight: number
 }
+
+// Matches the previous `max-h-48` cap (12rem).
+const POPUP_MAX_HEIGHT = 192
+const POPUP_GAP = 4
+const VIEWPORT_MARGIN = 8
 
 const inputClasses =
   "chigzo-input pr-8"
@@ -42,6 +48,7 @@ export default function DropdownSelect({
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(-1)
   const [position, setPosition] = useState<PopupPosition | null>(null)
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -57,11 +64,32 @@ export default function DropdownSelect({
     const input = inputRef.current
     if (!input) return
     const rect = input.getBoundingClientRect()
-    setPosition({ top: rect.bottom + 4, left: rect.left, width: rect.width })
+    const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_MARGIN
+    const spaceAbove = rect.top - VIEWPORT_MARGIN
+    // Open downward unless it would not fit and there is more room above.
+    const openUp = spaceBelow < POPUP_MAX_HEIGHT && spaceAbove > spaceBelow
+    const available = Math.max(openUp ? spaceAbove : spaceBelow, 0)
+    const height = Math.min(POPUP_MAX_HEIGHT, available)
+    setPosition({
+      top: openUp
+        ? Math.max(VIEWPORT_MARGIN, rect.top - POPUP_GAP - height)
+        : rect.bottom + POPUP_GAP,
+      left: rect.left,
+      width: rect.width,
+      maxHeight: height,
+    })
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setPortalHost(null)
+      return
+    }
+    // A native <dialog> is painted in the browser's top layer: a portal
+    // attached to document.body would render *behind* the modal. Host the
+    // options inside the nearest open dialog so they stay visible/clickable.
+    const dialog = inputRef.current?.closest("dialog[open]") as HTMLElement | null
+    setPortalHost(dialog ?? document.body)
     positionPopup()
     const reposition = () => positionPopup()
     window.addEventListener("scroll", reposition, true)
@@ -177,15 +205,20 @@ export default function DropdownSelect({
         </svg>
       </button>
 
-      {open && !disabled && position &&
+      {open && !disabled && position && portalHost &&
         createPortal(
           <div
             ref={popupRef}
             id={listboxId}
             role="listbox"
             aria-label={placeholder}
-            style={{ top: position.top, left: position.left, width: position.width }}
-            className="fixed z-50 max-h-48 overflow-y-auto rounded-xl border border-neutral-200 bg-white py-1 shadow-medium"
+            style={{
+              top: position.top,
+              left: position.left,
+              width: position.width,
+              maxHeight: position.maxHeight,
+            }}
+            className="fixed z-50 overflow-y-auto rounded-xl border border-neutral-200 bg-white py-1 shadow-medium"
           >
             {filtered.length === 0 ? (
               <div className="px-3.5 py-2 text-sm text-neutral-500" role="status">{emptyText}</div>
@@ -208,7 +241,7 @@ export default function DropdownSelect({
               ))
             )}
           </div>,
-          document.body
+          portalHost
         )}
     </div>
   )
