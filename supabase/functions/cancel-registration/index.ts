@@ -180,11 +180,21 @@ Deno.serve(async (req) => {
     // No captured payment (free / unpaid): just release the ticket.
     if (!payment || !payment.razorpay_payment_id || !["success", "refunded"].includes(payment.status ?? "")) {
       if (!isAlreadyCancelled) {
-        const { data: decremented } = await supabase.rpc("cancel_registration_and_decrement", {
+        const { data: decremented, error: cancelErr } = await supabase.rpc("cancel_registration_and_decrement", {
           p_registration_id: registration.id,
           p_deleted_at: new Date().toISOString(),
         })
-        refund.decremented_capacity = decremented === true && registration.status === "confirmed"
+        if (cancelErr) {
+          // Never report success for a cancel that did not run.
+          console.error("cancel_registration_and_decrement error:", cancelErr)
+          return new Response(JSON.stringify({ error: "Cancellation failed — your ticket is unchanged. Please try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
+        }
+        if (decremented !== true) {
+          // `false` means the row was already cancelled, attended, or changed
+          // under us — none of which may be reported as a cancellation.
+          return new Response(JSON.stringify({ error: "This ticket could not be cancelled. Refresh and try again, or contact the organizer." }), { status: 409, headers: { "Content-Type": "application/json", ...corsHeaders } })
+        }
+        refund.decremented_capacity = registration.status === "confirmed"
       }
       return new Response(JSON.stringify({ success: true, refund }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
     }

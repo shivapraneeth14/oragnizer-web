@@ -15,6 +15,21 @@ const RECONCILE_SECRET = optionalEnv("RECONCILE_SECRET")
 
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
+// Cancel the ticket, or throw so the task's catch block retries / escalates.
+// A `false` return is NOT an error: the row was already cancelled, attended,
+// or missing, and retrying would never change that.
+async function cancelTicket(task: RefundTask, context: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc("cancel_registration_and_decrement", {
+    p_registration_id: task.registration_id,
+    p_deleted_at: new Date().toISOString(),
+  })
+  if (error) throw error
+  if (data !== true) {
+    console.warn(`[${context}] nothing to cancel for ticket ${task.registration_id}`)
+  }
+  return data === true
+}
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -101,10 +116,7 @@ Deno.serve(async (req) => {
 
         try {
           if (task.task_type === "cancel_only") {
-            await supabase.rpc("cancel_registration_and_decrement", {
-              p_registration_id: task.registration_id,
-              p_deleted_at: new Date().toISOString(),
-            })
+            await cancelTicket(task, "cancel_only")
 
             await supabase.from("refund_task_queue").update({
               status: "completed",
@@ -137,10 +149,7 @@ Deno.serve(async (req) => {
             (payment.status === "refunded" || payment.refund_claim_state === "issued") &&
             payment.refund_status !== "failed"
           ) {
-            await supabase.rpc("cancel_registration_and_decrement", {
-              p_registration_id: task.registration_id,
-              p_deleted_at: new Date().toISOString(),
-            })
+            await cancelTicket(task, "already_refunded")
 
             await supabase.from("refund_task_queue").update({
               status: "completed",
@@ -179,10 +188,7 @@ Deno.serve(async (req) => {
                 failure_reason: "event_cancelled",
               }).eq("id", payment.id)
 
-              await supabase.rpc("cancel_registration_and_decrement", {
-                p_registration_id: task.registration_id,
-                p_deleted_at: new Date().toISOString(),
-              })
+              await cancelTicket(task, "unpaid_pending")
 
               await supabase.from("refund_task_queue").update({
                 status: "completed",
@@ -214,10 +220,7 @@ Deno.serve(async (req) => {
           }
 
           // Successfully issued or recovered
-          await supabase.rpc("cancel_registration_and_decrement", {
-            p_registration_id: task.registration_id,
-            p_deleted_at: new Date().toISOString(),
-          })
+          await cancelTicket(task, "refund_issued")
 
           const platformFee = Math.max(Number(payment.platform_fee ?? 0), 0)
           if (platformFee > 0) {
