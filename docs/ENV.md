@@ -139,6 +139,11 @@ Responses are cached in `geocode_cache` (search 30 days, reverse 90 days) and ou
 venue renders as "View on map". Free OpenStreetMap instances must **not** be used here — they reject
 requests from cloud egress IPs.
 
+Browser calls are subject to the shared CORS list in `_shared/cors.ts` (production hosts plus
+`localhost:3000/5173/5174/5175`). A per-project `ALLOWED_ORIGINS` secret **replaces** that list entirely,
+so any extra dev port or preview domain must be added there too — a missing entry shows up as
+`Access-Control-Allow-Origin: https://cluvo.app` in the browser console.
+
 ### Deploying migration + edge functions (manual, per project)
 
 ```bash

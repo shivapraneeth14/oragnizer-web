@@ -11,6 +11,9 @@ Deno.test("isOriginAllowed recognizes exact matches in default allowlist", () =>
   assert(isOriginAllowed("https://admin.chigzo.com", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("https://cluvo-org.vercel.app", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("http://localhost:5173", DEFAULT_ALLOWED_ORIGINS))
+  // Vite moves to the next free port when a second dev server is running.
+  assert(isOriginAllowed("http://localhost:5175", DEFAULT_ALLOWED_ORIGINS))
+  assert(isOriginAllowed("http://127.0.0.1:5175", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("http://localhost:3000", DEFAULT_ALLOWED_ORIGINS))
 })
 
