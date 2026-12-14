@@ -138,6 +138,7 @@ Deno.test("migration version prefixes are unique and ordered", async () => {
     "202611240001_public_communities_rpc.sql",
     "202611240002_public_community_detail_rpc.sql",
     "202611280001_admin_community_event_counts.sql",
+    "202612140001_geocode_cache.sql",
   ])
 })
 

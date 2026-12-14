@@ -139,11 +139,13 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
   const handlePick = async (p: LatLngLiteral) => {
     const lat = p.lat.toFixed(6)
     const lng = p.lng.toFixed(6)
-    const coordLabel = `${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`
     setErrors((prev) => ({ ...prev, location: undefined }))
     update("latitude", lat)
     update("longitude", lng)
-    update("location", coordLabel)
+    // Coordinates are stored in latitude/longitude — never as the readable
+    // address. The address is filled in only when the lookup succeeds, so no
+    // client ever renders "17.33422, 78.54469" as the venue.
+    update("location", "")
     setLocating(true)
     const address = await reverseGeocode(p.lat, p.lng)
     if (!mountedRef.current) return
@@ -636,7 +638,11 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
               <p className="mt-1 text-xs text-red-500">{errors.location}</p>
             ) : (
               <p className="mt-1 text-xs text-neutral-500">
-                {locating ? "Looking up the address…" : "Auto-filled from the map pin — move the pin to change it."}
+                {locating
+                  ? "Looking up the address…"
+                  : !form.location && form.latitude
+                    ? "Address lookup unavailable — your pin location will still be saved."
+                    : "Auto-filled from the map pin — move the pin to change it."}
               </p>
             )}
           </div>
