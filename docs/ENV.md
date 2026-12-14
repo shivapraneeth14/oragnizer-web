@@ -120,7 +120,24 @@ functions inside a dialog/modal — no page navigation, and no GoTrue recovery l
   ever created** — consumes the token, sends a confirmation email, → `{ ok: true }`.
 
 Per-IP rate limits live in `_shared/rate-limit.ts`: `forgot-password` 10/300, `verify-otp` 10/300,
-`change-password` 10/300. Uses `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` plus the `SMTP_*` secrets.
+`change-password` 10/300, `geocode` 20/60 per user. Uses `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`
+plus the `SMTP_*` secrets.
+
+### Place search (`geocode`)
+
+The organizer event form asks `geocode` for address text; the browser never talks to the geocoder
+directly (production CSP only allows Supabase). Secrets:
+
+- `GEOCODER_API_KEY` — provider access token (LocationIQ `pk.…` free tier, no card). Required unless
+  `GEOCODER_BASE_URL` points at a self-hosted Nominatim/Photon instance.
+- `GEOCODER_BASE_URL` (optional) — defaults to `https://us1.locationiq.com/v1`; must speak the
+  Nominatim `/search` + `/reverse` response shape.
+- `GEOCODER_USER_AGENT` / `GEOCODER_CONTACT_EMAIL` (optional) — identify the deployment to the provider.
+
+Responses are cached in `geocode_cache` (search 30 days, reverse 90 days) and outbound calls are spaced
+1 req/s. A missing or exhausted key degrades to no address text: the event still saves its pin and the
+venue renders as "View on map". Free OpenStreetMap instances must **not** be used here — they reject
+requests from cloud egress IPs.
 
 ### Deploying migration + edge functions (manual, per project)
 

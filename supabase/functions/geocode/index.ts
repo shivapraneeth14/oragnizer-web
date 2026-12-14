@@ -1,10 +1,16 @@
 // Server-side geocoding proxy for the organizer event form.
 //
-// Why this exists: the browser used to call nominatim.openstreetmap.org
-// directly. Production CSP forbids that (connect-src only allows Supabase and a
-// handful of services), and widening CSP would hand the provider every user's
-// IP address. Instead the browser calls this authenticated function, which
-// caches responses in `geocode_cache` as the provider's usage policy requires.
+// Why this exists: the browser used to call a public geocoder directly.
+// Production CSP forbids that (connect-src only allows Supabase and a handful
+// of services), and widening CSP would hand the provider every user's IP
+// address. Instead the browser calls this authenticated function, which caches
+// responses in `geocode_cache` and spaces outbound calls.
+//
+// Provider note: the free OpenStreetMap instances (Nominatim, Photon) reject
+// requests originating from cloud providers, so this function is built for a
+// keyed provider with a Nominatim-compatible shape (LocationIQ by default).
+// `GEOCODER_BASE_URL` and `GEOCODER_PROVIDER` still allow pointing at a
+// self-hosted instance.
 //
 // Contract:
 //   POST { action: "search", q: "MG Road Bangalore" } -> { results: [...] }
@@ -43,13 +49,14 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-// Swappable provider: a paid/alternative geocoder can be adopted by setting a
-// secret, without touching the app.
 const geocoderBaseUrl = optionalEnv("GEOCODER_BASE_URL") ?? DEFAULT_GEOCODER_BASE_URL
+const geocoderApiKey = optionalEnv("GEOCODER_API_KEY")
 const userAgent = optionalEnv("GEOCODER_USER_AGENT") ?? DEFAULT_USER_AGENT
+const contactEmail = optionalEnv("GEOCODER_CONTACT_EMAIL")
 
 const PROVIDER_TIMEOUT_MS = 8_000
-// Nominatim allows at most one request per second per application.
+// Public instances allow at most one request per second. Caching keeps real
+// traffic far below this; the spacing guard protects the shared provider.
 const MIN_OUTBOUND_INTERVAL_MS = 1_000
 const PURGE_PROBABILITY = 0.02
 
@@ -86,7 +93,7 @@ async function writeCache(key: string, response: unknown, ttlSeconds: number): P
     logError("geocode cache write", error)
     return
   }
-  // Cheap opportunistic cleanup; the table is tiny and rows are harmless.
+  // Cheap opportunistic cleanup; the table is tiny and stale rows are harmless.
   if (Math.random() < PURGE_PROBABILITY) {
     const { error: purgeError } = await supabase
       .from("geocode_cache")
@@ -96,7 +103,7 @@ async function writeCache(key: string, response: unknown, ttlSeconds: number): P
   }
 }
 
-/** Space outbound calls; caching keeps real traffic far below the limit. */
+/** Space outbound calls; caching keeps real traffic far below provider limits. */
 async function awaitOutboundSlot(): Promise<void> {
   const waitMs = lastOutboundAt + MIN_OUTBOUND_INTERVAL_MS - Date.now()
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
@@ -115,6 +122,7 @@ async function callProvider(url: string): Promise<unknown | null> {
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     })
     if (!res.ok) {
+      // Status only: provider bodies are external and unredacted.
       logError("geocode provider status", new Error(`HTTP ${res.status}`))
       return null
     }
@@ -126,30 +134,31 @@ async function callProvider(url: string): Promise<unknown | null> {
 }
 
 async function lookupSearch(query: string) {
-  const cached = await readCache(searchCacheKey(query))
+  const key = searchCacheKey(query)
+  const cached = await readCache(key)
   if (cached && Array.isArray(cached.results)) {
-    return { results: cached.results, cached: true }
+    return cached.results
   }
-  const raw = await callProvider(buildSearchUrl(geocoderBaseUrl, query, MAX_RESULTS))
+  const raw = await callProvider(buildSearchUrl(geocoderBaseUrl, query, MAX_RESULTS, geocoderApiKey, contactEmail))
   const results = toPlaceResults(raw as GeocodeSearchItem[] | null)
   if (results.length > 0) {
-    await writeCache(searchCacheKey(query), { results }, cacheTtlSeconds("search"))
+    await writeCache(key, { results }, cacheTtlSeconds("search"))
   }
-  return { results, cached: false }
+  return results
 }
 
 async function lookupReverse(lat: number, lng: number) {
-  const cached = await readCache(reverseCacheKey(lat, lng))
+  const key = reverseCacheKey(lat, lng)
+  const cached = await readCache(key)
   if (cached && "label" in cached) {
-    const label = typeof cached.label === "string" ? cached.label : null
-    return { label, cached: true }
+    return typeof cached.label === "string" ? cached.label : null
   }
-  const raw = await callProvider(buildReverseUrl(geocoderBaseUrl, lat, lng))
+  const raw = await callProvider(buildReverseUrl(geocoderBaseUrl, lat, lng, geocoderApiKey, contactEmail))
   const label = conciseLabel(raw as GeocodeResponse | null)
   if (label) {
-    await writeCache(reverseCacheKey(lat, lng), { label }, cacheTtlSeconds("reverse"))
+    await writeCache(key, { label }, cacheTtlSeconds("reverse"))
   }
-  return { label, cached: false }
+  return label
 }
 
 Deno.serve(async (req) => {
@@ -174,7 +183,7 @@ Deno.serve(async (req) => {
   }
 
   // Rate limit per account, not per IP: one organizer hammering the form must
-  // not consume a whole venue's quota.
+  // not consume the whole platform's quota.
   const rateLimit = await checkRateLimit(user.id, "geocode")
   if (!rateLimit.allowed) return rateLimitResponse(rateLimit.retryAfter)
 
@@ -197,7 +206,7 @@ Deno.serve(async (req) => {
           corsHeaders,
         )
       }
-      const { results } = await lookupSearch(query)
+      const results = await lookupSearch(query)
       return json({ results }, 200, corsHeaders)
     }
 
@@ -207,7 +216,7 @@ Deno.serve(async (req) => {
       if (!isValidLatLng(lat, lng)) {
         return json({ error: "Invalid coordinates." }, 400, corsHeaders)
       }
-      const { label } = await lookupReverse(lat, lng)
+      const label = await lookupReverse(lat, lng)
       return json({ label }, 200, corsHeaders)
     }
 

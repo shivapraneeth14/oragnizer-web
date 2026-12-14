@@ -14,7 +14,10 @@ export const COORDINATE_PRECISION = 5
 export const SEARCH_TTL_SECONDS = 30 * 24 * 60 * 60
 export const REVERSE_TTL_SECONDS = 90 * 24 * 60 * 60
 
-export const DEFAULT_GEOCODER_BASE_URL = "https://nominatim.openstreetmap.org"
+// The free OpenStreetMap instances reject requests from cloud egress IPs, so
+// the default points at a keyed, Nominatim-compatible provider. Point
+// GEOCODER_BASE_URL at a self-hosted instance to avoid the key entirely.
+export const DEFAULT_GEOCODER_BASE_URL = "https://us1.locationiq.com/v1"
 // Nominatim requires an identifying User-Agent for automated traffic.
 export const DEFAULT_USER_AGENT = "chigzo-geocoder/1.0 (+https://chigzo.com)"
 
@@ -29,6 +32,7 @@ export interface GeocodeAddress {
   village?: string
   town?: string
   city?: string
+  city_district?: string
   county?: string
   state?: string
 }
@@ -101,22 +105,34 @@ export function buildSearchUrl(
   baseUrl: string,
   query: string,
   limit: number = MAX_RESULTS,
+  apiKey?: string,
+  contactEmail?: string,
 ): string {
   const url = new URL(`${normaliseBaseUrl(baseUrl)}/search`)
-  url.searchParams.set("format", "jsonv2")
+  url.searchParams.set("format", "json")
   url.searchParams.set("q", normaliseQuery(query))
   url.searchParams.set("limit", String(limit))
   url.searchParams.set("addressdetails", "1")
+  if (apiKey) url.searchParams.set("key", apiKey)
+  if (contactEmail) url.searchParams.set("email", contactEmail)
   return url.toString()
 }
 
-export function buildReverseUrl(baseUrl: string, lat: number, lng: number): string {
+export function buildReverseUrl(
+  baseUrl: string,
+  lat: number,
+  lng: number,
+  apiKey?: string,
+  contactEmail?: string,
+): string {
   const url = new URL(`${normaliseBaseUrl(baseUrl)}/reverse`)
-  url.searchParams.set("format", "jsonv2")
+  url.searchParams.set("format", "json")
   url.searchParams.set("lat", String(roundCoordinate(lat)))
   url.searchParams.set("lon", String(roundCoordinate(lng)))
   url.searchParams.set("zoom", "18")
   url.searchParams.set("addressdetails", "1")
+  if (apiKey) url.searchParams.set("key", apiKey)
+  if (contactEmail) url.searchParams.set("email", contactEmail)
   return url.toString()
 }
 
@@ -142,9 +158,31 @@ export function conciseLabel(data: GeocodeResponse | null | undefined): string |
 }
 
 /**
+ * Label for a search hit: street, then locality, then city. Search results
+ * frequently share a street name across neighbourhoods ("MG Road" appears many
+ * times), so two parts alone would produce five identical options.
+ */
+export function searchLabel(item: GeocodeResponse | null | undefined): string | null {
+  if (!item) return null
+  const a = item.address ?? {}
+  const parts: string[] = []
+  const push = (value?: string) => {
+    const trimmed = value?.trim()
+    if (trimmed && !parts.includes(trimmed)) parts.push(trimmed)
+  }
+  push(a.road || a.pedestrian || a.neighbourhood || a.suburb || a.hamlet || a.village || a.town || a.city)
+  push(a.neighbourhood || a.suburb || a.city_district || a.hamlet || a.village)
+  push(a.city || a.town || a.village || a.county || a.state)
+  const label = parts.join(", ")
+  if (label) return label
+  const display = item.display_name?.trim()
+  return display ? display : null
+}
+
+/**
  * Normalise provider search hits into the shape the app consumes. Invalid
- * coordinates and unlabelable hits are dropped rather than surfaced as
- * "undefined, NaN" options.
+ * coordinates, unlabelable hits and duplicate labels are dropped rather than
+ * surfaced as "undefined, NaN" or five identical options.
  */
 export function toPlaceResults(
   items: GeocodeSearchItem[] | null | undefined,
@@ -152,13 +190,15 @@ export function toPlaceResults(
 ): PlaceResult[] {
   if (!Array.isArray(items)) return []
   const results: PlaceResult[] = []
+  const seen = new Set<string>()
   for (const item of items) {
     if (!item) continue
     const lat = Number(item.lat)
     const lng = Number(item.lon)
     if (!isValidLatLng(lat, lng)) continue
-    const label = item.display_name?.trim() || conciseLabel(item)
-    if (!label) continue
+    const label = searchLabel(item)
+    if (!label || seen.has(label)) continue
+    seen.add(label)
     results.push({ label, lat, lng })
     if (results.length >= limit) break
   }

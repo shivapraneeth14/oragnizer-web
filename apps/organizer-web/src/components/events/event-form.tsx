@@ -589,6 +589,12 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
                 </div>
               )}
             </div>
+            <p className="mb-2 -mt-1 text-[10px] text-neutral-400">
+              Place search by{" "}
+              <a href="https://locationiq.com" target="_blank" rel="noopener noreferrer" className="underline hover:text-neutral-600">
+                LocationIQ
+              </a>
+            </p>
             <div className="relative z-0 h-56 overflow-hidden rounded-lg border border-neutral-200">
               <MapContainer
                 center={initialCenter}
@@ -596,10 +602,14 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
                 scrollWheelZoom
                 style={{ height: "100%", width: "100%" }}
               >
+                {/* Fewer requests to the free tile server: no off-screen tile
+                    buffer, and no tile reloads while a zoom animation runs. */}
                 <TileLayer
                   url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
                   attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                   maxZoom={19}
+                  keepBuffer={0}
+                  updateWhenZooming={false}
                 />
                 <MapClickHandler onPick={handlePick} />
                 <MapFlyTo target={flyTarget} />

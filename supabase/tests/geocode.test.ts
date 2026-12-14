@@ -22,6 +22,7 @@ import {
   REVERSE_TTL_SECONDS,
   reverseCacheKey,
   roundCoordinate,
+  searchLabel,
   SEARCH_TTL_SECONDS,
   searchCacheKey,
   toPlaceResults,
@@ -129,6 +130,49 @@ Deno.test("toPlaceResults drops unusable hits and caps the list", () => {
   assertEquals(results[1], { label: "B", lat: 12.99, lng: 77.61 })
 })
 
+Deno.test("toPlaceResults prefers the short label over a verbose display_name", () => {
+  const [first] = toPlaceResults([
+    {
+      display_name:
+        "Mahatma Gandhi Road, Shanthala Nagar, Ashokanagar, Bengaluru Central City Corporation, Bengaluru, Bangalore North, Bengaluru Urban, Karnataka, 560001, India",
+      address: { road: "Mahatma Gandhi Road", city: "Bengaluru", state: "Karnataka" },
+      lat: "12.9755264",
+      lon: "77.6067902",
+    },
+  ])
+  assertEquals(first.label, "Mahatma Gandhi Road, Bengaluru")
+})
+
+Deno.test("searchLabel adds the locality so same-street hits differ", () => {
+  assertEquals(
+    searchLabel({
+      address: { road: "Mahatma Gandhi Road", suburb: "Shanthala Nagar", city: "Bengaluru" },
+      display_name: "long verbose name",
+    }),
+    "Mahatma Gandhi Road, Shanthala Nagar, Bengaluru",
+  )
+  assertEquals(
+    searchLabel({
+      address: { road: "Mahatma Gandhi Road", suburb: "Craig Park Layout", city: "Bengaluru" },
+    }),
+    "Mahatma Gandhi Road, Craig Park Layout, Bengaluru",
+  )
+  // No repeated parts when the provider reuses the same value.
+  assertEquals(
+    searchLabel({ address: { road: "MG Road", suburb: "MG Road", city: "Bengaluru" } }),
+    "MG Road, Bengaluru",
+  )
+})
+
+Deno.test("toPlaceResults skips duplicate labels", () => {
+  const results = toPlaceResults([
+    { display_name: "Same place", lat: "12.97", lon: "77.59" },
+    { display_name: "Same place", lat: "12.98", lon: "77.60" },
+    { display_name: "Other place", lat: "12.99", lon: "77.61" },
+  ])
+  assertEquals(results.map((r) => r.label), ["Same place", "Other place"])
+})
+
 Deno.test("toPlaceResults handles non-array payloads", () => {
   assertEquals(toPlaceResults(null), [])
   assertEquals(toPlaceResults(undefined), [])
@@ -139,9 +183,21 @@ Deno.test("buildSearchUrl encodes the query and asks for address details", () =>
   const url = new URL(buildSearchUrl("https://nominatim.openstreetmap.org", "MG Road, Bangalore"))
   assertEquals(url.pathname, "/search")
   assertEquals(url.searchParams.get("q"), "MG Road, Bangalore")
-  assertEquals(url.searchParams.get("format"), "jsonv2")
+  assertEquals(url.searchParams.get("format"), "json")
   assertEquals(url.searchParams.get("limit"), String(MAX_RESULTS))
   assertEquals(url.searchParams.get("addressdetails"), "1")
+})
+
+Deno.test("buildSearchUrl adds provider credentials only when configured", () => {
+  const keyed = new URL(
+    buildSearchUrl("https://us1.locationiq.com/v1", "MG Road", 5, "pk_test_123", "ops@chigzo.com"),
+  )
+  assertEquals(keyed.searchParams.get("key"), "pk_test_123")
+  assertEquals(keyed.searchParams.get("email"), "ops@chigzo.com")
+
+  const unkeyed = new URL(buildSearchUrl("https://self.example.com", "MG Road"))
+  assertEquals(unkeyed.searchParams.get("key"), null)
+  assertEquals(unkeyed.searchParams.get("email"), null)
 })
 
 Deno.test("buildSearchUrl tolerates a trailing slash on the base URL", () => {
@@ -149,6 +205,14 @@ Deno.test("buildSearchUrl tolerates a trailing slash on the base URL", () => {
   const withoutSlash = buildSearchUrl("https://geo.example.com", "MG Road")
   assertEquals(withSlash, withoutSlash)
   assertStringIncludes(withSlash, "https://geo.example.com/search?")
+})
+
+Deno.test("buildReverseUrl adds provider credentials only when configured", () => {
+  const keyed = new URL(
+    buildReverseUrl("https://us1.locationiq.com/v1", 17.33422, 78.54469, "pk_test_123"),
+  )
+  assertEquals(keyed.searchParams.get("key"), "pk_test_123")
+  assert(keyed.searchParams.get("format") === "json")
 })
 
 Deno.test("buildReverseUrl rounds coordinates and requests street zoom", () => {
