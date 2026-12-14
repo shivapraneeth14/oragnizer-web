@@ -4,9 +4,10 @@ import userEvent from "@testing-library/user-event"
 import EventForm from "./event-form"
 import type { EventFormData } from "../../hooks/use-events"
 
-const { mockUploadImage, mockUploadVideo } = vi.hoisted(() => ({
+const { mockUploadImage, mockUploadVideo, mockInvalidateSize } = vi.hoisted(() => ({
   mockUploadImage: vi.fn(),
   mockUploadVideo: vi.fn(),
+  mockInvalidateSize: vi.fn(),
 }))
 
 vi.mock("../../lib/cloudinary", () => ({
@@ -26,7 +27,11 @@ vi.mock("react-leaflet", () => ({
   MapContainer: ({ children }: any) => <div data-testid="map-container">{children}</div>,
   TileLayer: () => <div data-testid="tile-layer" />,
   Marker: () => <div data-testid="marker" />,
-  useMap: () => ({ flyTo: vi.fn() }),
+  useMap: () => ({
+    flyTo: vi.fn(),
+    getContainer: () => document.createElement("div"),
+    invalidateSize: mockInvalidateSize,
+  }),
   useMapEvents: () => null,
 }))
 
@@ -64,6 +69,17 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     expect(screen.getByText("Create event")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Draft" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Published" })).toBeInTheDocument()
+  })
+
+  it("asks Leaflet to re-measure once the dialog has laid out", async () => {
+    render(
+      <EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />
+    )
+
+    // The map mounts before the dialog finishes laying out, so Leaflet must be
+    // told to re-measure; otherwise it renders a single tile column and leaves
+    // the right half of the map blank.
+    await waitFor(() => expect(mockInvalidateSize).toHaveBeenCalled())
   })
 
   it("populates inputs with initial event data when editing", () => {

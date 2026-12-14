@@ -58,6 +58,32 @@ function MapFlyTo({ target }: { target: FlyTarget | null }) {
   return null
 }
 
+/**
+ * Keep Leaflet in step with the dialog.
+ *
+ * The map mounts while the dialog is still laying out, so Leaflet can measure a
+ * partial width and fetch a single tile column — the rest of the map then stays
+ * blank even after the dialog finishes opening. Re-measure on the next frame and
+ * whenever the container resizes.
+ */
+function MapResizeHandler() {
+  const map = useMap()
+  useEffect(() => {
+    // Tests render the form with a stubbed map instance.
+    const container = map.getContainer?.()
+    if (!container || typeof map.invalidateSize !== "function") return
+    const sync = () => map.invalidateSize({ pan: false })
+    const frame = requestAnimationFrame(sync)
+    const observer = new ResizeObserver(sync)
+    observer.observe(container)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [map])
+  return null
+}
+
 function parseCoord(value: string): number | null {
   if (!value.trim()) return null
   const n = parseFloat(value)
@@ -613,6 +639,7 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
                 />
                 <MapClickHandler onPick={handlePick} />
                 <MapFlyTo target={flyTarget} />
+                <MapResizeHandler />
                 {form.latitude && form.longitude && (
                   <Marker position={{ lat: parseCoord(form.latitude)!, lng: parseCoord(form.longitude)! }} icon={pinIcon} />
                 )}
