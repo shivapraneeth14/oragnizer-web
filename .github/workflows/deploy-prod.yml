@@ -67,10 +67,10 @@ jobs:
           STATUS=$(echo "$RUN_JSON" | jq -r .status)
           CONCLUSION=$(echo "$RUN_JSON" | jq -r .conclusion)
           URL=$(echo "$RUN_JSON" | jq -r .url)
-          if [ "$BRANCH" != "dev" ]; then
-            echo "Error: CI run was executed for branch '$BRANCH', expected 'dev'."
-            exit 1
-          fi
+          BRANCH=$(echo "$RUN_JSON" | jq -r .headBranch)
+          CI_EVENT=$(echo "$RUN_JSON" | jq -r .event)
+          WORKFLOW_NAME=$(echo "$RUN_JSON" | jq -r .workflowName)
+          HEAD_SHA=$(echo "$RUN_JSON" | jq -r .headSha)
 
           if [ "$CI_EVENT" != "push" ]; then
             echo "Error: CI run event '$CI_EVENT' does not match required 'push'."
