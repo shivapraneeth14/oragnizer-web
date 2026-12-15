@@ -45,6 +45,24 @@ Deno.test("BUG-003: Trigger logic accounts for active checkout holds without dou
   assert(sql.includes("NEW.capacity < (NEW.booked_count + v_active_holds)"), "Must guard capacity against booked + holds")
 })
 
+Deno.test("202612150002: insert guard returns a friendly capacity error without changing other rules", async () => {
+  const sql = await Deno.readTextFile(new URL("202612150002_event_capacity_friendly_error.sql", migrationsDir))
+
+  assert(
+    sql.includes("Event capacity must be at least 1. Leave blank for unlimited attendees."),
+    "Must raise a friendly capacity message",
+  )
+  assert(
+    sql.includes("BEFORE INSERT OR UPDATE ON public.events"),
+    "Capacity guard must run on insert as well as update",
+  )
+  assert(sql.includes("IF TG_OP = 'UPDATE' THEN"), "Update-only guards must not touch OLD on insert")
+  assert(sql.includes("capacity_below_booked_count"), "Must preserve booked_count guard")
+  assert(sql.includes("capacity_below_active_holds"), "Must preserve active holds guard")
+  assert(sql.includes("cannot_revert_published_event"), "Must preserve draft revert guard")
+  assert(!sql.includes("UPDATE public.events SET booked_count"), "Must NOT rewrite historical booked_count")
+})
+
 Deno.test("BUG-003: Organizer web use-events hook validates capacity and draft status", async () => {
   const ts = await Deno.readTextFile(new URL("use-events.ts", hooksDir))
 

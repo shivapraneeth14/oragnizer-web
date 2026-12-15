@@ -140,6 +140,7 @@ Deno.test("migration version prefixes are unique and ordered", async () => {
     "202611280001_admin_community_event_counts.sql",
     "202612140001_geocode_cache.sql",
     "202612150001_drop_cancel_text_overload.sql",
+    "202612150002_event_capacity_friendly_error.sql",
   ])
 })
 
