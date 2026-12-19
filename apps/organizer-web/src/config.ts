@@ -18,6 +18,7 @@ export const env = {
   supabaseProjectRefProd: (import.meta.env.VITE_SUPABASE_PROJECT_REF_PROD as string | undefined)?.trim() || undefined,
   appDeepLinkBase: import.meta.env.VITE_APP_DEEPLINK_BASE,
   appUrl: import.meta.env.VITE_APP_URL,
+  googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY,
 } as const;
 
 type EnvKey = keyof typeof env;
@@ -125,6 +126,7 @@ export interface OrganizerEnvInput {
   supabaseProjectRefProd?: string;
   appDeepLinkBase?: string;
   appUrl?: string;
+  googleMapsApiKey?: string;
 }
 
 export function validateConfig(input: OrganizerEnvInput): { appEnv: AppEnvMode; supabaseProjectRef: string } {
@@ -133,6 +135,7 @@ export function validateConfig(input: OrganizerEnvInput): { appEnv: AppEnvMode; 
     supabaseAnonKey: input.supabaseAnonKey,
     appDeepLinkBase: input.appDeepLinkBase,
     appUrl: input.appUrl,
+    googleMapsApiKey: input.googleMapsApiKey,
   }) as [EnvKey, string | undefined][])
     .filter(([, value]) => value === undefined || value.trim() === "")
     .map(([key]) => key);
