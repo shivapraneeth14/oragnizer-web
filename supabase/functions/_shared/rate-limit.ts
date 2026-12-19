@@ -67,7 +67,6 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   "get-wallet-statement": { maxRequests: 30, windowSeconds: 60, action: "get_wallet_statement" },
   "delete-media": { maxRequests: 20, windowSeconds: 300, action: "delete_media" },
   "create-upload-signature": { maxRequests: 30, windowSeconds: 60, action: "create_upload_signature" },
-  geocode: { maxRequests: 20, windowSeconds: 60, action: "geocode" },
 }
 
 export async function checkRateLimit(

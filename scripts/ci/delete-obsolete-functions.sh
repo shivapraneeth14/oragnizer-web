@@ -15,7 +15,7 @@ fail() { echo "FAIL_CLOSED: $*" >&2; exit 1; }
 command -v supabase >/dev/null 2>&1 || fail "supabase CLI not available"
 command -v jq >/dev/null 2>&1 || fail "jq not available"
 
-OBSOLETE=(withdraw-wallet cashfree-webhook sync-payout-status create-booking create-payment-order)
+OBSOLETE=(withdraw-wallet cashfree-webhook sync-payout-status create-booking create-payment-order geocode)
 
 # Read-only listing must succeed and emit JSON array. No fallback/skip on listing failure.
 if ! LIST_JSON="$(supabase functions list --project-ref "$PROJECT_REF" --output json)"; then
