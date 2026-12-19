@@ -17,6 +17,7 @@ export default defineConfig({
       VITE_SUPABASE_PROJECT_REF_PROD: "prodref",
       VITE_APP_DEEPLINK_BASE: "chigzo://",
       VITE_APP_URL: "http://localhost:3000",
+      VITE_GOOGLE_MAPS_API_KEY: "AIza-test-key",
     },
   },
   plugins: [

@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly VITE_SUPABASE_PROJECT_REF_PROD?: string;
   readonly VITE_APP_DEEPLINK_BASE: string;
   readonly VITE_APP_URL: string;
+  readonly VITE_GOOGLE_MAPS_API_KEY: string;
 }
 
 interface ImportMeta {

@@ -8,12 +8,18 @@ const base = {
   supabaseProjectRefProd: "prodref",
   appDeepLinkBase: "chigzo://",
   appUrl: "https://organizer.example.com",
+  googleMapsApiKey: "AIza-test-key",
 };
 
 describe("organizer-web env config", () => {
   it("fails when required config is missing", () => {
     expect(() => validateConfig({ ...base, supabaseUrl: "" })).toThrow(EnvConfigError);
     expect(() => validateConfig({ ...base, supabaseAnonKey: undefined })).toThrow(/Missing required/);
+  });
+
+  it("requires the Google Maps browser key", () => {
+    expect(() => validateConfig({ ...base, googleMapsApiKey: undefined })).toThrow(/googleMapsApiKey/);
+    expect(() => validateConfig({ ...base, googleMapsApiKey: "  " })).toThrow(/googleMapsApiKey/);
   });
 
   it("fails on malformed urls/deeplink", () => {

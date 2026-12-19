@@ -4,10 +4,9 @@ import userEvent from "@testing-library/user-event"
 import EventForm from "./event-form"
 import type { EventFormData } from "../../hooks/use-events"
 
-const { mockUploadImage, mockUploadVideo, mockInvalidateSize } = vi.hoisted(() => ({
+const { mockUploadImage, mockUploadVideo } = vi.hoisted(() => ({
   mockUploadImage: vi.fn(),
   mockUploadVideo: vi.fn(),
-  mockInvalidateSize: vi.fn(),
 }))
 
 vi.mock("../../lib/cloudinary", () => ({
@@ -22,30 +21,40 @@ vi.mock("../../lib/cloudinary", () => ({
   },
 }))
 
-// Mock react-leaflet
-vi.mock("react-leaflet", () => ({
-  MapContainer: ({ children }: any) => <div data-testid="map-container">{children}</div>,
-  TileLayer: () => <div data-testid="tile-layer" />,
-  Marker: () => <div data-testid="marker" />,
-  useMap: () => ({
-    flyTo: vi.fn(),
-    getContainer: () => document.createElement("div"),
-    invalidateSize: mockInvalidateSize,
-  }),
-  useMapEvents: () => null,
-}))
-
-vi.mock("leaflet", () => ({
-  default: {
-    divIcon: () => ({}),
-  },
-}))
-
-vi.mock("../../lib/geocode", () => ({
-  reverseGeocode: vi.fn().mockResolvedValue("MG Road, Bangalore, Karnataka"),
-  searchPlaces: vi.fn().mockResolvedValue([
-    { label: "MG Road, Bangalore", lat: 12.9716, lng: 77.5946 },
-  ]),
+// The Google map itself is exercised in location-picker.test.tsx; here we only
+// need the form wiring, so the picker is replaced by two deterministic buttons.
+vi.mock("./location-picker", () => ({
+  default: ({
+    latitude,
+    longitude,
+    onPick,
+    onAddress,
+    onSelect,
+  }: {
+    latitude: string
+    longitude: string
+    onPick: (coords: { lat: number; lng: number }) => void
+    onAddress: (address: string | null) => void
+    onSelect: (place: { label: string; lat: number; lng: number; placeId?: string }) => void
+  }) => (
+    <div data-testid="location-picker" data-lat={latitude} data-lng={longitude}>
+      <button
+        type="button"
+        onClick={() => {
+          onPick({ lat: 12.9716, lng: 77.5946 })
+          onAddress("MG Road, Bengaluru")
+        }}
+      >
+        Drop test pin
+      </button>
+      <button
+        type="button"
+        onClick={() => onSelect({ label: "Chinnaswamy Stadium, Bengaluru", lat: 12.9788, lng: 77.5996, placeId: "place-1" })}
+      >
+        Pick test place
+      </button>
+    </div>
+  ),
 }))
 
 describe("EventForm (Organizer Event Creation & Management)", () => {
@@ -71,15 +80,81 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     expect(screen.getByRole("button", { name: "Published" })).toBeInTheDocument()
   })
 
-  it("asks Leaflet to re-measure once the dialog has laid out", async () => {
-    render(
-      <EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />
-    )
+  it("passes the event's saved coordinates to the location picker", () => {
+    const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
+    const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
+    const initial: EventFormData = {
+      title: "Rust Workshop", description: "", image_url: "", video_url: "",
+      category: "Technology", start_date: futureStart, end_date: futureEnd,
+      location: "MG Road", latitude: "12.9716", longitude: "77.5946",
+      capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
 
-    // The map mounts before the dialog finishes laying out, so Leaflet must be
-    // told to re-measure; otherwise it renders a single tile column and leaves
-    // the right half of the map blank.
-    await waitFor(() => expect(mockInvalidateSize).toHaveBeenCalled())
+    render(<EventForm initial={initial} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    const picker = screen.getByTestId("location-picker")
+    expect(picker).toHaveAttribute("data-lat", "12.9716")
+    expect(picker).toHaveAttribute("data-lng", "77.5946")
+  })
+
+  it("saves the exact coordinates of a selected place search result", async () => {
+    const user = userEvent.setup()
+    const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
+    const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
+    const initial: EventFormData = {
+      title: "Cricket Final", description: "", image_url: "", video_url: "",
+      category: "Sports & Fitness", start_date: futureStart, end_date: futureEnd,
+      location: "", latitude: "", longitude: "",
+      capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+
+    render(<EventForm initial={initial} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    await user.click(screen.getByRole("button", { name: "Pick test place" }))
+    expect(screen.getByDisplayValue("Chinnaswamy Stadium, Bengaluru")).toBeInTheDocument()
+    expect(screen.getByTestId("location-picker")).toHaveAttribute("data-lat", "12.978800")
+    expect(screen.getByTestId("location-picker")).toHaveAttribute("data-lng", "77.599600")
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(() => {
+      expect(mockOnSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          latitude: "12.978800",
+          longitude: "77.599600",
+          location: "Chinnaswamy Stadium, Bengaluru",
+        }),
+      )
+    })
+  })
+
+  it("saves the exact coordinates of a dropped map pin", async () => {
+    const user = userEvent.setup()
+    const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
+    const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
+    const initial: EventFormData = {
+      title: "Cricket Final", description: "", image_url: "", video_url: "",
+      category: "Sports & Fitness", start_date: futureStart, end_date: futureEnd,
+      location: "", latitude: "", longitude: "",
+      capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+
+    render(<EventForm initial={initial} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    await user.click(screen.getByRole("button", { name: "Drop test pin" }))
+    expect(screen.getByTestId("location-picker")).toHaveAttribute("data-lat", "12.971600")
+    expect(screen.getByTestId("location-picker")).toHaveAttribute("data-lng", "77.594600")
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(() => {
+      expect(mockOnSave).toHaveBeenCalledWith(
+        expect.objectContaining({ latitude: "12.971600", longitude: "77.594600" }),
+      )
+    })
   })
 
   it("populates inputs with initial event data when editing", () => {

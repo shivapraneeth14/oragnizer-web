@@ -1,11 +1,7 @@
 import { useState, useRef, useEffect } from "react"
-import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from "react-leaflet"
-import L from "leaflet"
-import "leaflet/dist/leaflet.css"
-import type { LatLngLiteral } from "leaflet"
 import { uploadToCloudinary, uploadVideoToCloudinary, cloudinaryImageUrl, videoPosterUrl, UPLOAD_CANCELLED, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
-import { reverseGeocode, searchPlaces } from "../../lib/geocode"
-import type { PlaceResult } from "../../lib/geocode"
+import LocationPicker from "./location-picker"
+import type { LatLng, PlaceResult } from "../../lib/google-places"
 import type { EventFormData, DescriptionFields } from "../../hooks/use-events"
 import { emptyForm, composeDescription, parseDescription, emptyDescriptionFields, toDatetimeLocal } from "../../hooks/use-events"
 import DropdownSelect from "../dropdown-select"
@@ -19,76 +15,11 @@ interface Props {
   onClose: () => void
 }
 
-const DEFAULT_CENTER: LatLngLiteral = { lat: 17.385, lng: 78.4867 }
-
 const eventCategories = [
   "Music", "Technology", "Comedy", "Workshops", "Wellness",
   "Art & Culture", "Sports & Fitness", "Food & Drink",
   "Business & Finance", "Education", "Social & Community", "Other",
 ]
-
-const pinIcon = L.divIcon({
-  className: "",
-  html: `<svg width="32" height="32" viewBox="0 0 24 24" fill="#183D35" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>`,
-  iconSize: [32, 32],
-  iconAnchor: [16, 32],
-})
-
-function MapClickHandler({ onPick }: { onPick: (p: LatLngLiteral) => void }) {
-  useMapEvents({
-    click(e) {
-      onPick({ lat: e.latlng.lat, lng: e.latlng.lng })
-    },
-  })
-  return null
-}
-
-interface FlyTarget {
-  lat: number
-  lng: number
-  id: number
-}
-
-function MapFlyTo({ target }: { target: FlyTarget | null }) {
-  const map = useMap()
-  useEffect(() => {
-    if (!target) return
-    map.flyTo([target.lat, target.lng], 16)
-  }, [map, target])
-  return null
-}
-
-/**
- * Keep Leaflet in step with the dialog.
- *
- * The map mounts while the dialog is still laying out, so Leaflet can measure a
- * partial width and fetch a single tile column — the rest of the map then stays
- * blank even after the dialog finishes opening. Re-measure on the next frame and
- * whenever the container resizes.
- */
-function MapResizeHandler() {
-  const map = useMap()
-  useEffect(() => {
-    // Tests render the form with a stubbed map instance.
-    const container = map.getContainer?.()
-    if (!container || typeof map.invalidateSize !== "function") return
-    const sync = () => map.invalidateSize({ pan: false })
-    const frame = requestAnimationFrame(sync)
-    const observer = new ResizeObserver(sync)
-    observer.observe(container)
-    return () => {
-      cancelAnimationFrame(frame)
-      observer.disconnect()
-    }
-  }, [map])
-  return null
-}
-
-function parseCoord(value: string): number | null {
-  if (!value.trim()) return null
-  const n = parseFloat(value)
-  return Number.isFinite(n) ? n : null
-}
 
 export default function EventForm({ initial, saving, error, onSave, onClose }: Props) {
   const [form, setForm] = useState<EventFormData>(initial || emptyForm)
@@ -110,18 +41,6 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
   const videoAbortRef = useRef<AbortController | null>(null)
   const imageAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
-  const [placeQuery, setPlaceQuery] = useState("")
-  const [placeResults, setPlaceResults] = useState<PlaceResult[]>([])
-  const [placeSearching, setPlaceSearching] = useState(false)
-  const [placeOpen, setPlaceOpen] = useState(false)
-  const [flyTarget, setFlyTarget] = useState<FlyTarget | null>(null)
-  const searchSeq = useRef(0)
-
-  const initialCenter: LatLngLiteral = (() => {
-    const lat = initial ? parseCoord(initial.latitude) : null
-    const lng = initial ? parseCoord(initial.longitude) : null
-    return lat != null && lng != null ? { lat, lng } : DEFAULT_CENTER
-  })()
 
   useEffect(() => {
     if (initial) {
@@ -139,43 +58,32 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
     }
   }, [])
 
-  useEffect(() => {
-    const q = placeQuery.trim()
-    if (q.length < 3) {
-      setPlaceResults([])
-      setPlaceSearching(false)
-      return
-    }
-    setPlaceSearching(true)
-    const timer = setTimeout(async () => {
-      const seq = ++searchSeq.current
-      const results = await searchPlaces(q)
-      if (!mountedRef.current || seq !== searchSeq.current) return
-      setPlaceResults(results)
-      setPlaceSearching(false)
-      setPlaceOpen(true)
-    }, 450)
-    return () => clearTimeout(timer)
-  }, [placeQuery])
-
   const update = <K extends keyof EventFormData>(key: K, value: EventFormData[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }))
   }
 
-  const handlePick = async (p: LatLngLiteral) => {
-    const lat = p.lat.toFixed(6)
-    const lng = p.lng.toFixed(6)
+  const handlePick = (p: LatLng) => {
     setErrors((prev) => ({ ...prev, location: undefined }))
-    update("latitude", lat)
-    update("longitude", lng)
+    update("latitude", p.lat.toFixed(6))
+    update("longitude", p.lng.toFixed(6))
     // Coordinates are stored in latitude/longitude — never as the readable
     // address. The address is filled in only when the lookup succeeds, so no
     // client ever renders "17.33422, 78.54469" as the venue.
     update("location", "")
     setLocating(true)
-    const address = await reverseGeocode(p.lat, p.lng)
+  }
+
+  const handleAddress = (address: string | null) => {
     if (!mountedRef.current) return
     if (address) update("location", address)
+    setLocating(false)
+  }
+
+  const handlePlaceSelected = (place: PlaceResult) => {
+    setErrors((prev) => ({ ...prev, location: undefined }))
+    update("latitude", place.lat.toFixed(6))
+    update("longitude", place.lng.toFixed(6))
+    update("location", place.label)
     setLocating(false)
   }
 
@@ -183,17 +91,6 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
     update("latitude", "")
     update("longitude", "")
     update("location", "")
-    setPlaceQuery("")
-    setPlaceResults([])
-    setPlaceOpen(false)
-  }
-
-  const selectPlace = (p: PlaceResult) => {
-    setPlaceQuery("")
-    setPlaceResults([])
-    setPlaceOpen(false)
-    setFlyTarget({ lat: p.lat, lng: p.lng, id: Date.now() })
-    void handlePick({ lat: p.lat, lng: p.lng })
   }
 
   const updateDesc = (key: keyof DescriptionFields, value: string) => {
@@ -338,7 +235,7 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
       onClose={handleClose}
       labelledBy="event-form-title"
       backdrop="dim"
-      dismissible={!placeOpen}
+      dismissible
     >
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white shadow-[var(--shadow-strong)]">
         <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-4 sm:px-6">
@@ -577,74 +474,14 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
             <label className="mb-1 block text-xs font-medium text-neutral-500">
               Location <span className="text-neutral-400">*</span>
             </label>
-            <div className="relative z-20 mb-2">
-              <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400"
-                viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <input
-                type="text"
-                value={placeQuery}
-                onChange={(e) => { setPlaceQuery(e.target.value); setPlaceOpen(true) }}
-                onFocus={() => { if (placeResults.length) setPlaceOpen(true) }}
-                onBlur={() => setTimeout(() => { if (mountedRef.current) setPlaceOpen(false) }, 150)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && placeResults.length) { e.preventDefault(); selectPlace(placeResults[0]) }
-                  if (e.key === "Escape") setPlaceOpen(false)
-                }}
-                placeholder="Search a place or address…"
-                aria-label="Search for a venue or address"
-                className="w-full rounded-lg border border-neutral-300 py-2 pl-9 pr-3 text-sm outline-none transition focus:border-cluvo-primary focus:ring-1 focus:ring-cluvo-primary/20"
-              />
-              {placeOpen && (placeSearching || placeQuery.trim().length >= 3) && (
-                <div className="absolute z-[1100] mt-1 w-full overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-lg">
-                  {placeSearching ? (
-                    <p className="px-3 py-2 text-xs text-neutral-500">Searching…</p>
-                  ) : placeResults.length === 0 ? (
-                    <p className="px-3 py-2 text-xs text-neutral-500">No matches found.</p>
-                  ) : (
-                    placeResults.map((p, i) => (
-                      <button key={`${p.lat}-${p.lng}-${i}`} type="button" onClick={() => selectPlace(p)}
-                        className="block w-full truncate px-3 py-2 text-left text-xs text-neutral-700 hover:bg-neutral-50"
-                      >
-                        {p.label}
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-            <p className="mb-2 -mt-1 text-[10px] text-neutral-400">
-              Place search by{" "}
-              <a href="https://locationiq.com" target="_blank" rel="noopener noreferrer" className="underline hover:text-neutral-600">
-                LocationIQ
-              </a>
-            </p>
-            <div className="relative z-0 h-56 overflow-hidden rounded-lg border border-neutral-200">
-              <MapContainer
-                center={initialCenter}
-                zoom={initial ? 15 : 12}
-                scrollWheelZoom
-                style={{ height: "100%", width: "100%" }}
-              >
-                {/* Fewer requests to the free tile server: no off-screen tile
-                    buffer, and no tile reloads while a zoom animation runs. */}
-                <TileLayer
-                  url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                  maxZoom={19}
-                  keepBuffer={0}
-                  updateWhenZooming={false}
-                />
-                <MapClickHandler onPick={handlePick} />
-                <MapFlyTo target={flyTarget} />
-                <MapResizeHandler />
-                {form.latitude && form.longitude && (
-                  <Marker position={{ lat: parseCoord(form.latitude)!, lng: parseCoord(form.longitude)! }} icon={pinIcon} />
-                )}
-              </MapContainer>
-            </div>
+            <LocationPicker
+              latitude={form.latitude}
+              longitude={form.longitude}
+              onPick={handlePick}
+              onAddress={handleAddress}
+              onSelect={handlePlaceSelected}
+            />
+            <p className="mb-2 mt-1 text-[10px] text-neutral-400">Place search by Google</p>
             {form.latitude && form.longitude ? (
               <div className="mt-2 flex items-center justify-between">
                 <span className="text-xs text-neutral-500">
