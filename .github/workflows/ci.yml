@@ -92,6 +92,7 @@ jobs:
           VITE_APP_DEEPLINK_BASE: chigzo://
           VITE_APP_URL: http://localhost:3000
           VITE_PUBLIC_SITE_URL: http://localhost:3000
+          VITE_GOOGLE_MAPS_API_KEY: ci-synthetic-maps-key
       - run: npm run build --workspace=apps/admin-web
         env:
           VITE_SUPABASE_URL: ${{ env.SUPABASE_URL }}

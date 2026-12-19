@@ -120,24 +120,29 @@ functions inside a dialog/modal — no page navigation, and no GoTrue recovery l
   ever created** — consumes the token, sends a confirmation email, → `{ ok: true }`.
 
 Per-IP rate limits live in `_shared/rate-limit.ts`: `forgot-password` 10/300, `verify-otp` 10/300,
-`change-password` 10/300, `geocode` 20/60 per user. Uses `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`
+`change-password` 10/300. Uses `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`
 plus the `SMTP_*` secrets.
 
-### Place search (`geocode`)
+### Place search + map (`organizer-web`)
 
-The organizer event form asks `geocode` for address text; the browser never talks to the geocoder
-directly (production CSP only allows Supabase). Secrets:
+The organizer event form renders its map and place search with **Google Maps Platform**.
+There is no server proxy: the browser loads the Maps JavaScript API with a restricted
+browser key, and only the organizer form uses it. Secrets/config:
 
-- `GEOCODER_API_KEY` — provider access token (LocationIQ `pk.…` free tier, no card). Required unless
-  `GEOCODER_BASE_URL` points at a self-hosted Nominatim/Photon instance.
-- `GEOCODER_BASE_URL` (optional) — defaults to `https://us1.locationiq.com/v1`; must speak the
-  Nominatim `/search` + `/reverse` response shape.
-- `GEOCODER_USER_AGENT` / `GEOCODER_CONTACT_EMAIL` (optional) — identify the deployment to the provider.
+- `VITE_GOOGLE_MAPS_API_KEY` — browser key for organizer-web (local `.env`, Vercel env).
+  Required; the app refuses to start without it. Locally, keep the per-environment keys in
+  the gitignored `scripts/.env.google-maps` (`GOOGLE_MAPS_API_KEY_TEST` /
+  `GOOGLE_MAPS_API_KEY_PROD`) so `scripts/switch-supabase.sh` writes the matching key into
+  `apps/organizer-web/.env`.
 
-Responses are cached in `geocode_cache` (search 30 days, reverse 90 days) and outbound calls are spaced
-1 req/s. A missing or exhausted key degrades to no address text: the event still saves its pin and the
-venue renders as "View on map". Free OpenStreetMap instances must **not** be used here — they reject
-requests from cloud egress IPs.
+Enable exactly three APIs on the key: **Maps JavaScript API**, **Places API (New)**,
+**Geocoding API**. Restrict the key by website to the deployed organizer domains plus
+`http://localhost:*` for development, and add budget alerts + per-API quota caps so a
+leaked key cannot exceed the free monthly allowance.
+
+If Google is unreachable the form still saves `events.latitude` / `events.longitude`;
+the venue renders as "View on map". chigzo-web and the mobile app read those same
+columns and link out to Google Maps — they need no key.
 
 Browser calls are subject to the shared CORS list in `_shared/cors.ts` (production hosts plus
 `localhost:3000/5173/5174/5175`). A per-project `ALLOWED_ORIGINS` secret **replaces** that list entirely,
