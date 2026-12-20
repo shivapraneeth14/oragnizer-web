@@ -3,7 +3,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { logError } from "../_shared/logger.ts"
-import { getAuthUser, json, canManageAccess } from "../_shared/access-utils.ts"
+import { getAuthUser, json, canManageAccess, broadcastAccessChanged } from "../_shared/access-utils.ts"
 import { logOrganizerActivity } from "../_shared/authz.ts"
 
 const supabase = createClient(requiredEnv("SUPABASE_URL"), requiredEnv("SUPABASE_SERVICE_ROLE_KEY"))
@@ -55,6 +55,7 @@ Deno.serve(async (req) => {
         summary: `Revoked access for ${existing.email}`,
         details: { permissions: existing.permissions, event_id: existing.event_id },
       })
+      if (existing.user_id) await broadcastAccessChanged([existing.user_id])
     }
 
     return json(req, { success: true })

@@ -114,7 +114,10 @@ export default function RestrictedCheckIn({ communityId, canScan, canView }: Pro
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         setScanResult({ success: false, message: data.error || "Check-in failed. Try again." })
-        if (res.status === 403) void loadEvents()
+        if (res.status === 403) {
+          try { window.dispatchEvent(new Event("clvo:access-changed")) } catch { /* ignore */ }
+          void loadEvents()
+        }
       } else {
         setScanResult({
           success: data.success,

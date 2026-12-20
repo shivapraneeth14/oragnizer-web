@@ -134,6 +134,21 @@ describe("AccessGrantForm", () => {
     expect(screen.queryByText(/Issue refunds/i)).not.toBeInTheDocument()
   })
 
+  it("hides the Co-organizer preset for specific-event access", async () => {
+    const user = userEvent.setup()
+    render(
+      <AccessGrantForm mode="create" communityId="c1" events={events} onClose={vi.fn()} onSaved={vi.fn()} />,
+    )
+    expect(screen.getByRole("button", { name: "Co-organizer" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("radio", { name: /Specific event/ }))
+    expect(screen.queryByRole("button", { name: "Co-organizer" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Event scanner" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("radio", { name: /Whole community/ }))
+    expect(screen.getByRole("button", { name: "Co-organizer" })).toBeInTheDocument()
+  })
+
   it("shows server errors inside the form", async () => {
     const user = userEvent.setup()
     mockUpdate.mockRejectedValue(new MockAccessApiError("This email already has active access for this scope.", 409))

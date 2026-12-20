@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2"
 import { getCorsHeaders } from "./cors.ts"
+import { requiredEnv } from "./env.ts"
 import { isCommunityOwner } from "./authz.ts"
 
 export function json(req: Request, body: unknown, status = 200): Response {
@@ -39,6 +40,40 @@ export async function canManageAccess(
 ): Promise<boolean> {
   if (await isCommunityOwner(supabase, userId, communityId)) return true
   return isPlatformAdmin(supabase, userId)
+}
+
+/**
+ * Best-effort realtime broadcast to one or more users so their open
+ * organizer-web session refreshes access immediately. Payload intentionally
+ * carries no permission data — the client re-fetches its full access list.
+ */
+export async function broadcastAccessChanged(
+  userIds: Array<string | null | undefined>,
+): Promise<void> {
+  const ids = Array.from(new Set(userIds.filter((id): id is string => typeof id === "string" && id.length > 0)))
+  if (ids.length === 0) return
+  try {
+    const supabaseUrl = requiredEnv("SUPABASE_URL")
+    const serviceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
+    await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+      },
+      body: JSON.stringify({
+        messages: ids.map((id) => ({
+          topic: `access-user-${id}`,
+          event: "access-changed",
+          payload: { at: Date.now() },
+          private: false,
+        })),
+      }),
+    })
+  } catch {
+    // Realtime is a latency optimization; polling/focus refresh remains.
+  }
 }
 
 export async function getRequesterProfile(supabase: SupabaseClient, userId: string): Promise<{

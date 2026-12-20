@@ -92,6 +92,11 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
     [events],
   )
 
+  const availablePresets = useMemo(
+    () => PERMISSION_PRESETS.filter((p) => !(scope === "event" && p.id === "co_organizer")),
+    [scope],
+  )
+
   const applyPreset = (id: PresetId) => {
     setPreset(id)
     const p = PERMISSION_PRESETS.find((x) => x.id === id)
@@ -324,7 +329,7 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
             <div>
               <p className="mb-1.5 text-xs font-semibold text-neutral-700">Quick presets</p>
               <div className="flex flex-wrap gap-1.5">
-                {PERMISSION_PRESETS.map((p) => (
+                {availablePresets.map((p) => (
                   <button
                     key={p.id}
                     type="button"

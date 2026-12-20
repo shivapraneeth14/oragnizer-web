@@ -129,6 +129,20 @@ Deno.test("selectable catalogue excludes refunds and discussion requires events.
   assert(migration.includes("'refunds.manage'")) // historical DB helper stays backward compatible
 })
 
+Deno.test("access changes broadcast and client refreshes on poll/focus/signal", () => {
+  for (const fn of ["access-grant", "access-update", "access-revoke"]) {
+    const src = Deno.readTextFileSync(new URL(`../functions/${fn}/index.ts`, import.meta.url))
+    assert(src.includes("broadcastAccessChanged"), `${fn} must signal access changes`)
+  }
+  const utils = Deno.readTextFileSync(new URL("../functions/_shared/access-utils.ts", import.meta.url))
+  assert(utils.includes("/realtime/v1/api/broadcast"))
+  assert(utils.includes("access-user-${id}"))
+  const ctx = Deno.readTextFileSync(new URL("../../apps/organizer-web/src/access-context.tsx", import.meta.url))
+  assert(ctx.includes("ACCESS_POLL_INTERVAL_MS"))
+  assert(ctx.includes("access-changed"))
+  assert(ctx.includes("addEventListener(\"focus\""))
+})
+
 Deno.test("pending email grants bind on login and preserve cross-community access", () => {
   assert(authzShared.includes('.is("user_id", null)'))
   assert(authzShared.includes("access.activated"))

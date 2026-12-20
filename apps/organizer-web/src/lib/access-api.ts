@@ -35,6 +35,9 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
   }
 
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      try { window.dispatchEvent(new Event("clvo:access-changed")) } catch { /* ignore */ }
+    }
     const message = typeof data.error === "string" && data.error.trim()
       ? data.error
       : res.status === 429
