@@ -5,6 +5,7 @@ import {
   EVENT_SCOPED_PERMISSIONS,
   OWNER_ONLY_NOTE,
   PERMISSION_PRESETS,
+  normalizePermissionSelection,
   type AccessGrantListRow,
   type EventSummary,
   type PermissionId,
@@ -49,7 +50,7 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
   const [scope, setScope] = useState<"community" | "event">(grant?.event_id ? "event" : "community")
   const [eventId, setEventId] = useState<string>(grant?.event_id ?? "")
   const [permissions, setPermissions] = useState<PermissionId[]>(
-    (grant?.permissions ?? []).filter((p): p is PermissionId => typeof p === "string"),
+    normalizePermissionSelection((grant?.permissions ?? []) as readonly string[]),
   )
   const [preset, setPreset] = useState<PresetId>("custom")
   const [expiresAt, setExpiresAt] = useState<string>(toLocalInput(grant?.expires_at ?? null))
@@ -98,13 +99,13 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
     if (p.scope) {
       setScope(p.scope)
       if (p.scope === "event") {
-        setPermissions(p.permissions.filter((x) => EVENT_SCOPED_PERMISSIONS.has(x)))
+        setPermissions(normalizePermissionSelection(p.permissions.filter((x) => EVENT_SCOPED_PERMISSIONS.has(x))))
         if (mode === "create") setAutoExpire(true)
       } else {
-        setPermissions(p.permissions)
+        setPermissions(normalizePermissionSelection(p.permissions))
       }
     } else if (p.permissions.length > 0) {
-      setPermissions(scope === "event" ? p.permissions.filter((x) => EVENT_SCOPED_PERMISSIONS.has(x)) : p.permissions)
+      setPermissions(normalizePermissionSelection(scope === "event" ? p.permissions.filter((x) => EVENT_SCOPED_PERMISSIONS.has(x)) : p.permissions))
     }
     setFieldErrors((prev) => ({ ...prev, permissions: undefined }))
   }
@@ -113,7 +114,7 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
     setScope(next)
     setPreset("custom")
     if (next === "event") {
-      setPermissions((prev) => prev.filter((p) => EVENT_SCOPED_PERMISSIONS.has(p)))
+      setPermissions((prev) => normalizePermissionSelection(prev.filter((p) => EVENT_SCOPED_PERMISSIONS.has(p))))
       if (mode === "create") setAutoExpire(true)
     } else {
       setAutoExpire(false)
@@ -121,9 +122,10 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
   }
 
   const handlePermissionsChange = (next: PermissionId[]) => {
-    setPermissions(next)
+    const normalized = normalizePermissionSelection(next)
+    setPermissions(normalized)
     setPreset("custom")
-    if (next.length > 0) setFieldErrors((prev) => ({ ...prev, permissions: undefined }))
+    if (normalized.length > 0) setFieldErrors((prev) => ({ ...prev, permissions: undefined }))
   }
 
   const validate = (): boolean => {
@@ -135,6 +137,9 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
     }
     if (scope === "event" && !eventId) errors.event = "Select an event."
     if (permissions.length === 0) errors.permissions = "Select at least one permission."
+    if (permissions.includes("discussions.moderate") && !permissions.includes("events.view")) {
+      errors.permissions = "Moderate discussions requires View events."
+    }
     if (scope === "event" && permissions.some((p) => !EVENT_SCOPED_PERMISSIONS.has(p))) {
       errors.permissions = "Remove whole-community-only permissions or choose whole community access."
     }
@@ -153,13 +158,14 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
     setSaving(true)
     try {
       const expiresIso = expiresAt ? new Date(expiresAt).toISOString() : null
+      const normalizedPermissions = normalizePermissionSelection(permissions)
       if (mode === "create") {
         await grantAccess({
           community_id: communityId,
           email: email.trim().toLowerCase(),
           scope,
           event_id: scope === "event" ? eventId : null,
-          permissions,
+          permissions: normalizedPermissions,
           ...(scope === "event" && autoExpire ? { auto_expire: true } : { expires_at: expiresIso }),
         })
       } else if (grant) {
@@ -168,7 +174,7 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
           grant_id: grant.id,
           scope,
           event_id: scope === "event" ? eventId : null,
-          permissions,
+          permissions: normalizedPermissions,
           expires_at: expiresAt ? expiresIso : null,
         })
       }
@@ -347,7 +353,7 @@ export default function AccessGrantForm({ mode, communityId, events, grant, onCl
                 disabled={saving}
               />
               {fieldErrors.permissions && <p role="alert" className="mt-1 text-xs text-red-600">{fieldErrors.permissions}</p>}
-              {permissions.some((p) => ["payout.view", "payout.manage", "community.edit", "refunds.manage"].includes(p)) && (
+              {permissions.some((p) => ["payout.view", "payout.manage", "community.edit"].includes(p)) && (
                 <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   ⚠ Sensitive permissions selected. This person will be able to see private data or take significant actions.
                 </p>

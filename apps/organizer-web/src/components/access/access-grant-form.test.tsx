@@ -92,6 +92,48 @@ describe("AccessGrantForm", () => {
     expect(onSaved).toHaveBeenCalled()
   })
 
+  it("shows discussion moderation only after View events and submits both together", async () => {
+    const user = userEvent.setup()
+    mockGrant.mockResolvedValue(undefined)
+    render(
+      <AccessGrantForm mode="create" communityId="c1" events={events} onClose={vi.fn()} onSaved={vi.fn()} />,
+    )
+    await user.type(screen.getByLabelText(/Email address/i), "mod@example.com")
+    expect(screen.queryByText("Discussion moderation")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("checkbox", { name: /^View events/ }))
+    expect(screen.getByText("Discussion moderation")).toBeInTheDocument()
+    await user.click(screen.getByRole("checkbox", { name: /^Moderate discussions/ }))
+    await user.click(screen.getByRole("button", { name: "Add access" }))
+
+    await waitFor(() => {
+      expect(mockGrant).toHaveBeenCalledWith(expect.objectContaining({
+        permissions: ["events.view", "discussions.moderate"],
+      }))
+    })
+  })
+
+  it("hides discussion and clears it when View events is unticked", async () => {
+    const user = userEvent.setup()
+    render(
+      <AccessGrantForm mode="create" communityId="c1" events={events} onClose={vi.fn()} onSaved={vi.fn()} />,
+    )
+    await user.click(screen.getByRole("checkbox", { name: /^View events/ }))
+    await user.click(screen.getByRole("checkbox", { name: /^Moderate discussions/ }))
+    expect(screen.getByRole("checkbox", { name: /^Moderate discussions/ })).toBeChecked()
+
+    await user.click(screen.getByRole("checkbox", { name: /^View events/ }))
+    expect(screen.queryByText("Discussion moderation")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Moderate discussions")).not.toBeInTheDocument()
+  })
+
+  it("never shows Issue refunds", () => {
+    render(
+      <AccessGrantForm mode="create" communityId="c1" events={events} onClose={vi.fn()} onSaved={vi.fn()} />,
+    )
+    expect(screen.queryByText(/Issue refunds/i)).not.toBeInTheDocument()
+  })
+
   it("shows server errors inside the form", async () => {
     const user = userEvent.setup()
     mockUpdate.mockRejectedValue(new MockAccessApiError("This email already has active access for this scope.", 409))

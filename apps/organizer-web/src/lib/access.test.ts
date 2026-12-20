@@ -4,6 +4,7 @@ import {
   PERMISSION_GROUPS,
   SENSITIVE_PERMISSIONS,
   firstAllowedSection,
+  normalizePermissionSelection,
   relationCan,
   relationCanSeeSection,
   relationHasAnyPermission,
@@ -47,14 +48,27 @@ describe("access permissions model", () => {
     const allIds = PERMISSION_GROUPS.flatMap((g) => g.permissions.map((p) => p.id))
     expect(allIds).toContain("check_in.scan")
     expect(allIds).toContain("payout.manage")
+    expect(allIds).not.toContain("refunds.manage")
     expect(SENSITIVE_PERMISSIONS.has("payout.view")).toBe(true)
     expect(SENSITIVE_PERMISSIONS.has("community.edit")).toBe(true)
     expect(EVENT_SCOPED_PERMISSIONS.has("payout.view")).toBe(false)
   })
 
+  it("normalizes retired permissions and enforces the discussion dependency", () => {
+    expect(normalizePermissionSelection(["refunds.manage"])).toEqual([])
+    expect(normalizePermissionSelection(["discussions.moderate"])).toEqual([
+      "events.view",
+      "discussions.moderate",
+    ])
+    expect(normalizePermissionSelection(["events.view", "discussions.moderate", "refunds.manage"])).toEqual([
+      "events.view",
+      "discussions.moderate",
+    ])
+  })
+
   it("owner always has every permission and every section", () => {
     expect(relationCan(ownerRelation, "payout.manage")).toBe(true)
-    expect(relationCan(ownerRelation, "refunds.manage", "any-event")).toBe(true)
+    expect(relationCan(ownerRelation, "events.cancel")).toBe(true)
     expect(relationCanSeeSection(ownerRelation, "access")).toBe(true)
     expect(relationCanSeeSection(ownerRelation, "payout")).toBe(true)
   })

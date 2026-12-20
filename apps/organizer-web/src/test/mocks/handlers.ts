@@ -289,7 +289,7 @@ export const handlers = [
             "events.view", "events.create", "events.edit", "events.cancel",
             "check_in.scan", "check_in.view", "members.view", "members.manage",
             "media.manage", "payout.view", "payout.manage", "community.edit",
-            "discussions.moderate", "refunds.manage",
+            "discussions.moderate",
           ],
         },
       ],

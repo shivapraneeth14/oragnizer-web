@@ -4,6 +4,7 @@ import {
   ACTION_META,
   ACTIVITY_GROUPS,
   PERMISSION_META,
+  RETIRED_PERMISSION_LABELS,
   formatDateTime,
   formatTime,
   type ActivityRow,
@@ -64,7 +65,7 @@ function actorLabel(row: ActivityRow, currentUserId: string | undefined): string
 function formatDetailValue(key: string, value: unknown): string {
   if (key === "permissions" && Array.isArray(value)) {
     return value
-      .map((p) => PERMISSION_META[p as PermissionId]?.label ?? String(p))
+      .map((p) => PERMISSION_META[p as PermissionId]?.label ?? RETIRED_PERMISSION_LABELS[String(p)] ?? String(p))
       .join(", ")
   }
   if (key === "from" || key === "to") return String(value ?? "—")

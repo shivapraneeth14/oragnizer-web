@@ -7,6 +7,7 @@ import {
   formatDateTime,
   formatRelativeTime,
   permissionLabelSummary,
+  visiblePermissions,
   type AccessGrantListRow,
   type AccessGrantStatus,
   type EventSummary,
@@ -373,6 +374,7 @@ export default function AccessPage({ communityId }: Props) {
                             ? `Event · ${event?.title ?? "Removed event"}`
                             : "Whole community"
                           const active = grant.status === "active" || grant.status === "pending"
+                          const grantPermissions = visiblePermissions(grant.permissions)
                           return (
                             <tr key={grant.id} className="border-b border-neutral-100 align-top last:border-b-0">
                               <td className="px-4 py-3">
@@ -397,7 +399,7 @@ export default function AccessPage({ communityId }: Props) {
                               </td>
                               <td className="px-4 py-3">
                                 <div className="flex max-w-[240px] flex-wrap gap-1">
-                                  {grant.permissions.slice(0, 4).map((p) => (
+                                  {grantPermissions.slice(0, 4).map((p) => (
                                     <span
                                       key={p}
                                       title={PERMISSION_META[p as PermissionId]?.description}
@@ -411,12 +413,12 @@ export default function AccessPage({ communityId }: Props) {
                                       {PERMISSION_META[p as PermissionId]?.label ?? p}
                                     </span>
                                   ))}
-                                  {grant.permissions.length > 4 && (
+                                  {grantPermissions.length > 4 && (
                                     <span
-                                      title={permissionLabelSummary(grant.permissions)}
+                                      title={permissionLabelSummary(grantPermissions)}
                                       className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-500"
                                     >
-                                      +{grant.permissions.length - 4}
+                                      +{grantPermissions.length - 4}
                                     </span>
                                   )}
                                 </div>
@@ -493,6 +495,7 @@ export default function AccessPage({ communityId }: Props) {
                         ? `Event · ${event?.title ?? "Removed event"}`
                         : "Whole community"
                       const active = grant.status === "active" || grant.status === "pending"
+                      const grantPermissions = visiblePermissions(grant.permissions)
                       return (
                         <div key={grant.id} className="chigzo-card p-4">
                           <div className="flex items-start justify-between gap-2">
@@ -513,7 +516,7 @@ export default function AccessPage({ communityId }: Props) {
                               {grant.status === "expired" ? "Expired" : "Expires"} {formatDateTime(grant.expires_at)}
                             </p>
                           )}
-                          <p className="mt-2 text-xs text-neutral-600">{permissionLabelSummary(grant.permissions)}</p>
+                          <p className="mt-2 text-xs text-neutral-600">{permissionLabelSummary(grantPermissions)}</p>
                           {grant.last_active_at && (
                             <p className="mt-1 text-[11px] text-neutral-400">Last active {formatRelativeTime(grant.last_active_at)}</p>
                           )}
