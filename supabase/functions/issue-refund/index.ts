@@ -3,6 +3,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund, refundAmountForPayment } from "../_shared/refunds.ts"
 import { logError } from "../_shared/logger.ts"
+import { userHasCommunityPermission, logOrganizerActivity } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -15,30 +16,9 @@ const corsHeaders = {
   "Access-Control-Max-Age": "86400",
 }
 
-// Authorize: community owner, MODERATOR/ORGANIZER member, or platform admin.
+// Authorize: owner, legacy team, platform admin, or delegated refunds.manage grant.
 async function isAuthorized(userId: string, communityId: string): Promise<boolean> {
-  const { data: community } = await supabase
-    .from("communities")
-    .select("owner_id")
-    .eq("id", communityId)
-    .maybeSingle()
-  if (community?.owner_id === userId) return true
-
-  const { data: member } = await supabase
-    .from("community_members")
-    .select("role")
-    .eq("community_id", communityId)
-    .eq("user_id", userId)
-    .in("role", ["MODERATOR", "ORGANIZER"])
-    .maybeSingle()
-  if (member) return true
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("is_admin")
-    .eq("id", userId)
-    .maybeSingle()
-  return profile?.is_admin === true
+  return await userHasCommunityPermission(supabase, userId, communityId, "refunds.manage")
 }
 
 // Organizer-initiated refund (e.g. member support, special case resolved
@@ -176,6 +156,16 @@ Deno.serve(async (req) => {
         },
       })
     }
+
+    await logOrganizerActivity(supabase, {
+      communityId: event.community_id,
+      actorId: user.id,
+      action: "refund.issued",
+      targetType: "registration",
+      targetId: registration.id,
+      summary: `Issued refund for "${event.title}"`,
+      details: { payment_id: payment.id, amount: payment.amount },
+    })
 
     await supabase.from("audit_log").insert({
       actor_id: user.id,

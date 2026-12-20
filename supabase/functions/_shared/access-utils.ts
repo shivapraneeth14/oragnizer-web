@@ -1,0 +1,54 @@
+import type { SupabaseClient } from "jsr:@supabase/supabase-js@2"
+import { getCorsHeaders } from "./cors.ts"
+import { isCommunityOwner } from "./authz.ts"
+
+export function json(req: Request, body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...getCorsHeaders(req) },
+  })
+}
+
+export async function getAuthUser(
+  supabase: SupabaseClient,
+  req: Request,
+): Promise<{ id: string; email?: string | null; email_confirmed_at?: string | null; confirmed_at?: string | null; app_metadata?: Record<string, unknown> | null } | null> {
+  const authHeader = req.headers.get("Authorization")
+  if (!authHeader || !authHeader.startsWith("Bearer ")) return null
+  const token = authHeader.slice(7)
+  const { data, error } = await supabase.auth.getUser(token)
+  if (error || !data.user) return null
+  return data.user as unknown as {
+    id: string
+    email?: string | null
+    email_confirmed_at?: string | null
+    confirmed_at?: string | null
+    app_metadata?: Record<string, unknown> | null
+  }
+}
+
+export async function isPlatformAdmin(supabase: SupabaseClient, userId: string): Promise<boolean> {
+  const { data } = await supabase.from("profiles").select("is_admin").eq("id", userId).maybeSingle()
+  return data?.is_admin === true
+}
+
+export async function canManageAccess(
+  supabase: SupabaseClient,
+  userId: string,
+  communityId: string,
+): Promise<boolean> {
+  if (await isCommunityOwner(supabase, userId, communityId)) return true
+  return isPlatformAdmin(supabase, userId)
+}
+
+export async function getRequesterProfile(supabase: SupabaseClient, userId: string): Promise<{
+  deleted_at: string | null
+  deletion_grace_started_at: string | null
+} | null> {
+  const { data } = await supabase
+    .from("profiles")
+    .select("deleted_at, deletion_grace_started_at")
+    .eq("id", userId)
+    .maybeSingle()
+  return data as { deleted_at: string | null; deletion_grace_started_at: string | null } | null
+}

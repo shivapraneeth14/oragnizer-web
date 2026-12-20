@@ -82,7 +82,7 @@ Deno.serve(async (req) => {
     }
 
     if (requireOrganizer === true) {
-      const isOrganizer = await isOrganizerAccount(supabase, user.id)
+      const isOrganizer = await isOrganizerAccount(supabase, user)
       if (!isOrganizer) {
         return neutralResponse()
       }

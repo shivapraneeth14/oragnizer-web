@@ -14,6 +14,7 @@ import {
   eventStatusColors,
 } from "../../lib/event-lifecycle"
 import type { Event, Profile, Payment } from "shared"
+import { useOptionalAccess } from "../../access-context"
 
 type PaymentSummary = Pick<Payment, "amount" | "organizer_share" | "status">
 
@@ -106,6 +107,11 @@ function formatTimeAgo(dateStr: string) {
 }
 
 export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckIn }: Props) {
+  const access = useOptionalAccess()
+  const canEdit = access ? access.can("events.edit", event.id) : true
+  const canCancel = access ? access.can("events.cancel", event.id) : true
+  const canCheckIn = access ? access.can("check_in.scan", event.id) : true
+  const canModerate = access ? access.can("discussions.moderate", event.id) : false
   const [activeTab, setActiveTab] = useState<"registrations" | "discussion">("registrations")
   const registrationsTabRef = useRef<HTMLButtonElement>(null)
   const discussionTabRef = useRef<HTMLButtonElement>(null)
@@ -582,7 +588,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
             {event.title}
           </h1>
           <div className="flex flex-wrap items-center gap-2">
-            {canEditEvent(event) && (
+            {canEdit && canEditEvent(event) && (
               <button
                 onClick={onEdit}
                 className="chigzo-btn chigzo-btn-outline chigzo-btn-sm"
@@ -593,7 +599,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                 Edit
               </button>
             )}
-            {canCancelEvent(event) && (
+            {canCancel && canCancelEvent(event) && (
               <button
                 onClick={onCancel}
                 className="chigzo-btn chigzo-btn-outline chigzo-btn-sm"
@@ -605,7 +611,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                 Cancel
               </button>
             )}
-            {!isEventClosed(event) && event.status !== "cancelled" && event.status !== "cancelling" && onCheckIn && (
+            {canCheckIn && !isEventClosed(event) && event.status !== "cancelled" && event.status !== "cancelling" && onCheckIn && (
               <button
                 onClick={onCheckIn}
                 className="chigzo-btn chigzo-btn-primary chigzo-btn-sm"
@@ -1140,7 +1146,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                             Restrict user
                                           </button>
                                         )}
-                                        {isTeam && (
+                                        {(isTeam || canModerate) && (
                                           <button
                                             type="button"
                                             role="menuitem"

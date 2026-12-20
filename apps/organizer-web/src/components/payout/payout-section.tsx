@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from "react"
 import { supabase } from "../../supabase"
 import Dialog from "../dialog"
 import { isEventClosed } from "../../lib/event-lifecycle"
+import { useOptionalAccess } from "../../access-context"
 
 interface Props {
   communityId: string | undefined
@@ -136,6 +137,8 @@ function describeTransaction(tx: OrganizerFinancialTransaction): {
 }
 
 export default function PayoutSection({ communityId }: Props) {
+  const access = useOptionalAccess()
+  const canManagePayouts = access ? access.can("payout.manage") : true
   const [walletBalance, setWalletBalance] = useState(0)
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([])
   const [events, setEvents] = useState<EventItem[]>([])
@@ -712,21 +715,25 @@ export default function PayoutSection({ communityId }: Props) {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={confirmingPayoutId === payout.transaction_id}
-                      onClick={() => handleConfirmPayout(payout.transaction_id, payout.money_out || payout.gross_amount || 0)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50 transition-colors"
-                    >
-                      {confirmingPayoutId === payout.transaction_id ? "Confirming..." : "✅ Accept & Confirm Payout"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDisputeTargetPayout(payout)}
-                      className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors"
-                    >
-                      ⚠️ Dispute
-                    </button>
+                    {canManagePayouts && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={confirmingPayoutId === payout.transaction_id}
+                          onClick={() => handleConfirmPayout(payout.transaction_id, payout.money_out || payout.gross_amount || 0)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                        >
+                          {confirmingPayoutId === payout.transaction_id ? "Confirming..." : "✅ Accept & Confirm Payout"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDisputeTargetPayout(payout)}
+                          className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors"
+                        >
+                          ⚠️ Dispute
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -797,33 +804,35 @@ export default function PayoutSection({ communityId }: Props) {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={confirmingPayoutId === payout.transaction_id}
-                        onClick={() => handleConfirmPayout(payout.transaction_id, payout.money_out || payout.gross_amount || 0)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50 transition-colors"
-                      >
-                        {confirmingPayoutId === payout.transaction_id ? (
-                          <>
-                            <svg className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
-                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                            </svg>
-                            Confirming...
-                          </>
-                        ) : (
-                          "✅ Accept & Confirm Payout"
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDisputeTargetPayout(payout)}
-                        className="rounded-xl border border-red-300 bg-white px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-50 shadow-2xs transition-colors"
-                      >
-                        ⚠️ Report Issue / Dispute
-                      </button>
-                    </div>
+                    {canManagePayouts && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={confirmingPayoutId === payout.transaction_id}
+                          onClick={() => handleConfirmPayout(payout.transaction_id, payout.money_out || payout.gross_amount || 0)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                        >
+                          {confirmingPayoutId === payout.transaction_id ? (
+                            <>
+                              <svg className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                              </svg>
+                              Confirming...
+                            </>
+                          ) : (
+                            "✅ Accept & Confirm Payout"
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDisputeTargetPayout(payout)}
+                          className="rounded-xl border border-red-300 bg-white px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-50 shadow-2xs transition-colors"
+                        >
+                          ⚠️ Report Issue / Dispute
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <p className="text-xs text-amber-950 leading-relaxed bg-amber-100/60 rounded-xl p-3 border border-amber-200/80">

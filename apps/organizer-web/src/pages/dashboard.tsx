@@ -2,6 +2,10 @@ import { lazy, Suspense, useCallback, useMemo, useState, useEffect } from "react
 import { useLocation, useNavigate } from "react-router-dom"
 import { BrandLogo } from "ui"
 import { useAuth } from "../auth-context"
+import { useAccess } from "../access-context"
+import { firstAllowedSection, relationCanSeeSection, relationDisplayName } from "../lib/access"
+import CommunitySwitcher from "../components/access/community-switcher"
+import AccessPage from "../components/access/access-page"
 import { supabase } from "../supabase"
 import { copyText } from "../lib/clipboard"
 import { shareBase, isMobileDevice } from "../lib/share"
@@ -44,6 +48,7 @@ const navItems = [
   { id: "dashboard", label: "Dashboard", icon: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" },
   { id: "events", label: "Events", icon: "M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" },
   { id: "members", label: "Members", icon: "M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" },
+  { id: "access", label: "Team & Access", icon: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" },
   { id: "media", label: "Media", icon: "M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" },
   { id: "payout", label: "Payout", icon: "M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" },
   { id: "check-in", label: "Check-In", icon: "M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" },
@@ -77,6 +82,7 @@ function upcomingStatus(status: string): { label: string; className: string } {
 const sectionSubtitles: Record<string, string> = {
   events: "A place for gatherings.",
   members: "Keep your people close.",
+  access: "Give the right people the right access.",
   media: "Tell your community story.",
   payout: "Keep the details together.",
   "check-in": "Welcome everyone in.",
@@ -86,6 +92,13 @@ const sectionSubtitles: Record<string, string> = {
 
 export default function DashboardPage() {
   const { user, signOut, loading, clearMessages } = useAuth()
+  const {
+    loading: accessLoading,
+    error: accessError,
+    activeRelation,
+    can,
+    refresh: refreshAccess,
+  } = useAccess()
   const isDesktop = useIsDesktop()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [railCollapsed, setRailCollapsed] = useState(false)
@@ -121,6 +134,7 @@ export default function DashboardPage() {
   const [communityError, setCommunityError] = useState<string | null>(null)
   const [communitySubmitError, setCommunitySubmitError] = useState<string | null>(null)
   const [membersError, setMembersError] = useState<string | null>(null)
+  const [membersContactsWarning, setMembersContactsWarning] = useState(false)
 
   const location = useLocation()
   const navigate = useNavigate()
@@ -130,6 +144,31 @@ export default function DashboardPage() {
     if (section !== "events") setViewingEvent(null)
     navigate(section === "dashboard" ? "/dashboard" : `/dashboard/${section}`)
   }, [navigate])
+
+  const visibleNavItems = useMemo(
+    () => navItems.filter((item) => relationCanSeeSection(activeRelation, item.id)),
+    [activeRelation],
+  )
+
+  useEffect(() => {
+    if (accessLoading || !activeRelation) return
+    if (!relationCanSeeSection(activeRelation, activeSection)) {
+      const target = firstAllowedSection(activeRelation)
+      navigate(target === "dashboard" ? "/dashboard" : `/dashboard/${target}`, { replace: true })
+    }
+  }, [accessLoading, activeRelation, activeSection, navigate])
+
+  useEffect(() => {
+    if (!activeRelation) return
+    const c = activeRelation.community
+    setCommunityId(c.id)
+    setCommunity({ id: c.id, name: c.name, member_count: c.member_count ?? 0 })
+    setCommunityError(null)
+    setCommunityClosureBlocked(Boolean(c.deletion_grace_started_at && !c.closed_at))
+    setViewingEvent(null)
+    setShowForm(false)
+    setCancelTarget(null)
+  }, [activeRelation])
 
   useEffect(() => {
     if (isDesktop) setMobileOpen(false)
@@ -182,43 +221,10 @@ export default function DashboardPage() {
   } = useDashboardOverview(communityId, statsKey)
 
   useEffect(() => {
-    if (!user) return
-    setCommunityError(null)
-    supabase.from("communities").select("id, name, member_count, deletion_grace_started_at, closed_at").eq("owner_id", user.id).maybeSingle().then(async ({ data, error }) => {
-      if (error) {
-        setCommunityError(error.message)
-      } else if (data) {
-        if ((data as any).deletion_grace_started_at && !(data as any).closed_at) {
-          setCommunityClosureBlocked(true)
-          setCommunityId((data as any).id)
-          setCommunity(data as { id: string; member_count: number; name: string })
-          return
-        }
-        setCommunityId((data as any).id)
-        setCommunity(data as { id: string; member_count: number; name: string })
-      } else {
-        // Check if user has an application in community_applications
-        const { data: app } = await supabase
-          .from("community_applications")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle()
-
-        if (app && (app.status === "pending" || app.status === "rejected")) {
-          setExistingApplication(app as CommunityApplicationData)
-        } else {
-          setNeedsCommunity(true)
-        }
-      }
-    })
-  }, [user])
-
-  useEffect(() => {
     if (!communityId || activeSection !== "members") return
     setMembersLoading(true)
     setMembersError(null)
+    setMembersContactsWarning(false)
     Promise.all([
       supabase
         .from("community_members")
@@ -231,6 +237,7 @@ export default function DashboardPage() {
       if (error) {
         setMembersError(error.message)
       } else if (data) {
+        if (contacts.size === 0) setMembersContactsWarning(true)
         setMembers(
           data.map((m: any) => {
             const contact = contacts.get(m.user_id)
@@ -271,12 +278,14 @@ export default function DashboardPage() {
   }
 
   const handleEdit = (event: Event) => {
+    if (!can("events.edit", event.id)) return
     if (!canEditEvent(event)) return
     setEditingEvent(event)
     setShowForm(true)
   }
 
   const handleCancelEvent = (id: string) => {
+    if (!can("events.cancel", id)) return
     const target = events.find((e) => e.id === id)
     if (target && canCancelEvent(target)) setCancelTarget(target)
   }
@@ -286,14 +295,16 @@ export default function DashboardPage() {
   }
 
   const handleDetailEdit = () => {
-    if (!viewingEvent || !canEditEvent(viewingEvent)) return
+    if (!viewingEvent || !can("events.edit", viewingEvent.id)) return
+    if (!canEditEvent(viewingEvent)) return
     setEditingEvent(viewingEvent)
     setViewingEvent(null)
     setShowForm(true)
   }
 
   const handleDetailCancel = () => {
-    if (viewingEvent && canCancelEvent(viewingEvent)) setCancelTarget(viewingEvent)
+    if (!viewingEvent || !can("events.cancel", viewingEvent.id)) return
+    if (canCancelEvent(viewingEvent)) setCancelTarget(viewingEvent)
   }
 
   const handleCreateCommunity = async () => {
@@ -352,6 +363,54 @@ export default function DashboardPage() {
     } finally {
       setCommunityCreating(false)
     }
+  }
+
+  if (accessLoading) {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-neutral-50">
+        <div className="text-center">
+          <svg className="mx-auto h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+          </svg>
+          <p className="mt-3 text-sm text-neutral-500">Loading your access…</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (accessError) {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-neutral-50 p-6">
+        <div role="alert" className="chigzo-card chigzo-card-shadow w-full max-w-sm p-6 text-center">
+          <p className="text-sm text-red-600">{accessError}</p>
+          <div className="mt-5 flex flex-col gap-2">
+            <button type="button" onClick={() => void refreshAccess()} className="chigzo-btn chigzo-btn-primary w-full">
+              Try again
+            </button>
+            <button type="button" onClick={() => void signOut()} className="chigzo-btn chigzo-btn-outline w-full">
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (!activeRelation) {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-neutral-50 p-6">
+        <div className="chigzo-card chigzo-card-shadow w-full max-w-sm p-6 text-center">
+          <h1 className="font-display text-lg font-bold text-cluvo-primary">No community access</h1>
+          <p className="mt-2 text-sm text-neutral-600">
+            Your account doesn&apos;t have access to any community on the organizer portal. Ask a community owner to grant access, or sign in with another account.
+          </p>
+          <button type="button" onClick={() => void signOut()} className="chigzo-btn chigzo-btn-outline mt-5 w-full">
+            Sign out
+          </button>
+        </div>
+      </div>
+    )
   }
 
   if (communityClosureBlocked) {
@@ -521,7 +580,9 @@ export default function DashboardPage() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed left-0 top-0 z-30 flex h-dvh flex-col overflow-hidden bg-cluvo-primary text-white shadow-[12px_0_40px_-24px_rgba(15,42,36,0.55)] transition-all duration-300 ease-in-out ${
+        className={`fixed left-0 top-0 z-30 flex h-dvh flex-col bg-cluvo-primary text-white shadow-[12px_0_40px_-24px_rgba(15,42,36,0.55)] transition-all duration-300 ease-in-out ${
+          isDesktop || mobileOpen ? "overflow-visible" : "overflow-hidden"
+        } ${
           isDesktop
             ? `translate-x-0 ${railCollapsed ? "lg:w-[72px]" : "lg:w-[232px]"}`
             : mobileOpen
@@ -552,9 +613,21 @@ export default function DashboardPage() {
           </button>
         </div>
 
+        <div className="shrink-0 pb-2">
+          <CommunitySwitcher
+            collapsed={!sidebarOpen}
+            onBeforeSwitch={() => {
+              setViewingEvent(null)
+              setShowForm(false)
+              setCancelTarget(null)
+              setProfileOpen(false)
+            }}
+          />
+        </div>
+
         {/* Navigation */}
-        <nav className="chigzo-scrollbar flex-1 space-y-1 overflow-y-auto px-3.5 py-5">
-          {navItems.map((item) => (
+        <nav className="chigzo-scrollbar flex-1 space-y-1 overflow-y-auto px-3.5 py-3">
+          {visibleNavItems.map((item) => (
             <button
               key={item.id}
               onClick={() => {
@@ -588,7 +661,7 @@ export default function DashboardPage() {
                 </div>
                 <div className="min-w-0 flex-1 truncate">
                   <p className="truncate text-xs font-semibold text-white/90">{user?.email}</p>
-                  <p className="text-[11px] text-white/70">Organizer</p>
+                  <p className="text-[11px] text-white/70">{relationDisplayName(activeRelation)}</p>
                 </div>
               </button>
 
@@ -637,9 +710,16 @@ export default function DashboardPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <h2 className="truncate font-display text-base font-bold capitalize tracking-tight text-cluvo-primary">
-              {activeSection}
-            </h2>
+            <div className="min-w-0">
+              <h2 className="truncate font-display text-base font-bold capitalize tracking-tight text-cluvo-primary">
+                {activeSection}
+              </h2>
+              {!isDesktop && (
+                <p className="truncate text-[11px] text-neutral-500">
+                  {activeRelation.community.name} · {relationDisplayName(activeRelation)}
+                </p>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-3">
             {!isDesktop && <BrandLogo height={20} />}
@@ -1015,6 +1095,14 @@ export default function DashboardPage() {
                 )}
                 </div>
               </div>
+              {membersContactsWarning && (
+                <div role="status" className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <span>Couldn't load member email addresses. Names and roles are still available.</span>
+                  <button type="button" onClick={() => setMemberRefreshKey((k) => k + 1)} className="shrink-0 font-semibold underline">
+                    Retry
+                  </button>
+                </div>
+              )}
               {membersLoading ? (
                 <div className="flex items-center justify-center py-20">
                   <svg className="h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
@@ -1074,6 +1162,9 @@ export default function DashboardPage() {
               )}
             </div>
           )}
+          {activeSection === "access" && activeRelation.kind === "owner" && communityId && (
+            <AccessPage communityId={communityId} />
+          )}
           {activeSection === "media" && (
             <MediaSection communityId={communityId} />
           )}
@@ -1098,6 +1189,8 @@ export default function DashboardPage() {
         <Suspense fallback={<ModalLoader label="Loading event form..." />}>
           <EventForm
             initial={editingEvent ? eventToForm(editingEvent) : undefined}
+            communityId={communityId}
+            eventId={editingEvent?.id}
             saving={formSaving}
             error={formError}
             onSave={handleFormSave}

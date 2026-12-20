@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { useOptionalAccess } from "../../access-context"
 import EditProfile from "./edit-profile"
 import PaymentAccounts from "./payment-accounts"
 import SocialMedia from "./social-media"
@@ -19,17 +20,38 @@ const tabs: { id: SettingsTab; label: string; icon: string }[] = [
 
 export default function SettingsPage({ communityId }: Props) {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("edit-profile")
+  const access = useOptionalAccess()
+  const isOwner = access ? access.activeRelation?.kind === "owner" : true
+  const canEditCommunity = access ? access.can("community.edit") : true
+
+  const visibleTabs = useMemo(
+    () => tabs.filter((tab) => {
+      if (tab.id === "payment-accounts") return isOwner
+      if (tab.id === "edit-profile" || tab.id === "social-media") return canEditCommunity
+      return true
+    }),
+    [isOwner, canEditCommunity],
+  )
+  const activeTab = visibleTabs.some((t) => t.id === settingsTab)
+    ? settingsTab
+    : visibleTabs[0]?.id ?? "privacy"
+
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === settingsTab) && visibleTabs.length > 0) {
+      setSettingsTab(visibleTabs[0].id)
+    }
+  }, [visibleTabs, settingsTab])
 
   return (
     <div className="flex flex-col gap-4 md:flex-row md:gap-6">
       <aside className="w-full md:w-56 md:shrink-0">
         <nav className="chigzo-card flex gap-2 overflow-x-auto p-2 md:flex-col md:gap-1 md:overflow-visible">
-          {tabs.map((tab) => (
+          {visibleTabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setSettingsTab(tab.id)}
               className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2.5 text-[13px] font-semibold transition-colors md:w-full md:gap-3 ${
-                settingsTab === tab.id
+                activeTab === tab.id
                   ? "bg-cluvo-primary text-white"
                   : "text-neutral-500 hover:bg-neutral-100 hover:text-cluvo-primary"
               }`}
@@ -44,10 +66,10 @@ export default function SettingsPage({ communityId }: Props) {
       </aside>
 
       <main className="min-w-0 flex-1">
-        {settingsTab === "edit-profile" && <EditProfile />}
-        {settingsTab === "payment-accounts" && <PaymentAccounts communityId={communityId} />}
-        {settingsTab === "social-media" && <SocialMedia />}
-        {settingsTab === "privacy" && <Privacy />}
+        {activeTab === "edit-profile" && <EditProfile />}
+        {activeTab === "payment-accounts" && <PaymentAccounts communityId={communityId} />}
+        {activeTab === "social-media" && <SocialMedia />}
+        {activeTab === "privacy" && <Privacy />}
       </main>
     </div>
   )

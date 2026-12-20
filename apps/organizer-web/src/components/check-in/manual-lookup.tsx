@@ -24,17 +24,26 @@ export default function ManualLookup({ eventId, communityId, onCheckIn }: Props)
   const [searching, setSearching] = useState(false)
   const [searched, setSearched] = useState(false)
   const [contacts, setContacts] = useState<Map<string, OrgContact>>(new Map())
+  const [contactsError, setContactsError] = useState(false)
+  const [contactsRefreshKey, setContactsRefreshKey] = useState(0)
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
-    fetchOrganizerContacts().then((map) => { if (active) setContacts(map) })
+    setContactsError(false)
+    fetchOrganizerContacts().then((map) => {
+      if (!active) return
+      setContacts(map)
+      setContactsError(map.size === 0)
+    })
     return () => { active = false }
-  }, [])
+  }, [contactsRefreshKey])
 
   async function handleSearch() {
     if (!query.trim()) return
     setSearching(true)
     setSearched(true)
+    setSearchError(null)
 
     let queryBuilder = supabase
       .from("registrations")
@@ -48,7 +57,14 @@ export default function ManualLookup({ eventId, communityId, onCheckIn }: Props)
       queryBuilder = queryBuilder.eq("events.community_id", communityId)
     }
 
-    const { data: regs } = await queryBuilder
+    const { data: regs, error: queryError } = await queryBuilder
+
+    if (queryError) {
+      setResults([])
+      setSearchError("Could not search registrations. Check your connection and try again.")
+      setSearching(false)
+      return
+    }
 
     if (!regs) { setResults([]); setSearching(false); return }
 
@@ -109,7 +125,20 @@ export default function ManualLookup({ eventId, communityId, onCheckIn }: Props)
         </button>
       </div>
 
-      {searched && results.length === 0 && !searching && (
+      {contactsError && (
+        <div role="status" className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <span>Couldn't load attendee emails. Search by name or booking ID still works.</span>
+          <button type="button" onClick={() => setContactsRefreshKey((k) => k + 1)} className="shrink-0 font-semibold underline">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {searchError && (
+        <p role="alert" className="py-4 text-center text-sm text-red-600">{searchError}</p>
+      )}
+
+      {searched && !searchError && results.length === 0 && !searching && (
         <p className="text-sm text-neutral-500 text-center py-4">No registrations found</p>
       )}
 

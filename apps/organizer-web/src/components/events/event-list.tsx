@@ -17,6 +17,7 @@ import {
   type EventFilters,
 } from "../../lib/event-filters"
 import type { Event } from "shared"
+import { useOptionalAccess } from "../../access-context"
 
 interface Props {
   events: Event[]
@@ -56,6 +57,10 @@ export default function EventList({
   onRetry,
 }: Props) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const access = useOptionalAccess()
+  const canCreate = access ? access.can("events.create") : true
+  const canEdit = access ? access.can("events.edit") : true
+  const canCancel = access ? access.can("events.cancel") : true
 
   const update = (patch: Partial<EventFilters>) => onFiltersChange({ ...filters, ...patch })
   const reversed = datesReversed(filters)
@@ -144,16 +149,18 @@ export default function EventList({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onCreate}
-          className="flex items-center gap-1.5 rounded-lg bg-cluvo-primary px-4 py-2 text-sm font-medium text-white hover:bg-cluvo-primary-dark"
-        >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          Create Event
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={onCreate}
+            className="flex items-center gap-1.5 rounded-lg bg-cluvo-primary px-4 py-2 text-sm font-medium text-white hover:bg-cluvo-primary-dark"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            Create Event
+          </button>
+        )}
       </div>
 
       {reversed && (
@@ -298,7 +305,7 @@ export default function EventList({
                     </svg>
                   )}
                 </button>
-                {canEditEvent(event) && (
+                {canEdit && (access ? access.can("events.edit", event.id) : true) && canEditEvent(event) && (
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onEdit(event) }}
@@ -311,7 +318,7 @@ export default function EventList({
                     </svg>
                   </button>
                 )}
-                {canCancelEvent(event) && (
+                {canCancel && (access ? access.can("events.cancel", event.id) : true) && canCancelEvent(event) && (
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onCancel(event.id) }}

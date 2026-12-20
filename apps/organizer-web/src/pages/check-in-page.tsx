@@ -6,10 +6,14 @@ import CheckInList from "../components/check-in/check-in-list"
 import ScanResultOverlay, { type ScanResult } from "../components/check-in/scan-result"
 import ManualLookup from "../components/check-in/manual-lookup"
 import { ModalLoader } from "../components/loaders"
+import RestrictedCheckIn from "../components/check-in/restricted-check-in"
+import { useAccess } from "../access-context"
+import { relationHasAnyPermission } from "../lib/access"
 
 const ScanModal = lazy(() => import("../components/check-in/scan-modal"))
 
 export default function CheckInPage({ communityId }: { communityId: string | undefined }) {
+  const { activeRelation } = useAccess()
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
   const [scanOpen, setScanOpen] = useState(false)
   const [scanResult, setScanResult] = useState<ScanResult | null>(null)
@@ -69,6 +73,17 @@ export default function CheckInPage({ communityId }: { communityId: string | und
   const handleManualCheckIn = useCallback(async (qrCode: string) => {
     await handleScan(qrCode)
   }, [handleScan])
+
+  if (activeRelation && activeRelation.kind !== "owner") {
+    if (!communityId) return null
+    return (
+      <RestrictedCheckIn
+        communityId={communityId}
+        canScan={relationHasAnyPermission(activeRelation, "check_in.scan")}
+        canView={relationHasAnyPermission(activeRelation, "check_in.view")}
+      />
+    )
+  }
 
   return (
     <div className="space-y-6">
