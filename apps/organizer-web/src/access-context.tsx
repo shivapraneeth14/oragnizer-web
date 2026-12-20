@@ -5,8 +5,12 @@ import {
   relationCan,
 } from "./lib/access"
 import { fetchAccessRelations, AccessApiError } from "./lib/access-api"
+import { useAuth } from "./auth-context"
+import { supabase } from "./supabase"
 
 const ACTIVE_COMMUNITY_KEY = "cluvo_organizer_active_community"
+const ACCESS_POLL_INTERVAL_MS = 30_000
+const ACCESS_CHANGED_EVENT = "clvo:access-changed"
 
 interface AccessContextValue {
   loading: boolean
@@ -22,6 +26,7 @@ interface AccessContextValue {
 const AccessContext = createContext<AccessContextValue | null>(null)
 
 export function AccessProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [relations, setRelations] = useState<AccessRelation[]>([])
@@ -34,13 +39,16 @@ export function AccessProvider({ children }: { children: ReactNode }) {
   })
 
   const hasLoadedRef = useRef(false)
+  const requestIdRef = useRef(0)
 
   const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current
     if (!hasLoadedRef.current) setLoading(true)
-    setError(null)
     try {
       const next = await fetchAccessRelations()
+      if (requestId !== requestIdRef.current) return
       hasLoadedRef.current = true
+      setError(null)
       setRelations(next)
       setActiveCommunityId((prev) => {
         const saved = prev ?? (() => { try { return localStorage.getItem(ACTIVE_COMMUNITY_KEY) } catch { return null } })()
@@ -51,22 +59,49 @@ export function AccessProvider({ children }: { children: ReactNode }) {
         return chosen
       })
     } catch (err) {
-      setError(err instanceof AccessApiError ? err.message : "Could not load your access. Try again.")
+      if (requestId !== requestIdRef.current) return
+      // Background refresh failures must not blank out an already-loaded UI;
+      // server-side authorization still blocks revoked access immediately.
+      if (!hasLoadedRef.current) {
+        setError(err instanceof AccessApiError ? err.message : "Could not load your access. Try again.")
+      }
     } finally {
-      setLoading(false)
+      if (requestId === requestIdRef.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     void load()
-    // Refresh when returning to the tab so revoked/changed access is noticed.
-    const onVisible = () => {
+  }, [load])
+
+  useEffect(() => {
+    if (!user?.id) return
+    const refreshIfVisible = () => {
       if (document.visibilityState === "visible") void load()
     }
-    document.addEventListener("visibilitychange", onVisible)
-    return () => document.removeEventListener("visibilitychange", onVisible)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    const onFocus = () => { void load() }
+    const onAccessChanged = () => { void load() }
+
+    document.addEventListener("visibilitychange", refreshIfVisible)
+    window.addEventListener("focus", onFocus)
+    window.addEventListener(ACCESS_CHANGED_EVENT, onAccessChanged)
+    const timer = window.setInterval(refreshIfVisible, ACCESS_POLL_INTERVAL_MS)
+
+    // Realtime signal from access-grant/update/revoke — payload carries no
+    // permissions; we always re-fetch from the server.
+    const channel = supabase
+      .channel(`access-user-${user.id}`)
+      .on("broadcast", { event: "access-changed" }, () => { void load() })
+      .subscribe()
+
+    return () => {
+      document.removeEventListener("visibilitychange", refreshIfVisible)
+      window.removeEventListener("focus", onFocus)
+      window.removeEventListener(ACCESS_CHANGED_EVENT, onAccessChanged)
+      window.clearInterval(timer)
+      void supabase.removeChannel(channel)
+    }
+  }, [user?.id, load])
 
   const activeRelation = useMemo(
     () => relations.find((r) => r.community.id === activeCommunityId) ?? relations[0] ?? null,

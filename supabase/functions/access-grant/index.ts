@@ -3,7 +3,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { logError } from "../_shared/logger.ts"
-import { getAuthUser, json, canManageAccess } from "../_shared/access-utils.ts"
+import { getAuthUser, json, canManageAccess, broadcastAccessChanged } from "../_shared/access-utils.ts"
 import {
   EVENT_SCOPED_PERMISSIONS,
   logOrganizerActivity,
@@ -170,6 +170,7 @@ Deno.serve(async (req) => {
         title: "You've been given organizer access",
         body: `You now have access to help manage "${community.name}". Sign in to the organizer portal to view your permissions.`,
       })
+      await broadcastAccessChanged([validated.userId])
     }
 
     return json(req, { grant })
