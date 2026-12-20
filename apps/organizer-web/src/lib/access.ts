@@ -12,7 +12,6 @@ export const ACCESS_PERMISSIONS = [
   "payout.manage",
   "community.edit",
   "discussions.moderate",
-  "refunds.manage",
 ] as const
 
 export type PermissionId = (typeof ACCESS_PERMISSIONS)[number]
@@ -22,6 +21,10 @@ export interface PermissionMeta {
   label: string
   description: string
   sensitive?: boolean
+  /** Rendered as a nested sub-option and only available when this is selected. */
+  requires?: PermissionId
+  /** Sub-group id (e.g. "discussion") rendered in a nested dropdown. */
+  subGroup?: "discussion"
 }
 
 export interface PermissionGroup {
@@ -39,6 +42,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: "events.create", label: "Create events", description: "Create new events (drafts and published)" },
       { id: "events.edit", label: "Edit events", description: "Edit event details, pricing and capacity" },
       { id: "events.cancel", label: "Cancel events", description: "Cancel events and trigger attendee refunds" },
+      { id: "discussions.moderate", label: "Moderate discussions", description: "Delete/edit messages and restrict users in event discussions", requires: "events.view", subGroup: "discussion" },
     ],
   },
   {
@@ -77,14 +81,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     label: "Community",
     permissions: [
       { id: "community.edit", label: "Edit community profile", description: "Change community details, logo, banner and socials", sensitive: true },
-      { id: "discussions.moderate", label: "Moderate discussions", description: "View, edit, delete messages and restrict users" },
-    ],
-  },
-  {
-    id: "refunds",
-    label: "Refunds",
-    permissions: [
-      { id: "refunds.manage", label: "Issue refunds", description: "Cancel registrations and issue refunds", sensitive: true },
     ],
   },
 ]
@@ -96,6 +92,21 @@ export const PERMISSION_META: Record<PermissionId, PermissionMeta> = Object.from
 export const SENSITIVE_PERMISSIONS = new Set<PermissionId>(
   ACCESS_PERMISSIONS.filter((p) => PERMISSION_META[p].sensitive),
 )
+
+/**
+ * Normalizes a selection for saving/editing:
+ * - drops retired/unknown permissions (e.g. old "refunds.manage" grants)
+ * - enforces "Moderate discussions" requires "View events"
+ */
+export function normalizePermissionSelection(input: readonly string[]): PermissionId[] {
+  const set = new Set<string>(input.filter((p) => p in PERMISSION_META))
+  if (set.has("discussions.moderate")) set.add("events.view")
+  return ACCESS_PERMISSIONS.filter((p) => set.has(p))
+}
+
+export function visiblePermissions(input: readonly string[]): PermissionId[] {
+  return ACCESS_PERMISSIONS.filter((p) => input.includes(p))
+}
 
 export const EVENT_SCOPED_PERMISSIONS = new Set<PermissionId>([
   "events.view",
@@ -286,6 +297,10 @@ export const ACTION_META: Record<string, { icon: string; label: string; group: s
   "community.updated": { icon: "⚙️", label: "Community updated", group: "settings" },
 }
 
+export const RETIRED_PERMISSION_LABELS: Record<string, string> = {
+  "refunds.manage": "Issue refunds (no longer available)",
+}
+
 export const OWNER_ONLY_NOTE =
   "Ownership transfer, deleting the community, and bank/beneficiary details are never shared."
 
@@ -398,8 +413,9 @@ export function relationPermissionSummary(relation: AccessRelation): string {
 }
 
 export function permissionLabelSummary(permissions: PermissionId[]): string {
-  if (permissions.length === 0) return "No permissions"
-  const labels = permissions.map((p) => PERMISSION_META[p]?.label ?? p)
+  const valid = visiblePermissions(permissions)
+  if (valid.length === 0) return "No permissions"
+  const labels = valid.map((p) => PERMISSION_META[p]?.label ?? p)
   if (labels.length <= 3) return labels.join(", ")
   return `${labels.slice(0, 2).join(", ")} +${labels.length - 2}`
 }

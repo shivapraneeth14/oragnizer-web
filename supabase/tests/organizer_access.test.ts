@@ -123,6 +123,12 @@ Deno.test("edge permissions for existing organizer actions", () => {
   assert(profile.includes("requestedCommunityId"))
 })
 
+Deno.test("selectable catalogue excludes refunds and discussion requires events.view", () => {
+  assert(!authzShared.includes('  "refunds.manage",'))
+  assert(authzShared.includes('if (unique.has("discussions.moderate")) unique.add("events.view")'))
+  assert(migration.includes("'refunds.manage'")) // historical DB helper stays backward compatible
+})
+
 Deno.test("pending email grants bind on login and preserve cross-community access", () => {
   assert(authzShared.includes('.is("user_id", null)'))
   assert(authzShared.includes("access.activated"))

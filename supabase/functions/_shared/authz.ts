@@ -14,7 +14,6 @@ export const ACCESS_PERMISSIONS = [
   "payout.manage",
   "community.edit",
   "discussions.moderate",
-  "refunds.manage",
 ] as const
 
 export type AccessPermission = (typeof ACCESS_PERMISSIONS)[number]
@@ -350,11 +349,17 @@ export async function getEventCommunityId(
   return (data?.community_id as string | undefined) ?? null
 }
 
+/**
+ * Validates/normalizes a permission list:
+ * - drops unknown/retired permissions (e.g. "refunds.manage")
+ * - enforces that "discussions.moderate" requires "events.view"
+ */
 export function sanitizePermissions(input: unknown): AccessPermission[] {
   if (!Array.isArray(input)) return []
   const unique = new Set<string>()
   for (const value of input) {
     if (typeof value === "string" && ACCESS_PERMISSION_SET.has(value)) unique.add(value)
   }
+  if (unique.has("discussions.moderate")) unique.add("events.view")
   return ACCESS_PERMISSIONS.filter((p) => unique.has(p))
 }

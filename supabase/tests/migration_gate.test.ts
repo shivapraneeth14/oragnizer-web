@@ -144,6 +144,8 @@ Deno.test("migration version prefixes are unique and ordered", async () => {
     "202612180001_drop_geocode_cache.sql",
     "202612200001_organizer_access_foundation.sql",
     "202612200002_organizer_access_authorization.sql",
+    "202612200003_grant_public_rls_helpers_to_anon.sql",
+    "202612210001_normalize_discussion_permission.sql",
   ])
 })
 
