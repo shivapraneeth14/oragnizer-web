@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react"
 import { supabase } from "../../supabase"
 import Dialog from "../dialog"
+import { isEventClosed } from "../../lib/event-lifecycle"
 
 interface Props {
   communityId: string | undefined
@@ -56,11 +57,14 @@ interface EventItem {
   id: string
   title: string
   start_date?: string | null
+  end_date?: string | null
   price?: number
   status?: string | null
 }
 
 type TypeFilter = "all" | "credit" | "debit" | "refund"
+
+const PAGE_SIZE = 10
 
 const formatCurrency = (paise: number) => {
   const rupees = (paise || 0) / 100
@@ -85,6 +89,52 @@ const fmtDateTime = (iso: string) => {
   }
 }
 
+function describeTransaction(tx: OrganizerFinancialTransaction): {
+  primary: string
+  party?: string
+  secondary?: string
+} {
+  const type = tx.transaction_type
+  const party = tx.attendee_name?.trim()
+
+  if (type === "ticket_sale") {
+    return { primary: "Ticket sold", party: party || undefined }
+  }
+
+  if (type === "refund") {
+    const rawReason = tx.refund_reason?.trim() || tx.description?.replace(/^Refund:\s*/i, "").trim()
+    const reason = rawReason && rawReason.toLowerCase() !== "refund" ? rawReason : "Ticket cancelled"
+    return { primary: "Refund issued", party: party || undefined, secondary: reason }
+  }
+
+  if (type.startsWith("payout")) {
+    const parsedBeneficiary = tx.description?.match(/^Payout\s*→\s*(.+)$/i)?.[1]?.trim()
+    const beneficiary = party || parsedBeneficiary
+
+    if (tx.status === "pending_confirmation" || type === "payout_pending") {
+      return {
+        primary: "Payout sent — awaiting your confirmation",
+        party: beneficiary || undefined,
+        secondary: beneficiary ? undefined : tx.description || undefined,
+      }
+    }
+    if (tx.status === "disputed" || type === "payout_disputed") {
+      const reason = tx.refund_reason?.trim() || tx.admin_notes?.trim()
+      return {
+        primary: "Payout disputed",
+        party: beneficiary || undefined,
+        secondary: reason || undefined,
+      }
+    }
+    if (tx.status === "cancelled" || type === "payout_cancelled") {
+      return { primary: "Payout cancelled", party: beneficiary || undefined }
+    }
+    return { primary: "Payout settled", party: beneficiary || undefined }
+  }
+
+  return { primary: tx.description || "Transaction" }
+}
+
 export default function PayoutSection({ communityId }: Props) {
   const [walletBalance, setWalletBalance] = useState(0)
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([])
@@ -93,6 +143,7 @@ export default function PayoutSection({ communityId }: Props) {
   const [loading, setLoading] = useState(false)
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all")
+  const [currentPage, setCurrentPage] = useState(1)
 
   // Modal & Action states
   const [confirmingPayoutId, setConfirmingPayoutId] = useState<string | null>(null)
@@ -125,7 +176,7 @@ export default function PayoutSection({ communityId }: Props) {
           .order("created_at", { ascending: false }),
         supabase
           .from("events")
-          .select("id, title, start_date, price, status")
+          .select("id, title, start_date, end_date, price, status")
           .eq("community_id", communityId)
           .is("deleted_at", null)
           .order("start_date", { ascending: false }),
@@ -307,6 +358,7 @@ export default function PayoutSection({ communityId }: Props) {
         id: ev.id,
         title: ev.title,
         startDate: ev.start_date,
+        endDate: ev.end_date,
         price: ev.price,
         status: ev.status,
         gross,
@@ -320,6 +372,13 @@ export default function PayoutSection({ communityId }: Props) {
         earnings,
         hasPendingConfirmation: pendingPayouts.length > 0,
       }
+    }).sort((a, b) => {
+      const aClosed = a.status === "cancelled" || isEventClosed({ status: a.status, start_date: a.startDate, end_date: a.endDate })
+      const bClosed = b.status === "cancelled" || isEventClosed({ status: b.status, start_date: b.startDate, end_date: b.endDate })
+      if (aClosed !== bClosed) return aClosed ? 1 : -1
+      const aTime = a.startDate ? new Date(a.startDate).getTime() : 0
+      const bTime = b.startDate ? new Date(b.startDate).getTime() : 0
+      return bTime - aTime
     })
   }, [events, transactions])
 
@@ -377,12 +436,24 @@ export default function PayoutSection({ communityId }: Props) {
       .filter((tx) => {
         if (selectedEventId && tx.event_id !== selectedEventId) return false
         if (typeFilter === "credit") return tx.transaction_type === "ticket_sale" || (tx.money_in || 0) > 0
-        if (typeFilter === "debit") return tx.transaction_type.startsWith("payout") || (tx.money_out || 0) > 0
+        if (typeFilter === "debit") return tx.transaction_type.startsWith("payout")
         if (typeFilter === "refund") return tx.transaction_type === "refund"
         return true
       })
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
   }, [transactions, selectedEventId, typeFilter])
+
+  // Reset pagination when the visible transaction set changes
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [selectedEventId, typeFilter])
+
+  const totalPages = Math.max(1, Math.ceil(displayedTransactions.length / PAGE_SIZE))
+  const safePage = Math.min(currentPage, totalPages)
+  const paginatedTransactions = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE
+    return displayedTransactions.slice(start, start + PAGE_SIZE)
+  }, [displayedTransactions, safePage])
 
   // Confirm Payout Action
   const handleConfirmPayout = async (payoutId: string, amount: number) => {
@@ -878,12 +949,12 @@ export default function PayoutSection({ communityId }: Props) {
               Event collections are unavailable until the financial statement loads. The community wallet balance above is still accurate.
             </div>
           ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory">
             {eventSummaries.map((ev) => (
               <div
                 key={ev.id}
                 onClick={() => setSelectedEventId(ev.id)}
-                className={`group relative rounded-2xl border p-4.5 transition-all cursor-pointer bg-white hover:shadow-md ${
+                className={`group relative w-[280px] sm:w-[320px] shrink-0 snap-start rounded-2xl border p-4.5 transition-all cursor-pointer bg-white hover:shadow-md ${
                   ev.hasPendingConfirmation
                     ? "border-amber-300 ring-2 ring-amber-300/40 bg-amber-50/20"
                     : "border-neutral-200 hover:border-neutral-300"
@@ -1006,7 +1077,7 @@ export default function PayoutSection({ communityId }: Props) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
-                {displayedTransactions.map((tx) => {
+                {paginatedTransactions.map((tx) => {
                   const isPayout = tx.transaction_type.startsWith("payout")
                   const isPendingPayout = isPayout && tx.status === "pending_confirmation"
                   // Refund amounts live in money_out; wallet_debit_amount is a
@@ -1027,12 +1098,19 @@ export default function PayoutSection({ communityId }: Props) {
                         {fmtDateTime(tx.created_at)}
                       </td>
                       <td className="px-4 py-3 text-neutral-900 font-medium">
-                        <div>{tx.description}</div>
-                        {tx.reference_id && (
-                          <div className="text-[10px] font-mono text-neutral-500 mt-0.5">
-                            Ref: {tx.reference_id}
-                          </div>
-                        )}
+                        {(() => {
+                          const desc = describeTransaction(tx)
+                          return (
+                            <>
+                              <div>{desc.primary}</div>
+                              {tx.reference_id && (
+                                <div className="text-[10px] font-mono text-neutral-500 mt-0.5">
+                                  Ref: {tx.reference_id}
+                                </div>
+                              )}
+                            </>
+                          )
+                        })()}
                       </td>
                       <td className="px-4 py-3 text-neutral-600">
                         {tx.event_title || (tx.event_id ? "Event" : "Entire Wallet")}
@@ -1078,25 +1156,26 @@ export default function PayoutSection({ communityId }: Props) {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {isPendingPayout ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={confirmingPayoutId === tx.transaction_id}
-                              onClick={() => handleConfirmPayout(tx.transaction_id, tx.money_out || tx.gross_amount || 0)}
-                              className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 transition-colors"
-                            >
-                              {confirmingPayoutId === tx.transaction_id ? "..." : "Confirm"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDisputeTargetPayout(tx)}
-                              className="rounded-lg border border-red-300 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 transition-colors"
-                            >
-                              Dispute
-                            </button>
-                          </div>
-                        ) : (
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {isPendingPayout && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={confirmingPayoutId === tx.transaction_id}
+                                onClick={() => handleConfirmPayout(tx.transaction_id, tx.money_out || tx.gross_amount || 0)}
+                                className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                              >
+                                {confirmingPayoutId === tx.transaction_id ? "..." : "Confirm"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDisputeTargetPayout(tx)}
+                                className="rounded-lg border border-red-300 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 transition-colors"
+                              >
+                                Dispute
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             onClick={() => setInspectedTx(tx)}
@@ -1104,13 +1183,46 @@ export default function PayoutSection({ communityId }: Props) {
                           >
                             Details
                           </button>
-                        )}
+                        </div>
                       </td>
                     </tr>
                   )
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {!loading && !statementUnavailable && displayedTransactions.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-neutral-500">
+            <span>
+              Showing {(safePage - 1) * PAGE_SIZE + 1}–
+              {Math.min(safePage * PAGE_SIZE, displayedTransactions.length)} of{" "}
+              {displayedTransactions.length} transactions
+            </span>
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="rounded-lg border border-neutral-200 bg-white px-3 py-1.5 font-semibold text-neutral-700 hover:bg-neutral-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Previous
+                </button>
+                <span className="font-semibold text-neutral-700">
+                  Page {safePage} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="rounded-lg border border-neutral-200 bg-white px-3 py-1.5 font-semibold text-neutral-700 hover:bg-neutral-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1220,9 +1332,36 @@ export default function PayoutSection({ communityId }: Props) {
             </div>
 
             <div className="space-y-2.5 text-xs">
+              {(() => {
+                const desc = describeTransaction(inspectedTx)
+                const party = inspectedTx.attendee_name || desc.party
+                return (
+                  <>
+                    <div className="flex justify-between gap-4 py-1 border-b border-neutral-100">
+                      <span className="text-neutral-500 shrink-0">Description</span>
+                      <div className="text-right">
+                        <span className="font-semibold text-neutral-900 block">{desc.primary}</span>
+                        {desc.secondary && (
+                          <span className="text-[11px] text-neutral-500">{desc.secondary}</span>
+                        )}
+                      </div>
+                    </div>
+                    {party && (
+                      <div className="flex justify-between py-1 border-b border-neutral-100">
+                        <span className="text-neutral-500">User / Party</span>
+                        <span className="font-medium text-neutral-800">{party}</span>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
               <div className="flex justify-between py-1 border-b border-neutral-100">
                 <span className="text-neutral-500">Type</span>
                 <span className="font-semibold capitalize text-neutral-900">{inspectedTx.transaction_type.replace(/_/g, " ")}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-neutral-100">
+                <span className="text-neutral-500">Status</span>
+                <span className="font-semibold capitalize text-neutral-900">{inspectedTx.status.replace(/_/g, " ")}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-neutral-100">
                 <span className="text-neutral-500">Date</span>
@@ -1244,16 +1383,27 @@ export default function PayoutSection({ communityId }: Props) {
                   <span className="font-semibold text-neutral-900">{inspectedTx.event_title}</span>
                 </div>
               )}
-              {inspectedTx.attendee_name && (
-                <div className="flex justify-between py-1 border-b border-neutral-100">
-                  <span className="text-neutral-500">Attendee / Party</span>
-                  <span className="font-medium text-neutral-800">{inspectedTx.attendee_name}</span>
-                </div>
-              )}
               {inspectedTx.payment_method && (
                 <div className="flex justify-between py-1 border-b border-neutral-100">
                   <span className="text-neutral-500">Payment Mode</span>
                   <span className="font-medium text-neutral-800">{inspectedTx.payment_method}</span>
+                </div>
+              )}
+              {inspectedTx.bank_details && (
+                <div className="py-2 bg-neutral-50 rounded-lg p-2.5 text-neutral-700 space-y-1">
+                  <span className="font-bold text-neutral-900 block">Bank Details:</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-neutral-500">Account Holder</span>
+                    <span className="font-medium text-neutral-800">{inspectedTx.bank_details.account_holder || "—"}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-neutral-500">Account Number</span>
+                    <span className="font-mono text-neutral-800">{inspectedTx.bank_details.bank_account_number || "—"}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-neutral-500">IFSC</span>
+                    <span className="font-mono text-neutral-800">{inspectedTx.bank_details.bank_ifsc || "—"}</span>
+                  </div>
                 </div>
               )}
               {inspectedTx.admin_notes && (

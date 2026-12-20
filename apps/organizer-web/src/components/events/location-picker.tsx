@@ -27,7 +27,9 @@ function parseCoord(value: string): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-function pinSymbol(): google.maps.Symbol {
+function pinSymbol(): google.maps.Symbol | undefined {
+  const maps = (window as unknown as { google?: typeof google }).google?.maps
+  if (!maps?.Point) return undefined
   return {
     path: PIN_PATH,
     fillColor: "#183D35",
@@ -35,7 +37,7 @@ function pinSymbol(): google.maps.Symbol {
     strokeColor: "#ffffff",
     strokeWeight: 1.5,
     scale: 1.5,
-    anchor: new google.maps.Point(12, 22),
+    anchor: new maps.Point(12, 22),
   }
 }
 
@@ -393,9 +395,9 @@ function PickerBody({ latitude, longitude, onPick, onAddress, onSelect, authFail
           <div className="flex h-full items-center justify-center bg-neutral-50 px-4 text-center text-xs text-neutral-600">
             The map couldn't load. Check that the Google Maps key allows this website.
           </div>
-        ) : (
+        ) : apiLoaded ? (
           <MapSurface lat={hasPin ? lat : null} lng={hasPin ? lng : null} hasPin={hasPin} onPick={handlePick} />
-        )}
+        ) : null}
       </div>
     </>
   )

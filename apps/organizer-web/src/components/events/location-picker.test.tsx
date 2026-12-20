@@ -11,6 +11,7 @@ const {
   mockReverseGeocode,
   mockPanTo,
   mockSetZoom,
+  mockApiIsLoaded,
   FAKE_PLACES,
   FAKE_GEOCODING,
   FAKE_MAP,
@@ -23,6 +24,7 @@ const {
     mockReverseGeocode: vi.fn(),
     mockPanTo,
     mockSetZoom,
+    mockApiIsLoaded: vi.fn(() => true),
     // Stable identities: the real hooks return module-level namespaces, and an
     // unstable object here would re-run the search effect on every render.
     FAKE_PLACES: { AutocompleteSessionToken: class {} },
@@ -54,7 +56,7 @@ vi.mock("@vis.gl/react-google-maps", () => ({
     </div>
   ),
   Marker: () => <div data-testid="map-pin" />,
-  useApiIsLoaded: () => true,
+  useApiIsLoaded: mockApiIsLoaded,
   // Stable identities: the real hooks return module-level namespaces, and an
   // unstable object here would re-run the search effect on every render.
   useMap: () => FAKE_MAP,
@@ -106,6 +108,7 @@ describe("LocationPicker (Google Maps)", () => {
     mockReverseGeocode.mockReset()
     mockPanTo.mockReset()
     mockSetZoom.mockReset()
+    mockApiIsLoaded.mockReturnValue(true)
     vi.stubGlobal("google", { maps: { Point: class { constructor(public x: number, public y: number) {} } } })
     mockFetchSuggestions.mockResolvedValue([SUGGESTION])
     mockResolveSuggestion.mockResolvedValue(PLACE)
@@ -184,5 +187,24 @@ describe("LocationPicker (Google Maps)", () => {
     await user.keyboard("{Enter}")
 
     await waitFor(() => expect(onSelected).toHaveBeenCalledWith(PLACE))
+  })
+
+  it("waits for Google Maps to load before rendering an existing pin", () => {
+    vi.stubGlobal("google", undefined)
+    mockApiIsLoaded.mockReturnValue(false)
+
+    render(
+      <LocationPicker
+        latitude="12.9716"
+        longitude="77.5946"
+        onPick={vi.fn()}
+        onAddress={vi.fn()}
+        onSelect={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText("Loading map…")).toBeInTheDocument()
+    expect(screen.queryByTestId("google-map")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("map-pin")).not.toBeInTheDocument()
   })
 })

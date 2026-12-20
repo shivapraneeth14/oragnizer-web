@@ -125,6 +125,7 @@ export const handlers = [
         status: "success",
         description: "Ticket purchase by Bob Taylor",
         reference_id: "pay_RazorpayTicket1",
+        attendee_name: "Bob Taylor",
         event_id: "event_mock_123",
         event_title: "Test Workshop",
         gross_amount: 50000,

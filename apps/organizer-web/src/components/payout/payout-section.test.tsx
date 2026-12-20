@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import PayoutSection from "./payout-section"
 import { server } from "../../test/setup"
@@ -40,7 +40,7 @@ describe("PayoutSection (Organizer Financial Observability & Payout Reconciliati
     // Check transaction table renders
     await waitFor(() => {
       expect(screen.getByText(/All Community Financial Transactions/i)).toBeInTheDocument()
-      expect(screen.getByText(/Ticket purchase by Bob Taylor/i)).toBeInTheDocument()
+      expect(screen.getByText("Ticket sold")).toBeInTheDocument()
     })
 
     // Filter by Ticket Sales (In)
@@ -48,8 +48,14 @@ describe("PayoutSection (Organizer Financial Observability & Payout Reconciliati
     await user.click(salesFilterBtn)
 
     await waitFor(() => {
-      expect(screen.getByText(/Ticket purchase by Bob Taylor/i)).toBeInTheDocument()
+      expect(screen.getByText("Ticket sold")).toBeInTheDocument()
     })
+
+    // User name appears only inside Details, not in the table row
+    expect(screen.queryByText("Bob Taylor")).not.toBeInTheDocument()
+    const row = screen.getByText("Ticket sold").closest("tr") as HTMLElement
+    await user.click(within(row).getByRole("button", { name: "Details" }))
+    expect(await screen.findByText("Bob Taylor")).toBeInTheDocument()
   })
 
   it("allows organizer to confirm a pending payout", async () => {
@@ -244,5 +250,152 @@ describe("PayoutSection (Organizer Financial Observability & Payout Reconciliati
     expect(screen.queryByText("chigzo Fee")).not.toBeInTheDocument()
     expect(screen.getByText("Refunds Deducted")).toBeInTheDocument()
     expect(screen.getByText("Net Organizer Share")).toBeInTheDocument()
+  })
+
+  it("paginates the transaction passbook and resets on filter change", async () => {
+    const user = userEvent.setup()
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      created_at: new Date(Date.UTC(2026, 10, 30, 10, 0, i)).toISOString(),
+      transaction_id: `tx-page-${i + 1}`,
+      transaction_type: i % 2 === 0 ? "ticket_sale" : "refund",
+      status: i % 2 === 0 ? "success" : "processed",
+      description: `Transaction ${i + 1}`,
+      reference_id: `REF-${i + 1}`,
+      event_id: "event_mock_123",
+      event_title: "Test Workshop",
+      gross_amount: 1000,
+      platform_fee: 60,
+      organizer_share: 940,
+      money_in: i % 2 === 0 ? 940 : 0,
+      money_out: i % 2 === 0 ? 0 : 1000,
+      wallet_debit_amount: 0,
+      reserved_amount: 0,
+    }))
+    server.use(
+      http.post(`${BASE_URL}/rest/v1/rpc/get_organizer_financial_statement`, () =>
+        HttpResponse.json(many)
+      )
+    )
+
+    render(<PayoutSection communityId="comm_mock_123" />)
+
+    await waitFor(() => {
+      expect(screen.getByText(/Showing 1–10 of 12 transactions/)).toBeInTheDocument()
+      expect(screen.getByText(/Page 1 of 2/)).toBeInTheDocument()
+    })
+    expect(screen.getByText("Ref: REF-12")).toBeInTheDocument()
+    expect(screen.queryByText("Ref: REF-1")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Next" }))
+    await waitFor(() => {
+      expect(screen.getByText(/Showing 11–12 of 12 transactions/)).toBeInTheDocument()
+      expect(screen.getByText("Ref: REF-1")).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole("button", { name: /Ticket Sales \(In\)/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Showing 1–6 of 6 transactions/)).toBeInTheDocument()
+      expect(screen.queryByText(/Page 2 of/)).not.toBeInTheDocument()
+    })
+  })
+
+  it("keeps refunds out of the Payouts (Out) filter", async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.post(`${BASE_URL}/rest/v1/rpc/get_organizer_financial_statement`, () =>
+        HttpResponse.json([
+          {
+            created_at: "2026-11-23T07:37:26Z",
+            transaction_id: "tx-refund-only",
+            transaction_type: "refund",
+            status: "processed",
+            description: "Refund: Ticket cancelled",
+            reference_id: "rfnd_123",
+            money_in: 0,
+            money_out: 20000,
+            wallet_debit_amount: 0,
+            reserved_amount: 0,
+          },
+          {
+            created_at: "2026-11-23T08:37:26Z",
+            transaction_id: "tx-payout-confirmed",
+            transaction_type: "payout_confirmed",
+            status: "success",
+            description: "Payout → Test Organizer",
+            reference_id: "UTR999",
+            money_in: 0,
+            money_out: 25000,
+            wallet_debit_amount: 25000,
+            reserved_amount: 0,
+          },
+        ])
+      )
+    )
+
+    render(<PayoutSection communityId="comm_mock_123" />)
+
+    await screen.findByText("Payout settled")
+
+    await user.click(screen.getByRole("button", { name: /Payouts \(Out\)/i }))
+    await waitFor(() => {
+      expect(screen.getByText("Payout settled")).toBeInTheDocument()
+      expect(screen.queryByText("Refund issued")).not.toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole("button", { name: /^Refunds$/i }))
+    await waitFor(() => {
+      expect(screen.getByText("Refund issued")).toBeInTheDocument()
+      expect(screen.queryByText("Payout settled")).not.toBeInTheDocument()
+    })
+  })
+
+  it("allows inspecting details for a pending payout without confirming", async () => {
+    const user = userEvent.setup()
+    render(<PayoutSection communityId="comm_mock_123" />)
+
+    const desc = await screen.findByText("Payout sent — awaiting your confirmation")
+    const row = desc.closest("tr")
+    expect(row).not.toBeNull()
+    expect(screen.queryByText("Test Organizer")).not.toBeInTheDocument()
+
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "Details" }))
+
+    await waitFor(() => {
+      expect(screen.getByText("Transaction Details")).toBeInTheDocument()
+      // Reference appears in both the payout banner/card and the details dialog.
+      expect(screen.getAllByText("UTR123456").length).toBeGreaterThanOrEqual(2)
+    })
+  })
+
+  it("orders event cards with active latest events first and closed events last", async () => {
+    const day = 86400000
+    const future = new Date(Date.now() + 5 * day).toISOString()
+    const mid = new Date(Date.now() + 2 * day).toISOString()
+    const past = new Date(Date.now() - 5 * day).toISOString()
+
+    server.use(
+      http.get(`${BASE_URL}/rest/v1/events`, () =>
+        HttpResponse.json([
+          { id: "ev-old", title: "Old Closed Event", status: "completed", start_date: past, end_date: past, price: 0 },
+          { id: "ev-new", title: "Newest Open Event", status: "published", start_date: future, end_date: future, price: 0 },
+          { id: "ev-mid", title: "Mid Open Event", status: "published", start_date: mid, end_date: mid, price: 0 },
+          { id: "ev-cancelled", title: "Cancelled Event", status: "cancelled", start_date: future, end_date: future, price: 0 },
+        ])
+      )
+    )
+
+    render(<PayoutSection communityId="comm_mock_123" />)
+
+    await waitFor(() => {
+      expect(screen.getByText("Newest Open Event")).toBeInTheDocument()
+    })
+
+    const titles = ["Newest Open Event", "Mid Open Event", "Cancelled Event", "Old Closed Event"]
+    const order = screen
+      .getAllByRole("heading", { level: 5 })
+      .map((h) => h.textContent?.trim())
+      .filter((t): t is string => Boolean(t && titles.includes(t)))
+
+    expect(order).toEqual(titles)
   })
 })
