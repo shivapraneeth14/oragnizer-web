@@ -6,6 +6,7 @@ import {
   cloudinaryUploadSignature,
   resolveUploadFolder,
 } from "../_shared/cloudinary-sign.ts"
+import { userHasCommunityPermission, userHasEventPermission } from "../_shared/authz.ts"
 
 // Signed Cloudinary uploads: the browser/mobile client asks this authenticated
 // function for a short-lived signature, then uploads directly to Cloudinary.
@@ -13,15 +14,12 @@ import {
 // per-project secrets, so TEST and PROD are separated by the project that
 // issued the signature.
 
-const supabaseUrl = requiredEnv("SUPABASE_URL")
-const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
+const supabase = createClient(requiredEnv("SUPABASE_URL"), requiredEnv("SUPABASE_SERVICE_ROLE_KEY"))
 const cloudName = requiredEnv("CLOUDINARY_CLOUD_NAME")
 const apiKey = requiredEnv("CLOUDINARY_API_KEY")
 const apiSecret = requiredEnv("CLOUDINARY_API_SECRET")
 const rootFolder = requiredEnv("CLOUDINARY_ROOT_FOLDER")
 const uploadPreset = requiredEnv("CLOUDINARY_UPLOAD_PRESET")
-
-const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
 function json(body: unknown, status: number, corsHeaders: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
@@ -56,11 +54,44 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null) as {
       purpose?: unknown
       resourceType?: unknown
+      community_id?: unknown
+      event_id?: unknown
     } | null
     const purpose = typeof body?.purpose === "string" ? body.purpose.trim() : ""
     const resourceType = body?.resourceType === "video" ? "video" : "image"
     if ((body?.resourceType !== undefined && resourceType !== body.resourceType) || !purpose) {
       return json({ error: "Valid purpose and resourceType are required" }, 400, corsHeaders)
+    }
+
+    // Organizer media purposes require the matching permission. Avatars are
+    // personal uploads for any signed-in customer and stay open to all.
+    if (purpose !== "avatars") {
+      const communityId = typeof body?.community_id === "string" ? body.community_id : ""
+      const eventId = typeof body?.event_id === "string" ? body.event_id : ""
+      let allowed = false
+      if (purpose === "communities/logos" || purpose === "communities/banners") {
+        if (communityId) {
+          allowed = await userHasCommunityPermission(supabase, user.id, communityId, "community.edit")
+            || await userHasCommunityPermission(supabase, user.id, communityId, "media.manage")
+        }
+      } else if (purpose === "events/posters" || purpose === "events/videos") {
+        if (eventId) {
+          allowed = await userHasEventPermission(supabase, user.id, eventId, "events.edit")
+            || await userHasEventPermission(supabase, user.id, eventId, "events.create")
+        } else if (communityId) {
+          allowed = await userHasCommunityPermission(supabase, user.id, communityId, "events.create")
+            || await userHasCommunityPermission(supabase, user.id, communityId, "events.edit")
+        }
+      } else if (purpose === "gallery/communities" || purpose === "gallery/events") {
+        if (eventId) {
+          allowed = await userHasEventPermission(supabase, user.id, eventId, "media.manage")
+        } else if (communityId) {
+          allowed = await userHasCommunityPermission(supabase, user.id, communityId, "media.manage")
+        }
+      }
+      if (!allowed) {
+        return json({ error: "You do not have permission to upload this media." }, 403, corsHeaders)
+      }
     }
 
     let folder: string

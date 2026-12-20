@@ -264,4 +264,86 @@ export const handlers = [
   http.delete(`${BASE_URL}/rest/v1/media`, () => {
     return new HttpResponse(null, { status: 204 })
   }),
+
+  // Organizer scoped access
+  http.post(`${BASE_URL}/functions/v1/organizer-access`, () => {
+    return HttpResponse.json({
+      relations: [
+        {
+          kind: "owner",
+          community: {
+            id: "comm_mock_123",
+            name: "Mock Community",
+            category: "Technology",
+            city: "Hyderabad",
+            state: "Telangana",
+            country: "India",
+            community_avatar_url: null,
+            banner_url: null,
+            member_count: 10,
+            deletion_grace_started_at: null,
+            closed_at: null,
+            is_hidden: false,
+          },
+          permissions: [
+            "events.view", "events.create", "events.edit", "events.cancel",
+            "check_in.scan", "check_in.view", "members.view", "members.manage",
+            "media.manage", "payout.view", "payout.manage", "community.edit",
+            "discussions.moderate", "refunds.manage",
+          ],
+        },
+      ],
+    })
+  }),
+
+  http.post(`${BASE_URL}/functions/v1/access-list`, () => {
+    return HttpResponse.json({ owner_id: "test-user-id", grants: [], legacy_team: [] })
+  }),
+
+  http.post(`${BASE_URL}/functions/v1/access-lookup`, async ({ request }) => {
+    const body = (await request.json()) as { email?: string }
+    if (body.email === "found@example.com") {
+      return HttpResponse.json({
+        found: true,
+        is_owner: false,
+        user: { id: "found-user", first_name: "Found", last_name: "Person", username: "found", avatar_url: null },
+      })
+    }
+    return HttpResponse.json({ found: false, is_owner: false })
+  }),
+
+  http.post(`${BASE_URL}/functions/v1/access-grant`, () => {
+    return HttpResponse.json({ grant: { id: "grant_mock_1" } })
+  }),
+
+  http.post(`${BASE_URL}/functions/v1/access-update`, () => {
+    return HttpResponse.json({ grant: { id: "grant_mock_1" } })
+  }),
+
+  http.post(`${BASE_URL}/functions/v1/access-revoke`, () => {
+    return HttpResponse.json({ success: true })
+  }),
+
+  http.post(`${BASE_URL}/functions/v1/get-organizer-activity`, () => {
+    return HttpResponse.json({ items: [], count: 0 })
+  }),
+
+  http.post(`${BASE_URL}/functions/v1/check-in-data`, async ({ request }) => {
+    const body = (await request.json()) as { action?: string }
+    if (body.action === "records") return HttpResponse.json({ records: [] })
+    if (body.action === "lookup") return HttpResponse.json({ results: [] })
+    return HttpResponse.json({
+      events: [
+        {
+          id: "event_mock_123",
+          title: "Test Workshop",
+          start_date: new Date(Date.now() + 86400000).toISOString(),
+          total: 2,
+          checked_in: 1,
+          can_scan: true,
+          can_view: true,
+        },
+      ],
+    })
+  }),
 ]

@@ -101,9 +101,16 @@ export default function MediaSection({ communityId }: Props) {
       const folder = uploadTarget === "community"
         ? CLOUDINARY_FOLDERS.GALLERY_COMMUNITIES
         : CLOUDINARY_FOLDERS.GALLERY_EVENTS
+      const uploadOptions = {
+        onProgress: setUploadProgress,
+        signal: controller.signal,
+        folder,
+        communityId,
+        ...(uploadTarget === "event" && selectedEventId ? { eventId: selectedEventId } : {}),
+      }
       const url = uploadType === "video"
-        ? await uploadVideoToCloudinary(file, { onProgress: setUploadProgress, signal: controller.signal, folder })
-        : await uploadToCloudinary(file, { onProgress: setUploadProgress, signal: controller.signal, folder })
+        ? await uploadVideoToCloudinary(file, uploadOptions)
+        : await uploadToCloudinary(file, uploadOptions)
 
       const { data: existing, error: selectError } = await supabase
         .from("media")

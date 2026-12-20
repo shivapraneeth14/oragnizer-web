@@ -5,6 +5,7 @@ import { cloudinaryPublicId } from "../_shared/deletion.ts"
 import { cloudinarySignature } from "../_shared/cloudinary-sign.ts"
 import { logError } from "../_shared/logger.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
+import { userHasCommunityPermission, userHasEventPermission } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -60,10 +61,46 @@ Deno.serve(async (req) => {
     const rl = await checkRateLimit(user.id, "delete-media")
     if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
 
-    const { asset_url, public_id, resource_type } = await req.json()
+    const body = await req.json()
+    const { asset_url, public_id, resource_type } = body
     const targetUrl = typeof asset_url === "string" ? asset_url.trim() : null
     const rawPublicId = typeof public_id === "string" ? public_id.trim() : null
     const requestedType = resource_type === "video" ? "video" : "image"
+
+    // Media deletion is an organizer action: authorize against the target
+    // community/event when provided, otherwise allow an owner/admin (legacy
+    // organizer-web callers) or a user with any active management grant.
+    const requestedCommunityId = typeof body.community_id === "string" ? body.community_id : ""
+    const requestedEventId = typeof body.event_id === "string" ? body.event_id : ""
+    const { data: callerProfile } = await supabase
+      .from("profiles")
+      .select("is_admin")
+      .eq("id", user.id)
+      .maybeSingle()
+    let canDelete = callerProfile?.is_admin === true
+    if (!canDelete) {
+      if (requestedCommunityId) {
+        canDelete = await userHasCommunityPermission(supabase, user.id, requestedCommunityId, "media.manage")
+          || await userHasCommunityPermission(supabase, user.id, requestedCommunityId, "community.edit")
+      } else if (requestedEventId) {
+        canDelete = await userHasEventPermission(supabase, user.id, requestedEventId, "media.manage")
+          || await userHasEventPermission(supabase, user.id, requestedEventId, "events.edit")
+      } else {
+        const { data: owned } = await supabase
+          .from("communities")
+          .select("id")
+          .eq("owner_id", user.id)
+          .is("deleted_at", null)
+          .limit(1)
+          .maybeSingle()
+        canDelete = Boolean(owned)
+      }
+    }
+    if (!canDelete) {
+      return new Response(JSON.stringify({ error: "You do not have permission to delete this media." }), {
+        status: 403, headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
+    }
 
     const targetPublicId = rawPublicId || cloudinaryPublicId(targetUrl)
     if (!targetPublicId || !/^[a-zA-Z0-9_\-\/]+$/.test(targetPublicId)) {

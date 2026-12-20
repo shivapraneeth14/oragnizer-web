@@ -1,6 +1,7 @@
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
+import { userHasCommunityPermission } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -41,21 +42,9 @@ Deno.serve(async (req) => {
 
     if (!community) return new Response(JSON.stringify({ error: "Community not found" }), { status: 404, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
-    // Allow owner or organizer. MODERATOR is deliberately excluded from
-    // financial reads (see migration 202611110004).
-    const isOwner = community.owner_id === user.id
-    if (!isOwner) {
-      const { data: membership } = await supabase
-        .from("community_members")
-        .select("role")
-        .eq("community_id", communityId)
-        .eq("user_id", user.id)
-        .maybeSingle()
-
-      const role = membership?.role
-      if (!role || !["OWNER", "ORGANIZER"].includes(role)) {
-        return new Response(JSON.stringify({ error: "Only the community owner or organizers can view the statement" }), { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } })
-      }
+    const canView = await userHasCommunityPermission(supabase, user.id, communityId, "payout.view")
+    if (!canView) {
+      return new Response(JSON.stringify({ error: "You do not have permission to view the statement" }), { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } })
     }
 
     const { data: rows, error: queryErr } = await supabase.rpc("get_wallet_statement", {

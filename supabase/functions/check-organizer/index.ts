@@ -1,7 +1,8 @@
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
-import { isOrganizerAccount, NOT_ORGANIZER_MESSAGE, SUSPENDED_MESSAGE } from "../_shared/organizer.ts"
+import { NOT_ORGANIZER_MESSAGE, SUSPENDED_MESSAGE } from "../_shared/organizer.ts"
+import { resolveAccessRelations } from "../_shared/authz.ts"
 import { DELETION_PENDING_MESSAGE } from "../_shared/deletion.ts"
 import { logError } from "../_shared/logger.ts"
 
@@ -53,7 +54,7 @@ Deno.serve(async (req) => {
 
     const { data: callerProfile } = await supabase
       .from("profiles")
-      .select("deleted_at, deletion_grace_started_at")
+      .select("deleted_at, deletion_grace_started_at, is_admin")
       .eq("id", user.id)
       .maybeSingle()
     if (callerProfile?.deleted_at) {
@@ -67,10 +68,18 @@ Deno.serve(async (req) => {
       }, 403)
     }
 
-    const organizer = await isOrganizerAccount(supabase, user.id)
-    return organizer
-      ? jsonResponse({ organizer: true })
-      : jsonResponse({ organizer: false, message: NOT_ORGANIZER_MESSAGE })
+    const { relations, error: accessError } = await resolveAccessRelations(supabase, user)
+    if (accessError) {
+      logError("check-organizer resolve:", accessError)
+      return jsonResponse({ error: "Something went wrong. Try again." }, 500)
+    }
+
+    const isAdmin = callerProfile?.is_admin === true
+    if (relations.length === 0 && !isAdmin) {
+      return jsonResponse({ organizer: false, relations: [], message: NOT_ORGANIZER_MESSAGE })
+    }
+
+    return jsonResponse({ organizer: true, relations, is_admin: isAdmin })
   } catch (err) {
     logError("check-organizer", err)
     return jsonResponse({ error: "Something went wrong. Try again." }, 500)

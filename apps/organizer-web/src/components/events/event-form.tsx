@@ -9,6 +9,8 @@ import Dialog from "../dialog"
 
 interface Props {
   initial?: EventFormData
+  communityId?: string
+  eventId?: string
   saving: boolean
   error?: string | null
   onSave: (data: EventFormData) => Promise<void>
@@ -21,7 +23,7 @@ const eventCategories = [
   "Business & Finance", "Education", "Social & Community", "Other",
 ]
 
-export default function EventForm({ initial, saving, error, onSave, onClose }: Props) {
+export default function EventForm({ initial, communityId, eventId, saving, error, onSave, onClose }: Props) {
   const [form, setForm] = useState<EventFormData>(initial || emptyForm)
   const [uploading, setUploading] = useState(false)
   const [imageProgress, setImageProgress] = useState<number | null>(null)
@@ -117,6 +119,8 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
         onProcessing: () => { if (mountedRef.current) setImageProcessing(true) },
         signal: controller.signal,
         folder: CLOUDINARY_FOLDERS.EVENT_POSTERS,
+        communityId,
+        eventId,
       })
       if (mountedRef.current) update("image_url", url)
     } catch (err) {
@@ -163,6 +167,8 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
         onProcessing: () => { if (mountedRef.current) setVideoProcessing(true) },
         signal: controller.signal,
         folder: CLOUDINARY_FOLDERS.EVENT_VIDEOS,
+        communityId,
+        eventId,
       })
       if (mountedRef.current) update("video_url", url)
     } catch (err) {

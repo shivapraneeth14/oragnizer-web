@@ -85,10 +85,10 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Something went wrong. Try again." }, 500)
     }
 
-    // Organizer gate: only users who own a community (or platform admins) may
-    // use the organizer web. The session is revoked server-side so a
+    // Organizer gate: owners, admins, and delegated access grantees may use
+    // the organizer web. The session is revoked server-side so a
     // community-less user never leaves with a usable token.
-    const isOrganizer = await isOrganizerAccount(supabase, user.id)
+    const isOrganizer = await isOrganizerAccount(supabase, user)
     if (!isOrganizer) {
       // Scope "local" revokes only the session just created here. The default
       // ("global") would also sign the user out of their other devices (e.g.

@@ -2,6 +2,7 @@ import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { logError } from "../_shared/logger.ts"
 import { isCommunityInClosureGrace, COMMUNITY_CLOSING_MESSAGE } from "../_shared/deletion.ts"
+import { userHasCommunityPermission, logOrganizerActivity } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -43,16 +44,38 @@ Deno.serve(async (req) => {
       })
     }
 
-    const { data: community } = await supabase
-      .from("communities")
-      .select("id, name")
-      .eq("owner_id", user.id)
-      .is("deleted_at", null)
-      .maybeSingle()
+    const body = await req.json()
+    const requestedCommunityId = typeof body?.community_id === "string" ? body.community_id : null
+
+    let community: { id: string; name: string } | null = null
+    if (requestedCommunityId) {
+      const { data } = await supabase
+        .from("communities")
+        .select("id, name")
+        .eq("id", requestedCommunityId)
+        .is("deleted_at", null)
+        .maybeSingle()
+      community = data as { id: string; name: string } | null
+    } else {
+      const { data } = await supabase
+        .from("communities")
+        .select("id, name")
+        .eq("owner_id", user.id)
+        .is("deleted_at", null)
+        .maybeSingle()
+      community = data as { id: string; name: string } | null
+    }
 
     if (!community) {
-      return new Response(JSON.stringify({ error: "You don't own a community." }), {
+      return new Response(JSON.stringify({ error: "Community not found." }), {
         status: 404, headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
+    }
+
+    const canEdit = await userHasCommunityPermission(supabase, user.id, community.id, "community.edit")
+    if (!canEdit) {
+      return new Response(JSON.stringify({ error: "You do not have permission to edit this community." }), {
+        status: 403, headers: { "Content-Type": "application/json", ...corsHeaders },
       })
     }
 
@@ -66,9 +89,9 @@ Deno.serve(async (req) => {
       name, description, category,
       city, state, country,
       contact_email, contact_phone,
-      visibility, banner_url,
+      visibility, banner_url, community_avatar_url,
       instagram_url, facebook_url, twitter_url, linkedin_url,
-    } = await req.json()
+    } = body
 
     if (name !== undefined) {
       if (typeof name !== "string" || !name.trim()) {
@@ -168,6 +191,7 @@ Deno.serve(async (req) => {
     if (contact_phone !== undefined) updates.contact_phone = contact_phone?.trim() || null
     if (visibility !== undefined) updates.visibility = visibility
     if (banner_url !== undefined) updates.banner_url = banner_url?.trim() || null
+    if (community_avatar_url !== undefined) updates.community_avatar_url = community_avatar_url?.trim() || null
     if (instagram_url !== undefined) updates.instagram_url = instagram_url?.trim() || null
     if (facebook_url !== undefined) updates.facebook_url = facebook_url?.trim() || null
     if (twitter_url !== undefined) updates.twitter_url = twitter_url?.trim() || null
@@ -190,6 +214,16 @@ Deno.serve(async (req) => {
         status: 500, headers: { "Content-Type": "application/json", ...corsHeaders },
       })
     }
+
+    await logOrganizerActivity(supabase, {
+      communityId: community.id,
+      actorId: user.id,
+      action: "community.updated",
+      targetType: "community",
+      targetId: community.id,
+      summary: "Updated community details",
+      details: { fields: Object.keys(updates) },
+    })
 
     return new Response(JSON.stringify({ success: true }), {
       status: 200,

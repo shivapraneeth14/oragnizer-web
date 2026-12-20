@@ -2,6 +2,7 @@ import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { logError } from "../_shared/logger.ts"
+import { userHasEventPermission } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -75,34 +76,7 @@ Deno.serve(async (req) => {
           }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
         }
 
-        const { data: community } = await supabase
-          .from("communities")
-          .select("owner_id")
-          .eq("id", event.community_id)
-          .single()
-
-        let authorized = community?.owner_id === user.id
-
-        if (!authorized) {
-          const { data: member } = await supabase
-            .from("community_members")
-            .select("role")
-            .eq("community_id", event.community_id)
-            .eq("user_id", user.id)
-            .in("role", ["MODERATOR", "ORGANIZER"])
-            .maybeSingle()
-          if (member) authorized = true
-        }
-
-        if (!authorized) {
-          const { data: adminProfile } = await supabase
-            .from("profiles")
-            .select("is_admin")
-            .eq("id", user.id)
-            .maybeSingle()
-          if (adminProfile?.is_admin) authorized = true
-        }
-
+        const authorized = await userHasEventPermission(supabase, user.id, event.id, "check_in.scan")
         if (!authorized) {
           return new Response(JSON.stringify({ error: "This ticket belongs to another organizer's event." }), { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } })
         }
@@ -119,7 +93,7 @@ Deno.serve(async (req) => {
     // Authorized (or QR unknown -> let the RPC return the canonical message):
     // now validate and mark attendance.
     const { data: rawResult, error: rpcErr } = await supabase
-      .rpc("check_in_registration", { p_qr_code: qr_code })
+      .rpc("check_in_registration", { p_qr_code: qr_code, p_checked_in_by: user.id })
       .single()
     const result = rawResult as CheckInResult | null
 

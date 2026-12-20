@@ -95,7 +95,7 @@ export default function LandingPage() {
         .limit(1)
       if (runId !== runIdRef.current) return
       let ownsCommunity = Array.isArray(communityRes) && communityRes.length > 0
-      if (!ownsCommunity && commError) {
+      if (!ownsCommunity) {
         try {
           const { data: { session } } = await supabase.auth.getSession()
           if (session?.access_token) {
@@ -104,9 +104,10 @@ export default function LandingPage() {
             if (verdict.organizer) ownsCommunity = true
           }
         } catch {
-          // ignore fallback error
+          // ignore fallback error — treated as no organizer access below
         }
       }
+      void commError
       if (ownsCommunity) {
         // Organizer consent gate: existing organizers must have a consent
         // record for the CURRENT policy version before entering the dashboard

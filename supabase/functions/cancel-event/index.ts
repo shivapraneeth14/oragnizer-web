@@ -1,6 +1,7 @@
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
+import { logOrganizerActivity } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -88,6 +89,23 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: result.error }), {
         status: result.code || 400,
         headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
+    }
+
+    const { data: cancelledEvent } = await supabase
+      .from("events")
+      .select("community_id, title")
+      .eq("id", event_id)
+      .maybeSingle()
+    if (cancelledEvent?.community_id) {
+      await logOrganizerActivity(supabase, {
+        communityId: cancelledEvent.community_id,
+        actorId: user.id,
+        action: "event.cancelled",
+        targetType: "event",
+        targetId: event_id,
+        summary: `Cancelled event "${cancelledEvent.title}"`,
+        details: { job_id: result.job_id ?? null },
       })
     }
 

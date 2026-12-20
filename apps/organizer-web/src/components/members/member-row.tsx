@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { useOptionalAccess } from "../../access-context"
 
 interface Member {
   user_id: string
@@ -22,6 +23,8 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
   const [removing, setRemoving] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const access = useOptionalAccess()
+  const canManage = access ? access.can("members.manage") : true
   const isOwner = member.role === "OWNER"
   const isSelf = member.user_id === currentUserId
 
@@ -69,7 +72,7 @@ export default function MemberRow({ member, currentUserId, communityId, onRemove
     </span>
   )
 
-  const removeControl = !isOwner && !isSelf ? (
+  const removeControl = canManage && !isOwner && !isSelf ? (
     confirm ? (
       <div className="flex items-center justify-end gap-2">
         <span className="text-xs text-red-600">Remove?</span>
