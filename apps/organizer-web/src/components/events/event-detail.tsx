@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import { supabase } from "../../supabase"
 import { copyText } from "../../lib/clipboard"
 import { cloudinaryImageUrl } from "../../lib/cloudinary"
@@ -132,6 +133,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editText, setEditText] = useState("")
   const [menuForId, setMenuForId] = useState<string | null>(null)
+  const [menuPosition, setMenuPosition] = useState<{ top: number; right: number } | null>(null)
   const [restrictedUsers, setRestrictedUsers] = useState<RestrictedUserWithProfile[]>([])
   const [restrictUserId, setRestrictUserId] = useState("")
   const [restrictSearch, setRestrictSearch] = useState("")
@@ -165,10 +167,42 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
       if (event.key !== "Escape") return
       setShowShareOptions(false)
       setMenuForId(null)
+      setMenuPosition(null)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [showShareOptions, menuForId])
+
+  // A fixed menu would drift if the page or list scrolls or the viewport resizes.
+  useEffect(() => {
+    if (!menuForId) return
+    const closeMenu = () => {
+      setMenuForId(null)
+      setMenuPosition(null)
+    }
+    window.addEventListener("resize", closeMenu)
+    window.addEventListener("scroll", closeMenu, true)
+    return () => {
+      window.removeEventListener("resize", closeMenu)
+      window.removeEventListener("scroll", closeMenu, true)
+    }
+  }, [menuForId])
+
+  const toggleMessageMenu = (event: React.MouseEvent<HTMLButtonElement>, msgId: string) => {
+    if (menuForId === msgId) {
+      setMenuForId(null)
+      setMenuPosition(null)
+      return
+    }
+    const rect = event.currentTarget.getBoundingClientRect()
+    const menuHeight = 120
+    const openUpward = rect.bottom + 4 + menuHeight > window.innerHeight
+    setMenuForId(msgId)
+    setMenuPosition({
+      top: openUpward ? Math.max(8, rect.top - menuHeight - 4) : rect.bottom + 4,
+      right: Math.max(8, window.innerWidth - rect.right),
+    })
+  }
 
   useEffect(() => {
     if (!currentUserId || !event.community_id) return
@@ -1058,7 +1092,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                               {msg.user_id !== currentUserId && (
                                 <div className="relative shrink-0">
                                   <button
-                                    onClick={() => setMenuForId(menuForId === msg.id ? null : msg.id)}
+                                    onClick={(event) => toggleMessageMenu(event, msg.id)}
                                     className="rounded p-1 text-neutral-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-neutral-600 hover:bg-neutral-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                                     title="More"
                                     aria-label="Message actions"
@@ -1069,15 +1103,23 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                       <path d="M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z" />
                                     </svg>
                                   </button>
-                                  {menuForId === msg.id && (
+                                  {menuForId === msg.id && menuPosition && createPortal(
                                     <>
-                                      <div className="fixed inset-0 z-10" onClick={() => setMenuForId(null)} />
-                                      <div className="absolute right-0 top-full z-20 mt-1 w-44 rounded-lg border border-neutral-200 bg-white py-1 shadow-medium" role="menu" aria-label="Message actions">
+                                      <div
+                                        className="fixed inset-0 z-40"
+                                        onClick={() => { setMenuForId(null); setMenuPosition(null) }}
+                                      />
+                                      <div
+                                        style={{ top: menuPosition.top, right: menuPosition.right }}
+                                        className="fixed z-50 w-44 rounded-lg border border-neutral-200 bg-white py-1 shadow-medium"
+                                        role="menu"
+                                        aria-label="Message actions"
+                                      >
                                         {restrictedUserIds.has(msg.user_id) ? (
                                           <button
                                             type="button"
                                             role="menuitem"
-                                            onClick={() => { setMenuForId(null); unrestrictUserByUserId(msg.user_id) }}
+                                            onClick={() => { setMenuForId(null); setMenuPosition(null); unrestrictUserByUserId(msg.user_id) }}
                                             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
                                           >
                                             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1089,7 +1131,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                           <button
                                             type="button"
                                             role="menuitem"
-                                            onClick={() => { setMenuForId(null); restrictUser(msg.user_id) }}
+                                            onClick={() => { setMenuForId(null); setMenuPosition(null); restrictUser(msg.user_id) }}
                                             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
                                           >
                                             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1100,7 +1142,9 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                         )}
                                         {isTeam && (
                                           <button
-                                            onClick={() => { setMenuForId(null); deleteMessage(msg.id) }}
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => { setMenuForId(null); setMenuPosition(null); deleteMessage(msg.id) }}
                                             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
                                           >
                                             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1110,7 +1154,8 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                           </button>
                                         )}
                                       </div>
-                                    </>
+                                    </>,
+                                    document.body,
                                   )}
                                 </div>
                               )}
