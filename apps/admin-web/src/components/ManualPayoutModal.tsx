@@ -121,22 +121,19 @@ export default function ManualPayoutModal({
       setAdminNotes("")
       setError(null)
 
-      if (defaultAmountRupees) {
-        setRupees(defaultAmountRupees)
-      } else {
-        // Auto-compute default amount based on scope
-        if (initialScope === "specific_event" && initialEventId) {
-          const evSummary = eventSummaries.find((s) => s.id === initialEventId)
-          if (evSummary && evSummary.remainingBalance > 0) {
-            setRupees((evSummary.remainingBalance / 100).toFixed(2))
-          } else {
-            setRupees("")
-          }
-        } else if (community && community.wallet_balance > 0) {
-          setRupees((community.wallet_balance / 100).toFixed(2))
+      if (initialScope === "specific_event" && initialEventId) {
+        const evSummary = eventSummaries.find((s) => s.id === initialEventId)
+        if (evSummary && evSummary.remainingBalance > 0) {
+          setRupees((evSummary.remainingBalance / 100).toFixed(2))
         } else {
           setRupees("")
         }
+      } else if (defaultAmountRupees) {
+        setRupees(defaultAmountRupees)
+      } else if (community && community.wallet_balance > 0) {
+        setRupees((community.wallet_balance / 100).toFixed(2))
+      } else {
+        setRupees("")
       }
     }
   }, [isOpen, defaultEventId, defaultAmountRupees, events, eventSummaries, community])
@@ -152,33 +149,60 @@ export default function ManualPayoutModal({
     setScope(newScope)
     setError(null)
     if (newScope === "entire_wallet") {
-      if (community && community.wallet_balance > 0) {
-        setRupees((community.wallet_balance / 100).toFixed(2))
-      }
+      setRupees(community && community.wallet_balance > 0 ? (community.wallet_balance / 100).toFixed(2) : "")
     } else {
-      if (activeEventSummary && activeEventSummary.remainingBalance > 0) {
-        setRupees((activeEventSummary.remainingBalance / 100).toFixed(2))
-      }
+      setRupees(
+        activeEventSummary && activeEventSummary.remainingBalance > 0
+          ? (activeEventSummary.remainingBalance / 100).toFixed(2)
+          : ""
+      )
     }
   }
 
   // Handle event selection change
   const handleEventChange = (newEvId: string) => {
     setSelectedEventId(newEvId)
+    setError(null)
     const evSummary = eventSummaries.find((s) => s.id === newEvId)
-    if (evSummary && evSummary.remainingBalance > 0) {
-      setRupees((evSummary.remainingBalance / 100).toFixed(2))
-    }
+    setRupees(
+      evSummary && evSummary.remainingBalance > 0
+        ? (evSummary.remainingBalance / 100).toFixed(2)
+        : ""
+    )
   }
 
   if (!isOpen || !community) return null
 
   const parsedAmountPaise = Math.round((parseFloat(rupees) || 0) * 100)
   const isOverBalance = parsedAmountPaise > community.wallet_balance
+  const activeEventRemaining = activeEventSummary?.remainingBalance ?? 0
+  const isEventScope = scope === "specific_event"
+  const isEventBalanceUnavailable = isEventScope && (!selectedEventId || !activeEventSummary)
+  const isEventBalanceZero = isEventScope && activeEventSummary != null && activeEventRemaining <= 0
+  const isOverEventBalance = isEventScope && activeEventSummary != null && parsedAmountPaise > activeEventRemaining
+  const isEventAmountInvalid = isEventScope && (isEventBalanceUnavailable || isEventBalanceZero || isOverEventBalance)
+  const isSubmitDisabled = submitting || isEventAmountInvalid
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
+
+    if (isEventScope) {
+      if (!selectedEventId || !activeEventSummary) {
+        setError("Select an event with available balance before recording a payout.")
+        return
+      }
+      if (activeEventRemaining <= 0) {
+        setError(`No unsettled amount is available for ${activeEventSummary.title}.`)
+        return
+      }
+      if (parsedAmountPaise > activeEventRemaining) {
+        setError(
+          `Amount exceeds selected event remaining due (${formatCurrency(activeEventRemaining)}).`
+        )
+        return
+      }
+    }
 
     if (parsedAmountPaise <= 0) {
       setError("Please enter a valid payout amount greater than ₹0.")
@@ -500,6 +524,11 @@ export default function ManualPayoutModal({
                   type="number"
                   step="0.01"
                   min="0.01"
+                  max={
+                    isEventScope && activeEventSummary && activeEventRemaining > 0
+                      ? (activeEventRemaining / 100).toFixed(2)
+                      : undefined
+                  }
                   value={rupees}
                   onChange={(e) => setRupees(e.target.value)}
                   placeholder="0.00"
@@ -507,6 +536,21 @@ export default function ManualPayoutModal({
                   className="w-full rounded-lg border border-neutral-300 pl-8 pr-3 py-2 text-sm font-semibold text-neutral-900 focus:border-cluvo-primary focus:outline-none"
                 />
               </div>
+              {isEventBalanceUnavailable && (
+                <p role="alert" className="text-[11px] text-red-600 font-medium mt-1">
+                  Event financial details are unavailable. Select an event to load its remaining due.
+                </p>
+              )}
+              {isEventBalanceZero && activeEventSummary && (
+                <p role="alert" className="text-[11px] text-red-600 font-medium mt-1">
+                  No unsettled amount is available for {activeEventSummary.title}.
+                </p>
+              )}
+              {isOverEventBalance && activeEventSummary && (
+                <p role="alert" className="text-[11px] text-red-600 font-medium mt-1">
+                  Amount exceeds selected event remaining due ({formatCurrency(activeEventRemaining)}).
+                </p>
+              )}
               {isOverBalance && (
                 <p className="text-[11px] text-amber-600 font-medium mt-1">
                   ⚠️ Note: Amount ({formatCurrency(parsedAmountPaise)}) exceeds available wallet balance ({formatCurrency(community.wallet_balance)}).
@@ -753,8 +797,8 @@ export default function ManualPayoutModal({
               </button>
               <button
                 type="submit"
-                disabled={submitting}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cluvo-primary px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-cluvo-primary/90 disabled:opacity-50 transition-colors"
+                disabled={isSubmitDisabled}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cluvo-primary px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-cluvo-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {submitting ? (
                   <>

@@ -33,6 +33,16 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
       pending: 0,
       remainingBalance: 56400,
     },
+    {
+      id: "event-2",
+      title: "Go Workshop",
+      gross: 0,
+      platformFee: 0,
+      refunds: 0,
+      settled: 0,
+      pending: 0,
+      remainingBalance: 0,
+    },
   ]
 
   const stableBeneficiary = {
@@ -89,6 +99,54 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
 
     expect(await screen.findByText(/Please enter a valid payout amount greater than ₹0/i)).toBeInTheDocument()
     expect(mockOnSuccess).not.toHaveBeenCalled()
+  })
+
+  it("auto-fills selected event remaining due and clears when switching to a zero-balance event", async () => {
+    const user = userEvent.setup()
+    render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={stableEvents}
+        eventSummaries={stableSummaries}
+        beneficiary={stableBeneficiary}
+      />
+    )
+
+    const amountInput = screen.getByPlaceholderText("0.00")
+    expect(amountInput).toHaveValue(564)
+
+    // First combobox is the event selector in specific-event scope
+    const eventSelect = screen.getAllByRole("combobox")[0]
+    await user.selectOptions(eventSelect, "event-2")
+
+    expect(amountInput).toHaveValue(null)
+    expect(await screen.findByText(/No unsettled amount is available for Go Workshop/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
+  })
+
+  it("blocks amounts above selected event remaining due and sends no RPC", async () => {
+    render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={stableEvents}
+        eventSummaries={stableSummaries}
+        beneficiary={stableBeneficiary}
+      />
+    )
+
+    const amountInput = screen.getByPlaceholderText("0.00")
+    fireEvent.change(amountInput, { target: { value: "565" } })
+
+    expect(
+      await screen.findByText(/Amount exceeds selected event remaining due \(₹564\.00\)/i)
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
   })
 
   it("warns administrator when payout amount exceeds available wallet balance", async () => {
@@ -245,7 +303,7 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
 
     const amountInput = screen.getByPlaceholderText("0.00")
     await user.clear(amountInput)
-    await user.type(amountInput, "900")
+    await user.type(amountInput, "500")
 
     const utrInput = screen.getByPlaceholderText("e.g. UTR1234567890")
     await user.type(utrInput, "UTR_OVER_ALLOCATION")
