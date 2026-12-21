@@ -259,17 +259,32 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     })
   })
 
-  it("invokes onClose when Cancel button is clicked", async () => {
+  it("only closes from the top close button, not from Cancel, backdrop or Escape", async () => {
     const user = userEvent.setup()
 
     render(
       <EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />
     )
 
-    const cancelBtn = screen.getByRole("button", { name: "Cancel" })
-    await user.click(cancelBtn)
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument()
+    const dialog = document.querySelector("dialog") as HTMLDialogElement
+    fireEvent.click(dialog)
+    fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }))
+    expect(mockOnClose).not.toHaveBeenCalled()
 
+    await user.click(screen.getByRole("button", { name: "Close event form" }))
     expect(mockOnClose).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not submit a half-filled form when Enter is pressed in a text field", async () => {
+    const user = userEvent.setup()
+    render(<EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    const title = screen.getByPlaceholderText("Event title")
+    await user.type(title, "Half filled event{Enter}")
+
+    expect(mockOnSave).not.toHaveBeenCalled()
+    expect(mockOnClose).not.toHaveBeenCalled()
   })
 
   it("shows a visible error when the photo upload fails", async () => {

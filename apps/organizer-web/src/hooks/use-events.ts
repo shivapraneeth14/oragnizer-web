@@ -183,26 +183,31 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
     if (!endDate.getTime() || endDate <= startDate) return "End date must be after start date"
     if (!data.category) return "Category is required"
 
-    const { error } = await supabase.from("events").insert({
-      community_id: communityId,
-      title: data.title.trim(),
-      description: data.description.trim() || null,
-      image_url: data.image_url || null,
-      video_url: data.video_url || null,
-      category: data.category.trim() || null,
-      start_date: new Date(data.start_date).toISOString(),
-      end_date: data.end_date ? new Date(data.end_date).toISOString() : null,
-      location: data.location.trim() || null,
-      latitude: data.latitude ? parseFloat(data.latitude) : null,
-      longitude: data.longitude ? parseFloat(data.longitude) : null,
-      capacity: data.capacity ? parseInt(data.capacity) : null,
-      price: Math.round(parseFloat(data.price || "0") * 100),
-      status: data.status,
-      discussion_enabled: data.discussion_enabled,
-      discussion_restricted: data.discussion_restricted,
-      created_by: userId,
-    })
+    const { data: createdEvent, error } = await supabase
+      .from("events")
+      .insert({
+        community_id: communityId,
+        title: data.title.trim(),
+        description: data.description.trim() || null,
+        image_url: data.image_url || null,
+        video_url: data.video_url || null,
+        category: data.category.trim() || null,
+        start_date: new Date(data.start_date).toISOString(),
+        end_date: data.end_date ? new Date(data.end_date).toISOString() : null,
+        location: data.location.trim() || null,
+        latitude: data.latitude ? parseFloat(data.latitude) : null,
+        longitude: data.longitude ? parseFloat(data.longitude) : null,
+        capacity: data.capacity ? parseInt(data.capacity) : null,
+        price: Math.round(parseFloat(data.price || "0") * 100),
+        status: data.status,
+        discussion_enabled: data.discussion_enabled,
+        discussion_restricted: data.discussion_restricted,
+        created_by: userId,
+      })
+      .select("id")
+      .single()
     if (error) return error.message
+    if (!createdEvent?.id) return "Event could not be created. Please try again."
     await fetch()
     return null
   }, [communityId, fetch])

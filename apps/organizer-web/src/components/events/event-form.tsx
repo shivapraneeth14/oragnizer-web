@@ -228,6 +228,17 @@ export default function EventForm({ initial, communityId, eventId, saving, error
     await onSave({ ...form, description: composeDescription(descFields) })
   }
 
+  // Long event form: Enter in a single-line field must not accidentally submit
+  // a half-filled form. Enter on the explicit submit button still works.
+  const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== "Enter") return
+    const target = e.target as HTMLElement
+    if (target.tagName === "INPUT") {
+      const type = (target as HTMLInputElement).type
+      if (type !== "submit" && type !== "button") e.preventDefault()
+    }
+  }
+
   const isEditing = !!initial
 
   const handleClose = () => {
@@ -241,7 +252,7 @@ export default function EventForm({ initial, communityId, eventId, saving, error
       onClose={handleClose}
       labelledBy="event-form-title"
       backdrop="dim"
-      dismissible
+      dismissible={false}
     >
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white shadow-[var(--shadow-strong)]">
         <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-4 sm:px-6">
@@ -260,7 +271,7 @@ export default function EventForm({ initial, communityId, eventId, saving, error
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 px-4 py-5 sm:px-6">
+        <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown} className="space-y-4 px-4 py-5 sm:px-6">
           {/* Image */}
           <div>
             <label className="mb-1 block text-xs font-medium text-neutral-500">Event Image</label>
@@ -612,11 +623,6 @@ export default function EventForm({ initial, communityId, eventId, saving, error
             </div>
           )}
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={handleClose}
-              className="chigzo-btn chigzo-btn-outline w-full sm:w-auto"
-            >
-              Cancel
-            </button>
             <button type="submit" disabled={saving || locating || uploading || videoUploading || !form.title.trim() || !form.category}
               className="chigzo-btn chigzo-btn-primary w-full disabled:opacity-50 sm:w-auto"
             >
