@@ -25,6 +25,21 @@ interface AccessContextValue {
 
 const AccessContext = createContext<AccessContextValue | null>(null)
 
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(",")}]`
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`).join(",")}}`
+  }
+  return JSON.stringify(value) ?? "null"
+}
+
+/** Deep value comparison so background polling never replaces unchanged access data. */
+function accessRelationsEqual(previous: AccessRelation[], next: AccessRelation[]): boolean {
+  if (previous === next) return true
+  return stableSerialize(previous) === stableSerialize(next)
+}
+
 export function AccessProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(true)
@@ -40,6 +55,7 @@ export function AccessProvider({ children }: { children: ReactNode }) {
 
   const hasLoadedRef = useRef(false)
   const requestIdRef = useRef(0)
+  const relationsRef = useRef<AccessRelation[]>([])
 
   const load = useCallback(async () => {
     const requestId = ++requestIdRef.current
@@ -49,7 +65,10 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       if (requestId !== requestIdRef.current) return
       hasLoadedRef.current = true
       setError(null)
-      setRelations(next)
+      if (!accessRelationsEqual(relationsRef.current, next)) {
+        relationsRef.current = next
+        setRelations(next)
+      }
       setActiveCommunityId((prev) => {
         const saved = prev ?? (() => { try { return localStorage.getItem(ACTIVE_COMMUNITY_KEY) } catch { return null } })()
         const chosen = next.find((r) => r.community.id === saved)?.community.id ?? next[0]?.community.id ?? null

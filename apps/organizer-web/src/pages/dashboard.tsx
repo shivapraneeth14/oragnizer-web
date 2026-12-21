@@ -161,17 +161,31 @@ export default function DashboardPage() {
     }
   }, [accessLoading, activeRelation, activeSection, navigate])
 
+  const activeCommunityId = activeRelation?.community.id ?? null
+
+  // Refresh community details when access data genuinely changes, but never
+  // reset open event forms/dialogs from this effect: access polling runs every
+  // 30s and must be invisible while an organizer is editing.
   useEffect(() => {
     if (!activeRelation) return
     const c = activeRelation.community
     setCommunityId(c.id)
-    setCommunity({ id: c.id, name: c.name, member_count: c.member_count ?? 0 })
+    setCommunity((prev) =>
+      prev && prev.id === c.id && prev.name === c.name && prev.member_count === (c.member_count ?? 0)
+        ? prev
+        : { id: c.id, name: c.name, member_count: c.member_count ?? 0 },
+    )
     setCommunityError(null)
     setCommunityClosureBlocked(Boolean(c.deletion_grace_started_at && !c.closed_at))
+  }, [activeRelation])
+
+  // Only close modals when the organizer actually switches community.
+  useEffect(() => {
+    if (!activeCommunityId) return
     setViewingEvent(null)
     setShowForm(false)
     setCancelTarget(null)
-  }, [activeRelation])
+  }, [activeCommunityId])
 
   useEffect(() => {
     if (isDesktop) setMobileOpen(false)

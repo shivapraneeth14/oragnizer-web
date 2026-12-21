@@ -55,8 +55,13 @@ const relation = {
   grantIds: ["g1"],
 }
 
+let lastActive: unknown = null
+let activeIdentityChanges = 0
+
 function Probe() {
   const { relations, activeRelation } = useAccess()
+  if (lastActive !== null && lastActive !== activeRelation) activeIdentityChanges += 1
+  lastActive = activeRelation
   return (
     <div>
       <output data-testid="relations">{relations.length}</output>
@@ -69,6 +74,8 @@ describe("AccessProvider", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.localStorage.clear()
+    lastActive = null
+    activeIdentityChanges = 0
     h.fetchAccessRelations.mockResolvedValue([relation])
   })
 
@@ -93,5 +100,39 @@ describe("AccessProvider", () => {
       expect(screen.getByTestId("relations")).toHaveTextContent("0")
       expect(screen.getByTestId("active")).toHaveTextContent("none")
     })
+  })
+
+  it("keeps the active relation reference stable when refreshed data is unchanged", async () => {
+    render(<AccessProvider><Probe /></AccessProvider>)
+    expect(await screen.findByTestId("relations")).toHaveTextContent("1")
+    expect(activeIdentityChanges).toBe(0)
+
+    // Freshly parsed objects, same values — as returned by every 30s poll.
+    h.fetchAccessRelations.mockResolvedValue([JSON.parse(JSON.stringify(relation))])
+    await act(async () => {
+      window.dispatchEvent(new Event("clvo:access-changed"))
+    })
+    await waitFor(() => expect(h.fetchAccessRelations).toHaveBeenCalledTimes(2))
+
+    expect(activeIdentityChanges).toBe(0)
+    expect(screen.getByTestId("active")).toHaveTextContent("c1")
+  })
+
+  it("updates the active relation when permissions actually change", async () => {
+    render(<AccessProvider><Probe /></AccessProvider>)
+    expect(await screen.findByTestId("relations")).toHaveTextContent("1")
+
+    h.fetchAccessRelations.mockResolvedValue([
+      {
+        ...relation,
+        communityPermissions: ["events.view", "events.create"],
+        grantIds: ["g1"],
+      },
+    ])
+    await act(async () => {
+      window.dispatchEvent(new Event("clvo:access-changed"))
+    })
+
+    await waitFor(() => expect(activeIdentityChanges).toBe(1))
   })
 })
