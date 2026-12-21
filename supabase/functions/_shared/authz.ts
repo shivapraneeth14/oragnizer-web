@@ -14,6 +14,7 @@ export const ACCESS_PERMISSIONS = [
   "payout.manage",
   "community.edit",
   "discussions.moderate",
+  "coupons.manage",
 ] as const
 
 export type AccessPermission = (typeof ACCESS_PERMISSIONS)[number]

@@ -500,6 +500,11 @@ export default function FinancialsPage() {
     let grossRevenue = 0
     let platformFees = 0
     let refundsDeducted = 0
+    let promoCost = 0
+    let promoReversed = 0
+    let gstLiability = 0
+    let organizerNet = 0
+    let pendingRefunds = 0
     let payoutsSettled = 0
     let payoutsPending = 0
     let payoutsDisputed = 0
@@ -507,9 +512,15 @@ export default function FinancialsPage() {
     for (const tx of statement) {
       if (tx.transaction_type === "ticket_sale") {
         grossRevenue += tx.gross_amount || 0
-        platformFees += tx.platform_fee || 0
+        platformFees += tx.platform_fee_net ?? Math.max((tx.platform_fee || 0) - (tx.platform_fee_gst || 0), 0)
+        gstLiability += tx.platform_fee_gst || 0
+        promoCost += tx.platform_coupon_cost || 0
+        organizerNet += tx.organizer_share || 0
       } else if (tx.transaction_type === "refund") {
         refundsDeducted += tx.money_out || 0
+        promoReversed += tx.platform_coupon_cost_reversed || 0
+        organizerNet -= tx.organizer_clawed ?? tx.money_out ?? 0
+        if (tx.status !== "processed") pendingRefunds += tx.money_out || 0
       } else if (tx.transaction_type.startsWith("payout")) {
         if (tx.status === "success" || tx.status === "processed") {
           payoutsSettled += tx.wallet_debit_amount ?? tx.money_out ?? 0
@@ -529,12 +540,18 @@ export default function FinancialsPage() {
       grossRevenue,
       platformFees,
       refundsDeducted,
+      promoCost,
+      promoReversed,
+      platformNetRevenue: platformFees - promoCost + promoReversed,
+      gstLiability,
+      organizerNet,
+      pendingRefunds,
       payoutsSettled,
       payoutsPending,
       payoutsDisputed,
       walletBalance,
       uncommittedPayable,
-      netCredited: grossRevenue - platformFees - refundsDeducted,
+      netCredited: organizerNet - payoutsSettled,
     }
   }, [statement, communities, selectedCommunityId, selectedCommunityBalance])
 
@@ -556,6 +573,10 @@ export default function FinancialsPage() {
       let gross = 0
       let platformFee = 0
       let refunds = 0
+      let promoCost = 0
+      let promoReversed = 0
+      let organizerTotal = 0
+      let organizerClawed = 0
       let settled = 0
       let pending = 0
       let disputed = 0
@@ -563,9 +584,13 @@ export default function FinancialsPage() {
       for (const tx of eventTxs) {
         if (tx.transaction_type === "ticket_sale") {
           gross += tx.gross_amount || 0
-          platformFee += tx.platform_fee || 0
+          platformFee += tx.platform_fee_net ?? Math.max((tx.platform_fee || 0) - (tx.platform_fee_gst || 0), 0)
+          promoCost += tx.platform_coupon_cost || 0
+          organizerTotal += tx.organizer_share || 0
         } else if (tx.transaction_type === "refund") {
           refunds += tx.money_out || 0
+          promoReversed += tx.platform_coupon_cost_reversed || 0
+          organizerClawed += tx.organizer_clawed ?? tx.money_out ?? 0
         } else if (tx.transaction_type.startsWith("payout")) {
           if (tx.status === "success" || tx.status === "processed") {
             settled += tx.money_out || 0
@@ -577,7 +602,8 @@ export default function FinancialsPage() {
         }
       }
 
-      const netOrganizerTotal = Math.max(0, gross - platformFee - refunds)
+      const netOrganizerTotal = Math.max(0, organizerTotal - organizerClawed)
+      const platformNetRevenue = platformFee - promoCost + promoReversed
       const remainingBalance = Math.max(0, netOrganizerTotal - settled - pending - disputed)
 
       let settlementStatus: "fully_settled" | "pending_confirmation" | "partially_settled" | "unsettled" | "no_sales" = "unsettled"
@@ -601,7 +627,12 @@ export default function FinancialsPage() {
         eventStatus: ev.status,
         gross,
         platformFee,
+        promoCost,
+        promoReversed,
+        platformNetRevenue,
         refunds,
+        organizerTotal,
+        organizerClawed,
         netOrganizerTotal,
         settled,
         pending,
@@ -627,7 +658,7 @@ export default function FinancialsPage() {
     const gross = kpis.grossRevenue
     const platformFee = kpis.platformFees
     const refunds = kpis.refundsDeducted
-    const netOrganizerTotal = Math.max(0, gross - platformFee - refunds)
+    const netOrganizerTotal = Math.max(0, kpis.organizerNet)
     const settled = kpis.payoutsSettled
     const pending = kpis.payoutsPending
     const disputed = kpis.payoutsDisputed
@@ -1741,7 +1772,7 @@ export default function FinancialsPage() {
       ) : (
         <>
           {/* Financial KPI Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
             {/* Total Collected (ticket + platform fee) */}
             <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-xs">
               <span className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">
@@ -1755,29 +1786,43 @@ export default function FinancialsPage() {
               </p>
             </div>
 
-            {/* Platform Fees */}
+            {/* Platform fee net */}
             <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-xs">
               <span className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">
-                Platform Fees (6%)
+                Platform Fee Net
               </span>
               <p className="mt-1.5 text-xl font-black text-cluvo-primary">
                 {formatCurrency(kpis.platformFees)}
               </p>
               <p className="mt-1 text-[11px] text-neutral-400">
-                chigzo platform revenue
+                Before promo cost; GST {formatCurrency(kpis.gstLiability)} separate
+              </p>
+            </div>
+
+            {/* Platform net revenue */}
+            <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-xs">
+              <span className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">
+                Platform Net Revenue
+              </span>
+              <p className={`mt-1.5 text-xl font-black ${kpis.platformNetRevenue < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                {formatCurrency(kpis.platformNetRevenue)}
+              </p>
+              <p className="mt-1 text-[11px] text-neutral-400">
+                Fee net − promo {formatCurrency(kpis.promoCost)} + reversed {formatCurrency(kpis.promoReversed)}
               </p>
             </div>
 
             {/* Refunds */}
             <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-xs">
               <span className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">
-                Refunds Deducted
+                Customer Refunds
               </span>
               <p className="mt-1.5 text-xl font-black text-rose-600">
                 {formatCurrency(kpis.refundsDeducted)}
               </p>
               <p className="mt-1 text-[11px] text-neutral-400">
-                Clawed back to customers
+                Organizer net after clawbacks: {formatCurrency(kpis.organizerNet)}
+                {kpis.pendingRefunds > 0 ? ` · Pending ${formatCurrency(kpis.pendingRefunds)}` : ""}
               </p>
             </div>
 

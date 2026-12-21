@@ -35,7 +35,15 @@ export interface OrganizerFinancialTransaction {
   check_in_status?: string | null
   gross_amount?: number
   platform_fee?: number
+  platform_fee_net?: number
+  platform_fee_gst?: number
   organizer_share?: number
+  organizer_clawed?: number
+  platform_coupon_cost?: number
+  platform_coupon_cost_reversed?: number
+  discount_amount?: number
+  coupon_code_snapshot?: string | null
+  coupon_funding_source?: string | null
   money_in?: number
   money_out?: number
   wallet_debit_amount?: number
@@ -320,6 +328,8 @@ export default function PayoutSection({ communityId }: Props) {
       const eventTxs = txByEvent.get(ev.id) || []
       let gross = 0
       let platformFee = 0
+      let organizerTotal = 0
+      let organizerClawed = 0
       let refunds = 0
       let settled = 0
       let disputed = 0
@@ -328,9 +338,11 @@ export default function PayoutSection({ communityId }: Props) {
       for (const tx of eventTxs) {
         if (tx.transaction_type === "ticket_sale") {
           gross += tx.gross_amount || 0
-          platformFee += tx.platform_fee || 0
+          platformFee += (tx.platform_fee_net ?? tx.platform_fee ?? 0)
+          organizerTotal += tx.organizer_share || 0
         } else if (tx.transaction_type === "refund") {
           refunds += tx.money_out || 0
+          organizerClawed += tx.organizer_clawed ?? tx.money_out ?? 0
         } else if (tx.transaction_type.startsWith("payout")) {
           // Use wallet_debit_amount for actual debits, reserved_amount for holds
           const debitAmount = (tx.wallet_debit_amount ?? tx.money_out) || 0
@@ -349,13 +361,12 @@ export default function PayoutSection({ communityId }: Props) {
       }
 
       const pendingAmount = pendingPayouts.reduce((sum, p) => sum + ((p.reserved_amount ?? p.money_out) || p.gross_amount || 0), 0)
-      const netShare = Math.max(0, gross - platformFee - refunds)
+      const netShare = Math.max(0, organizerTotal - organizerClawed)
       // Available = netShare - settled (actual debits) - reserved (holds)
       const remainingBalance = Math.max(0, netShare - settled - pendingAmount - disputed)
 
-      // Display-only: the organizer's ticket sales (total collected minus the chigzo
-      // fee). Deliberately kept out of every settlement / payout / wallet calculation.
-      const earnings = Math.max(0, gross - platformFee)
+      // Organizer earnings come from the credited share, not gross - fee.
+      const earnings = Math.max(0, organizerTotal)
 
       return {
         id: ev.id,
@@ -366,6 +377,8 @@ export default function PayoutSection({ communityId }: Props) {
         status: ev.status,
         gross,
         platformFee,
+        organizerTotal,
+        organizerClawed,
         refunds,
         netShare,
         settled,
@@ -406,7 +419,7 @@ export default function PayoutSection({ communityId }: Props) {
       if (tx.transaction_type === "ticket_sale") {
         netEarned += (tx.organizer_share ?? (tx.money_in ?? 0))
       } else if (tx.transaction_type === "refund") {
-        netEarned -= (tx.money_out ?? 0)
+        netEarned -= (tx.organizer_clawed ?? tx.money_out ?? 0)
       } else if (tx.transaction_type.startsWith("payout")) {
         if (tx.status === "success" || tx.status === "processed" || tx.transaction_type === "payout_confirmed") {
           confirmedReceived += (tx.wallet_debit_amount ?? tx.money_out ?? tx.gross_amount ?? 0)

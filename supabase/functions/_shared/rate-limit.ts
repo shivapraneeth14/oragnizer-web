@@ -41,6 +41,8 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   "complete-google-profile": { maxRequests: 10, windowSeconds: 300, action: "complete_google_profile" },
   "check-organizer": { maxRequests: 60, windowSeconds: 60, action: "check_organizer" },
   "create-payment": { maxRequests: 10, windowSeconds: 300, action: "create_payment" },
+  "quote-payment": { maxRequests: 60, windowSeconds: 60, action: "quote_payment" },
+  "coupon-management": { maxRequests: 60, windowSeconds: 60, action: "coupon_management" },
   "cleanup-booking": { maxRequests: 10, windowSeconds: 300, action: "cleanup_booking" },
   "cancel-registration": { maxRequests: 10, windowSeconds: 300, action: "cancel_registration" },
   "seed-admin": { maxRequests: 3, windowSeconds: 3600, action: "seed_admin" },

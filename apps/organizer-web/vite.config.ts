@@ -107,6 +107,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      "ui/src/globals.css": path.resolve(__dirname, "../../packages/ui/src/globals.css"),
     },
   },
 })

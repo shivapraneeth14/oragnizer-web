@@ -16,6 +16,7 @@ import EventDetail from "../components/events/event-detail"
 import CancelEventConfirmDialog from "../components/events/cancel-event-confirm-dialog"
 import MediaSection from "../components/media/media-section"
 import PayoutSection from "../components/payout/payout-section"
+import CouponsPage from "./coupons-page"
 import SettingsPage from "../components/settings/settings-page"
 import MemberRow from "../components/members/member-row"
 import { useEvents, eventToForm } from "../hooks/use-events"
@@ -47,6 +48,7 @@ interface Member {
 const navItems = [
   { id: "dashboard", label: "Dashboard", icon: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" },
   { id: "events", label: "Events", icon: "M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" },
+  { id: "coupons", label: "Coupons", icon: "M7 7h10M7 12h10M7 17h6M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z" },
   { id: "members", label: "Members", icon: "M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" },
   { id: "access", label: "Team & Access", icon: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" },
   { id: "media", label: "Media", icon: "M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" },
@@ -81,6 +83,7 @@ function upcomingStatus(status: string): { label: string; className: string } {
 
 const sectionSubtitles: Record<string, string> = {
   events: "A place for gatherings.",
+  coupons: "Create offers for your community.",
   members: "Keep your people close.",
   access: "Give the right people the right access.",
   media: "Tell your community story.",
@@ -983,6 +986,9 @@ export default function DashboardPage() {
                 onCreate={() => { setEditingEvent(null); setShowForm(true) }}
               />
             )
+          )}
+          {activeSection === "coupons" && (
+            <CouponsPage />
           )}
           {activeSection === "members" && (
             <div>

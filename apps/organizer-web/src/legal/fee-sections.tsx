@@ -11,10 +11,11 @@ export const feeSections: LegalSection[] = [
     heading: "1. What attendees pay",
     body: (
       <p>
-        When someone buys a ticket, they pay the ticket price you set plus a
-        chigzo platform fee (6% of the ticket price by default, calculated after
-        any coupon discount). The fee is shown to the attendee as a separate
-        line at checkout.
+        When someone buys a ticket, they pay the discounted ticket price plus a
+        chigzo platform fee. The fee is 6% of the original ticket price you set
+        (before any coupon discount) by default, plus any applicable GST. GST is
+        currently 0%. The fee and GST are shown as separate lines at checkout
+        and are never reduced by a coupon.
       </p>
     ),
   },
@@ -22,9 +23,12 @@ export const feeSections: LegalSection[] = [
     heading: "2. What you receive",
     body: (
       <p>
-        You receive 100% of the ticket price you set. The chigzo platform fee is
-        charged on top of that price — it is not deducted from your share.
-        Revenue from paid events is credited to your community wallet.
+        Without a coupon, you receive the full ticket price you set. With a
+        community-funded coupon, your share is the discounted ticket price.
+        With a platform-funded coupon created by chigzo, you still receive the
+        full original ticket price and chigzo covers the discount. The platform
+        fee is charged on top of the ticket price and is not deducted from your
+        share. Revenue from paid events is credited to your community wallet.
       </p>
     ),
   },

@@ -15,6 +15,7 @@ import EventDetailPage from "./pages/EventDetailPage"
 import AlertsPage from "./pages/AlertsPage"
 import ReportsPage from "./pages/ReportsPage"
 import FinancialsPage from "./pages/FinancialsPage"
+import CouponsPage from "./pages/CouponsPage"
 
 export default function App() {
   return (
@@ -33,6 +34,7 @@ export default function App() {
             <Route path="/users/:id" element={<UserDetailPage />} />
             <Route path="/events" element={<EventsPage />} />
             <Route path="/events/:id" element={<EventDetailPage />} />
+            <Route path="/coupons" element={<CouponsPage />} />
             <Route path="/financials" element={<FinancialsPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/reports" element={<ReportsPage />} />

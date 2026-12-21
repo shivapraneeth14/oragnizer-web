@@ -142,8 +142,7 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: `Refund already ${outcome.refund_status || "issued"} for this payment` }), { status: 409, headers: { "Content-Type": "application/json", ...corsHeaders } })
     }
 
-    const baseAmount = Number(payment.amount)
-    // Split persisted at order creation — read it, never recompute a %.
+    const refundedAmount = Math.max(Number(cancelClaimResult.amount ?? refundAmountForPayment(payment)), 0)
     const platformFee = Math.max(Number(payment.platform_fee ?? 0), 0)
     if (platformFee > 0) {
       await supabase.from("payment_audit_log").insert({
@@ -152,7 +151,7 @@ Deno.serve(async (req) => {
         details: {
           fee_amount: platformFee,
           reason: "organizer_issue_refund",
-          note: `Platform fee kept — organizer-initiated refund of ₹${(baseAmount / 100).toFixed(0)} refunds the ticket price only; the ₹${(platformFee / 100).toFixed(0)} fee is not refunded`,
+          note: `Platform fee kept — ₹${(refundedAmount / 100).toFixed(2)} is refunded to the customer and the ₹${(platformFee / 100).toFixed(2)} platform fee is retained.`,
         },
       })
     }
@@ -164,7 +163,7 @@ Deno.serve(async (req) => {
       targetType: "registration",
       targetId: registration.id,
       summary: `Issued refund for "${event.title}"`,
-      details: { payment_id: payment.id, amount: payment.amount },
+      details: { payment_id: payment.id, refund_amount: refundedAmount, payment_amount: payment.amount, fee_kept: platformFee },
     })
 
     await supabase.from("audit_log").insert({
@@ -184,12 +183,12 @@ Deno.serve(async (req) => {
         user_id: registration.user_id,
         type: "refund_initiated",
         title: "Refund Initiated",
-        body: `Refund of ₹${(baseAmount / 100).toFixed(0)} for "${event.title}" has been initiated by the organizer.`,
-        payload: { event_id: event.id, payment_id: payment.id, registration_id: registration.id, amount: baseAmount },
+        body: `Refund of ₹${(refundedAmount / 100).toFixed(2)} for "${event.title}" has been initiated by the organizer.`,
+        payload: { event_id: event.id, payment_id: payment.id, registration_id: registration.id, amount: refundedAmount },
       })
     }
 
-    return new Response(JSON.stringify({ success: true, refund_id: outcome.refund_id, amount: payment.amount, status: outcome.refund_status }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    return new Response(JSON.stringify({ success: true, refund_id: outcome.refund_id, amount: refundedAmount, fee_kept: platformFee, status: outcome.refund_status }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
   } catch (err) {
     logError("issue-refund", err)
     return new Response(JSON.stringify({ error: "Something went wrong. Please try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })

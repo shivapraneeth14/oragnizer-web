@@ -1,13 +1,8 @@
-// Percent platform fee — the ONE place TypeScript computes money.
-// Mirror of supabase/functions/_shared/fees.ts (backend is the authority;
-// this copy is for UI previews only — never for charging).
-//
-//   ticket (T) = price after coupon discount
-//   fee (F)    = round(T * communities.commission_percent / 100), charged ON TOP
-//   charged to customer = T + F        -> payments.amount
-//   organizer share     = T            -> payments.organizer_share
-//   platform fee        = F            -> payments.platform_fee (no GST)
+// Percent platform fee — mirror of supabase/functions/_shared/fees.ts.
+// Display only: all authoritative amounts come from the backend quote endpoint.
 export const DEFAULT_COMMISSION_PERCENT = 6
+export const DEFAULT_GST_PERCENT = 0
+export const MIN_PAYABLE_AMOUNT_PAISE = 100
 
 export interface FeeBreakdown {
   net: number
@@ -15,15 +10,20 @@ export interface FeeBreakdown {
   total: number
 }
 
-/** Platform fee for one ticket: commission_percent of the (post-coupon) ticket. */
+/** Platform fee on the original ticket price before any coupon discount. */
 export function platformFeeForTicket(
-  ticketPaise: number,
+  baseTicketPaise: number,
   commissionPercent: number | null | undefined,
+  gstPercent: number | null | undefined = DEFAULT_GST_PERCENT,
 ): FeeBreakdown {
   const raw = commissionPercent ?? DEFAULT_COMMISSION_PERCENT
   const parsed = Number(raw)
   const pct = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 0), 100) : DEFAULT_COMMISSION_PERCENT
-  const ticket = Number.isFinite(Number(ticketPaise)) ? Math.max(0, Math.trunc(Number(ticketPaise))) : 0
-  const net = Math.round((ticket * pct) / 100)
-  return { net, gst: 0, total: net }
+  const rawGst = gstPercent ?? DEFAULT_GST_PERCENT
+  const parsedGst = Number(rawGst)
+  const gstPct = Number.isFinite(parsedGst) ? Math.min(Math.max(parsedGst, 0), 100) : DEFAULT_GST_PERCENT
+  const base = Number.isFinite(Number(baseTicketPaise)) ? Math.max(0, Math.trunc(Number(baseTicketPaise))) : 0
+  const net = Math.round((base * pct) / 100)
+  const gst = Math.round((net * gstPct) / 100)
+  return { net, gst, total: net + gst }
 }

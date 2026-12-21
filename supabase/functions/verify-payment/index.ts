@@ -56,15 +56,25 @@ async function confirmCapturedOrder(paymentId: string, orderId: string): Promise
         alert_key: `direct_verify_mismatch_${paymentId}`,
         message: `Direct verification mismatch for payment ${paymentId}: expected ₹${paymentRow.amount/100} ${paymentRow.currency}, got ₹${captured.amount/100} ${captured.currency}`
       })
-      return "needs_repair"
+      await supabase.from("payments").update({
+        status: "failed",
+        failure_reason: "capture_amount_mismatch",
+        refund_reason: "capture_amount_mismatch",
+        refund_amount_due: captured.amount,
+      }).eq("id", paymentId)
+      try {
+        await processRefundLocally(paymentId, captured.amount, "capture_amount_mismatch")
+      } catch (err) {
+        console.error("capture mismatch refund failed:", err)
+      }
+      return "refund_pending"
     }
   }
 
-  const { error: updateErr } = await supabase.from("payments").update({ razorpay_payment_id: captured.id }).eq("id", paymentId)
-  if (updateErr) throw updateErr
   const { data: confirmResult, error: confirmErr } = await supabase
-    .rpc("confirm_payment", {
+    .rpc("confirm_payment_order", {
       p_payment_id: paymentId,
+      p_razorpay_order_id: orderId,
       p_expected_amount: captured.amount,
       p_expected_currency: captured.currency || "INR",
       p_razorpay_payment_id: captured.id,
@@ -74,18 +84,25 @@ async function confirmCapturedOrder(paymentId: string, orderId: string): Promise
   if (confirmResult?.action === "refund_required") {
     const reason = confirmResult?.reason || "capacity_full"
     try {
-      // G-02: ensure refund is actually started (webhook may not deliver).
-      // Money-out goes through the claim-guarded refund flow.
+      // Ensure the full refund (including fee/GST) actually starts even if the
+      // webhook is delayed. The refund claim persists the locked amount.
       const { data: paymentRow } = await supabase
         .from("payments")
-        .select("amount")
+        .select("amount, refund_amount_due")
         .eq("id", paymentId)
         .single()
-      await processRefundLocally(paymentId, paymentRow?.amount ?? captured.amount ?? order.amount_paid, reason)
+      await processRefundLocally(
+        paymentId,
+        Number(paymentRow?.refund_amount_due ?? paymentRow?.amount ?? captured.amount ?? order.amount_paid),
+        reason,
+      )
     } catch (err) {
       console.error(`verify-payment refund failed for ${paymentId}:`, err)
     }
     return "refund_pending"
+  }
+  if (confirmResult?.action === "skipped") {
+    return "confirmed"
   }
   return "confirmed"
 }

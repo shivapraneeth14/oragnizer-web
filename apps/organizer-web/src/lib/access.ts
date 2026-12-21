@@ -12,6 +12,7 @@ export const ACCESS_PERMISSIONS = [
   "payout.manage",
   "community.edit",
   "discussions.moderate",
+  "coupons.manage",
 ] as const
 
 export type PermissionId = (typeof ACCESS_PERMISSIONS)[number]
@@ -74,6 +75,13 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     permissions: [
       { id: "payout.view", label: "View financials & statements", description: "See sales, refunds, payouts and balance", sensitive: true },
       { id: "payout.manage", label: "Confirm/dispute manual payouts", description: "Confirm or dispute pending manual payouts", sensitive: true },
+    ],
+  },
+  {
+    id: "promotions",
+    label: "Promotions",
+    permissions: [
+      { id: "coupons.manage", label: "Manage coupons", description: "Create, edit, pause and archive community-funded coupons", sensitive: true },
     ],
   },
   {
@@ -307,6 +315,7 @@ export const OWNER_ONLY_NOTE =
 export type SectionId =
   | "dashboard"
   | "events"
+  | "coupons"
   | "members"
   | "access"
   | "media"
@@ -353,6 +362,8 @@ export function relationCanSeeSection(relation: AccessRelation | null | undefine
         || relationHasAnyPermission(relation, "events.create")
         || relationHasAnyPermission(relation, "events.edit")
         || relationHasAnyPermission(relation, "events.cancel")
+    case "coupons":
+      return relationHasAnyPermission(relation, "coupons.manage")
     case "members":
       return relationHasAnyPermission(relation, "members.view") || relationHasAnyPermission(relation, "members.manage")
     case "media":
@@ -373,6 +384,7 @@ export function relationCanSeeSection(relation: AccessRelation | null | undefine
 const SECTION_ORDER: SectionId[] = [
   "dashboard",
   "events",
+  "coupons",
   "check-in",
   "members",
   "media",

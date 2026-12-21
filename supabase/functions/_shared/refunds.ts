@@ -97,15 +97,28 @@ export function refundAmountForPayment(payment: {
   amount: number | null | undefined
   platform_fee?: number | null
   organizer_share?: number | null
+  customer_ticket_amount?: number | null
 }): number {
-  if (payment.organizer_share != null) return Math.max(Number(payment.organizer_share), 0)
+  // Confirmed booking (organizer_share set) refunds the discounted ticket
+  // amount the customer actually paid, never the organizer's credited share
+  // (platform-funded coupons credit the organizer the full base price).
+  if (payment.organizer_share != null) {
+    if (payment.customer_ticket_amount != null) {
+      return Math.max(Number(payment.customer_ticket_amount), 0)
+    }
+    return Math.max(Number(payment.amount ?? 0) - Number(payment.platform_fee ?? 0), 0)
+  }
   return Math.max(Number(payment.amount ?? 0), 0)
 }
 
 export function customerOwedAmount(payment: {
   amount: number | null | undefined
   platform_fee?: number | null
+  customer_ticket_amount?: number | null
 }): number {
+  if (payment.customer_ticket_amount != null) {
+    return Math.max(Number(payment.customer_ticket_amount), 0)
+  }
   const fee = Math.max(Number(payment.platform_fee ?? 0), 0)
   return Math.max(Number(payment.amount ?? 0) - fee, 0)
 }

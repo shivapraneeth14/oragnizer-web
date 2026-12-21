@@ -17,6 +17,7 @@ import {
 } from "../_shared/reconcile-pending.ts"
 import { razorpayGet } from "../_shared/razorpay.ts"
 import { sendChigzoEmail } from "../_shared/send-email.ts"
+import { refundExtraCapture } from "../_shared/extra-capture-refund.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -45,11 +46,13 @@ const pendingDeps: PendingDeps = {
       .eq("id", paymentId)
     if (error) throw error
   },
-  confirmPayment: async (paymentId, captured) => {
-    const { data, error } = await supabase.rpc("confirm_payment", {
+  confirmPayment: async (paymentId, captured, orderId) => {
+    const { data, error } = await supabase.rpc("confirm_payment_order", {
       p_payment_id: paymentId,
+      p_razorpay_order_id: orderId,
       p_expected_amount: captured.amount ?? null,
       p_expected_currency: captured.currency || "INR",
+      p_razorpay_payment_id: captured.id,
     })
     if (error) return { error: error.message }
     return data as { action?: string; error?: string; skipped?: boolean } | null
@@ -76,12 +79,9 @@ const pendingDeps: PendingDeps = {
       .eq("id", registrationId)
       .eq("status", "pending")
   },
-  releaseCoupon: async (couponId) => {
-    try {
-      await supabase.rpc("release_coupon", { p_coupon_id: couponId })
-    } catch {
-      // Best-effort coupon release on a give-up.
-    }
+  releaseCoupon: async () => {
+    // Legacy per-counter release removed. The central expiry sweep releases
+    // order-linked reservations and capacity exactly once.
   },
   audit: async (action, paymentId, details) => {
     await supabase.from("payment_audit_log").insert({
@@ -418,6 +418,81 @@ Deno.serve(async (req) => {
 
   try {
     let totalActions = 0
+
+    // Expire abandoned local checkout reservations (coupon + capacity) at
+    // their shared expiry timestamp. Provider orders remain recoverable.
+    const { data: expiredOrders, error: expireErr } = await supabase.rpc("expire_checkout_reservations", { p_limit: 500 })
+    if (expireErr) {
+      console.error("expire_checkout_reservations failed:", expireErr)
+      await recordAlert(supabase, {
+        severity: "warning",
+        category: "payment",
+        title: "Checkout reservation expiry sweep failed",
+        details: { error: expireErr.message },
+      })
+    } else if (expiredOrders?.expired) {
+      totalActions += Number(expiredOrders.expired)
+    }
+
+    // --- Step 1a: Recover order-creation timeouts by receipt ---
+    const { data: uncertainOrders, error: uncertainErr } = await supabase
+      .from("payment_orders")
+      .select("id, payment_id, receipt, created_at")
+      .eq("provider_status", "uncertain")
+      .order("created_at", { ascending: true })
+      .limit(50)
+    if (uncertainErr) {
+      console.error("uncertain order recovery query failed:", uncertainErr)
+    } else {
+      for (const row of uncertainOrders ?? []) {
+        try {
+          const result = await razorpayGet(`orders?receipt=${encodeURIComponent(row.receipt)}&count=10`)
+          const found = (Array.isArray(result?.items) ? result.items : []).find((o: any) => o?.receipt === row.receipt)
+          if (found?.id) {
+            await supabase.rpc("attach_payment_order_id", { p_order_id: row.id, p_razorpay_order_id: found.id })
+            totalActions++
+          } else if (Date.now() - new Date(row.created_at).getTime() > 2 * 60 * 1000) {
+            await supabase.rpc("fail_payment_order", { p_order_id: row.id, p_reason: "recovery_not_found" })
+            totalActions++
+          }
+        } catch (recoveryErr) {
+          console.error(`Uncertain order recovery failed for ${row.id}:`, recoveryErr)
+        }
+      }
+    }
+
+    // --- Step 1b: Retry capture-only refund obligations (extra captures) ---
+    const { data: captureRefundRows, error: captureRefundErr } = await supabase
+      .from("payment_refund_history")
+      .select("id, payment_id, payment_order_id, refund_amount, refund_reason, refund_status, refund_attempt_count, refund_claim_at, payment_orders!inner(razorpay_payment_id)")
+      .eq("source", "extra_capture")
+      .in("refund_status", ["failed", "requested", "pending", "queued"])
+      .order("updated_at", { ascending: true })
+      .limit(25)
+    if (captureRefundErr) {
+      console.error("capture refund retry query failed:", captureRefundErr)
+    } else {
+      for (const row of captureRefundRows ?? []) {
+        const claimAt = row.refund_claim_at ? new Date(row.refund_claim_at).getTime() : 0
+        if (["requested", "pending", "queued"].includes(String(row.refund_status)) && claimAt > Date.now() - 15 * 60 * 1000) {
+          continue
+        }
+        const po: any = Array.isArray(row.payment_orders) ? row.payment_orders[0] : row.payment_orders
+        if (!row.payment_order_id || !po?.razorpay_payment_id) continue
+        try {
+          const result = await refundExtraCapture(supabase, {
+            paymentId: row.payment_id,
+            paymentOrderId: row.payment_order_id,
+            razorpayPaymentId: po.razorpay_payment_id,
+            amount: Number(row.refund_amount ?? 0),
+            reason: String(row.refund_reason ?? "duplicate_capture"),
+          })
+          if (result.ok) totalActions++
+        } catch (extraErr) {
+          console.error(`Capture refund retry failed for obligation ${row.id}:`, extraErr)
+        }
+      }
+    }
 
     // --- Step 1: Resolve pending payments (>2 minutes old) against Razorpay ---
     // G-01: ask Razorpay first, always. A payment is given up on only when the

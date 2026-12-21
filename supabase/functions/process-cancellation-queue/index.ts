@@ -135,7 +135,7 @@ Deno.serve(async (req) => {
 
           const { data: payment, error: pErr } = await supabase
             .from("payments")
-            .select("id, amount, razorpay_payment_id, razorpay_order_id, razorpay_refund_id, registration_id, status, platform_fee, organizer_share, refund_claim_state, refund_status, refund_amount_due")
+            .select("id, amount, customer_ticket_amount, razorpay_payment_id, razorpay_order_id, razorpay_refund_id, registration_id, status, platform_fee, organizer_share, refund_claim_state, refund_status, refund_amount_due")
             .eq("id", task.payment_id)
             .single()
 
@@ -164,29 +164,54 @@ Deno.serve(async (req) => {
 
           // If payment is pending: check order capture status at Razorpay
           if (payment.status === "pending" && payment.razorpay_order_id) {
-            const order = await razorpayGet(`orders/${payment.razorpay_order_id}`).catch(() => null)
+            let order: any
+            try {
+              order = await razorpayGet(`orders/${payment.razorpay_order_id}`)
+            } catch {
+              await supabase.from("refund_task_queue").update({
+                status: "pending",
+                next_attempt_at: new Date(Date.now() + 30_000).toISOString(),
+                error_message: "Provider unavailable while checking unpaid order; retry scheduled",
+                updated_at: new Date().toISOString(),
+              }).eq("id", task.id)
+              continue
+            }
             if (order && order.status === "paid" && (order.amount_paid || 0) > 0) {
               const payBody = await razorpayGet(`orders/${payment.razorpay_order_id}/payments`).catch(() => null)
               const captured = payBody?.items?.find((p: any) => p.status === "captured")
               if (captured) {
                 await supabase.from("payments").update({ razorpay_payment_id: captured.id }).eq("id", payment.id)
-                const { data: confirmRes, error: confirmErr } = await supabase.rpc("confirm_payment", {
+                const { data: confirmRes, error: confirmErr } = await supabase.rpc("confirm_payment_order", {
                   p_payment_id: payment.id,
+                  p_razorpay_order_id: payment.razorpay_order_id,
                   p_expected_amount: captured.amount,
                   p_expected_currency: captured.currency || "INR",
+                  p_razorpay_payment_id: captured.id,
                 })
                 if (confirmErr) throw confirmErr
-                // A mismatched capture must never be silently confirmed + refunded.
+                // A mismatched/invalid capture must never be silently confirmed.
                 if (confirmRes?.error) throw new Error(confirmRes.error)
-                payment.status = "success"
-                payment.razorpay_payment_id = captured.id
+                if (confirmRes?.action === "confirmed") {
+                  payment.status = "success"
+                  payment.razorpay_payment_id = captured.id
+                } else {
+                  // Event is cancelled, so confirmation is refused and the
+                  // full captured amount (including fee/GST) is refunded.
+                  payment.status = "failed"
+                  payment.razorpay_payment_id = captured.id
+                  payment.refund_amount_due = Number(captured.amount ?? payment.amount)
+                  payment.organizer_share = null
+                }
               }
             } else {
-              // Unpaid pending order: close out
-              await supabase.from("payments").update({
-                status: "failed",
-                failure_reason: "event_cancelled",
-              }).eq("id", payment.id)
+              // Unpaid pending order: close the local order(s) and release
+              // coupon + capacity reservations atomically.
+              const { data: closed, error: closeErr } = await supabase.rpc("close_unpaid_payment_orders", {
+                p_registration_id: payment.registration_id,
+                p_reason: "event_cancelled",
+              })
+              if (closeErr) throw closeErr
+              if (closed?.error) throw new Error(closed.error)
 
               await cancelTicket(task, "unpaid_pending")
 
@@ -199,6 +224,23 @@ Deno.serve(async (req) => {
               totalCompleted++
               continue
             }
+          } else if (payment.status === "pending") {
+            // No provider order exists for this attempt. Close local orders and
+            // release coupon/capacity reservations.
+            const { data: closed, error: closeErr } = await supabase.rpc("close_unpaid_payment_orders", {
+              p_registration_id: payment.registration_id,
+              p_reason: "event_cancelled",
+            })
+            if (closeErr) throw closeErr
+            if (closed?.error) throw new Error(closed.error)
+            await cancelTicket(task, "unpaid_pending")
+            await supabase.from("refund_task_queue").update({
+              status: "completed",
+              error_message: "Unpaid checkout closed on event cancellation",
+              updated_at: new Date().toISOString(),
+            }).eq("id", task.id)
+            totalCompleted++
+            continue
           }
 
           // Issue refund via attemptRefund (ticket price only — fee kept for

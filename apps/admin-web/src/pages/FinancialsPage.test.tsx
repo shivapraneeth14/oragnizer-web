@@ -33,7 +33,8 @@ describe("FinancialsPage (Admin Financial Observability & Control)", () => {
     // Check KPI cards render
     await waitFor(() => {
       expect(screen.getByText("Total Collected (incl. fee)")).toBeInTheDocument()
-      expect(screen.getByText("Platform Fees (6%)")).toBeInTheDocument()
+      expect(screen.getByText("Platform Fee Net")).toBeInTheDocument()
+      expect(screen.getByText("Platform Net Revenue")).toBeInTheDocument()
       expect(screen.getByText("Payouts Settled")).toBeInTheDocument()
     })
   })

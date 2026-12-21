@@ -40,6 +40,22 @@ export interface FinancialTransaction {
   reserved_amount?: number | null
   /** Set when this payout replaced an earlier disputed payout. */
   replaces_payout_id?: string | null
+  base_ticket_amount?: number | null
+  discount_amount?: number | null
+  customer_ticket_amount?: number | null
+  platform_fee_net?: number | null
+  platform_fee_gst?: number | null
+  platform_fee_total?: number | null
+  platform_coupon_cost?: number | null
+  platform_net_revenue?: number | null
+  coupon_code_snapshot?: string | null
+  coupon_funding_source?: string | null
+  refund_amount?: number | null
+  fee_kept?: number | null
+  organizer_clawed?: number | null
+  platform_coupon_cost_reversed?: number | null
+  refund_source?: string | null
+  refund_status_detail?: string | null
 }
 
 export function formatCurrency(paise: number | null | undefined): string {
@@ -326,24 +342,80 @@ export default function TransactionDetailDrawer({ transaction, onClose, onAction
                 Financial Accounting Split
               </h3>
               <dl className="space-y-2 text-xs">
-                <div className="flex justify-between py-1 border-b border-neutral-100">
-                  <dt className="text-neutral-500">Gross Ticket Amount</dt>
-                  <dd className="font-semibold text-neutral-900">
-                    {formatCurrency(transaction.gross_amount)}
-                  </dd>
-                </div>
-                <div className="flex justify-between py-1 border-b border-neutral-100">
-                  <dt className="text-neutral-500">chigzo Platform Fee (6%)</dt>
-                  <dd className="font-semibold text-neutral-900">
-                    {formatCurrency(transaction.platform_fee)}
-                  </dd>
-                </div>
-                <div className="flex justify-between py-1 border-b border-neutral-100">
-                  <dt className="text-neutral-500">Organizer Credit / Share</dt>
-                  <dd className="font-bold text-cluvo-primary">
-                    {formatCurrency(transaction.organizer_share)}
-                  </dd>
-                </div>
+                {transaction.transaction_type === "ticket_sale" ? (
+                  <>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Original ticket price</dt>
+                      <dd className="font-semibold text-neutral-900">{formatCurrency(transaction.base_ticket_amount ?? transaction.gross_amount)}</dd>
+                    </div>
+                    {(transaction.discount_amount ?? 0) > 0 && (
+                      <div className="flex justify-between py-1 border-b border-neutral-100">
+                        <dt className="text-neutral-500">Coupon discount{transaction.coupon_code_snapshot ? ` (${transaction.coupon_code_snapshot})` : ""}</dt>
+                        <dd className="font-semibold text-emerald-700">− {formatCurrency(transaction.discount_amount)}</dd>
+                      </div>
+                    )}
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Customer ticket amount</dt>
+                      <dd className="font-semibold text-neutral-900">{formatCurrency(transaction.customer_ticket_amount ?? transaction.gross_amount)}</dd>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Platform fee net</dt>
+                      <dd className="font-semibold text-neutral-900">{formatCurrency(transaction.platform_fee_net ?? transaction.platform_fee)}</dd>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">GST on platform fee</dt>
+                      <dd className="font-semibold text-neutral-900">{formatCurrency(transaction.platform_fee_gst ?? 0)}</dd>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Organizer share credited</dt>
+                      <dd className="font-bold text-cluvo-primary">{formatCurrency(transaction.organizer_share)}</dd>
+                    </div>
+                    {(transaction.platform_coupon_cost ?? 0) > 0 && (
+                      <>
+                        <div className="flex justify-between py-1 border-b border-neutral-100">
+                          <dt className="text-neutral-500">Platform promo cost</dt>
+                          <dd className="font-semibold text-amber-700">{formatCurrency(transaction.platform_coupon_cost)}</dd>
+                        </div>
+                        <div className="flex justify-between py-1 border-b border-neutral-100">
+                          <dt className="text-neutral-500">Platform net revenue</dt>
+                          <dd className={`font-bold ${(transaction.platform_net_revenue ?? 0) < 0 ? "text-rose-700" : "text-emerald-700"}`}>{formatCurrency(transaction.platform_net_revenue ?? 0)}</dd>
+                        </div>
+                      </>
+                    )}
+                  </>
+                ) : transaction.transaction_type === "refund" ? (
+                  <>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Customer refund</dt>
+                      <dd className="font-semibold text-neutral-900">{formatCurrency(transaction.refund_amount ?? transaction.money_out)}</dd>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Platform fee kept</dt>
+                      <dd className="font-semibold text-neutral-900">{formatCurrency(transaction.fee_kept ?? 0)}</dd>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Organizer share clawed back</dt>
+                      <dd className="font-bold text-cluvo-primary">{formatCurrency(transaction.organizer_clawed ?? 0)}</dd>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Platform promo cost reversed</dt>
+                      <dd className="font-semibold text-emerald-700">{formatCurrency(transaction.platform_coupon_cost_reversed ?? 0)}</dd>
+                    </div>
+                    {transaction.refund_source === "extra_capture" && (
+                      <div className="flex justify-between py-1 border-b border-neutral-100">
+                        <dt className="text-neutral-500">Refund source</dt>
+                        <dd className="font-semibold text-amber-700">Additional capture</dd>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <dt className="text-neutral-500">Gross amount</dt>
+                      <dd className="font-semibold text-neutral-900">{formatCurrency(transaction.gross_amount)}</dd>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between py-1">
                   <dt className="text-neutral-500">Payment Gateway / Channel</dt>
                   <dd className="font-medium uppercase text-neutral-800">
@@ -423,8 +495,12 @@ export default function TransactionDetailDrawer({ transaction, onClose, onAction
                 </p>
                 <div className="pt-2 text-[11px] text-rose-700 space-y-1">
                   <p>• Razorpay Refund ID: <span className="font-mono">{transaction.reference_id}</span></p>
-                  <p>• Organizer wallet reduced by: <span className="font-semibold">{formatCurrency(transaction.money_out)}</span></p>
-                  <p>• Platform fee retained: <span className="font-semibold">{formatCurrency(transaction.platform_fee)}</span></p>
+                  <p>• Customer refunded: <span className="font-semibold">{formatCurrency(transaction.refund_amount ?? transaction.money_out)}</span></p>
+                  <p>• Organizer clawback: <span className="font-semibold">{formatCurrency(transaction.organizer_clawed ?? 0)}</span></p>
+                  <p>• Platform fee retained: <span className="font-semibold">{formatCurrency(transaction.fee_kept ?? 0)}</span></p>
+                  {(transaction.platform_coupon_cost_reversed ?? 0) > 0 && (
+                    <p>• Platform promo reversed: <span className="font-semibold">{formatCurrency(transaction.platform_coupon_cost_reversed)}</span></p>
+                  )}
                 </div>
               </div>
             )}

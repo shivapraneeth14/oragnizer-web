@@ -80,6 +80,21 @@ Deno.serve(async (req) => {
       .maybeSingle()
 
     if (payment && (payment.status === "pending" || payment.status === "created")) {
+      const { data: activeOrder } = await supabase
+        .from("payment_orders")
+        .select("id, expires_at")
+        .eq("payment_id", payment.id)
+        .in("local_status", ["creating", "active", "provider_uncertain"])
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (activeOrder && new Date(activeOrder.expires_at).getTime() > Date.now()) {
+        return new Response(JSON.stringify({
+          success: true, cleaned: false, reason: "reservation_active",
+          expires_at: activeOrder.expires_at,
+        }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
+      }
+
       // Path C: the customer may have paid even though the app lost the
       // success callback. Razorpay is the source of truth - if the order is
       // paid with a captured payment, CONFIRM instead of cancelling.
@@ -103,10 +118,12 @@ Deno.serve(async (req) => {
             if (updateErr) throw updateErr
 
             const { data: confirmResult, error: confirmErr } = await supabase
-              .rpc("confirm_payment", {
+              .rpc("confirm_payment_order", {
                 p_payment_id: payment.id,
+                p_razorpay_order_id: payment.razorpay_order_id,
                 p_expected_amount: captured.amount,
                 p_expected_currency: captured.currency || "INR",
+                p_razorpay_payment_id: captured.id,
               })
 
             if (!confirmErr && confirmResult?.action === "confirmed") {
@@ -146,9 +163,9 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({ error: "Failed to clean up booking. Try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
       }
 
-      if (payment.coupon_id) {
-        await supabase.rpc("release_coupon", { p_coupon_id: payment.coupon_id })
-      }
+      // Release any expired order-linked coupon reservation and capacity hold
+      // through the single central expiry transaction.
+      await supabase.rpc("expire_checkout_reservations", { p_limit: 100 })
     }
 
     const { error: regErr } = await supabase

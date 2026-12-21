@@ -6,6 +6,7 @@ import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-
 import { attemptRefund, settleRefund, markRefundFailed } from "../_shared/refunds.ts"
 import { refundSyncRowTrustworthy } from "../_shared/payments.ts"
 import { logError } from "../_shared/logger.ts"
+import { refundExtraCapture } from "../_shared/extra-capture-refund.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -90,6 +91,30 @@ async function processRefund(paymentId: string, amount: number, reason: string =
 // of a guessed "requested").
 async function syncRefundState(entity: any, _eventType: string): Promise<void> {
   if (!entity?.id) return
+
+  const mappedStatus = REFUND_STATUS_MAP[entity.status]
+  if (!mappedStatus) return
+
+  // Capture-only refund obligations (duplicate / mismatch captures) never
+  // touch the booking payment row or wallet. Sync them through their own RPC.
+  const { data: extraObligation } = await supabase
+    .from("payment_refund_history")
+    .select("id, payment_id, refund_reason")
+    .eq("razorpay_refund_id", entity.id)
+    .eq("source", "extra_capture")
+    .maybeSingle()
+  if (extraObligation) {
+    const { data: syncResult, error: syncErr } = await supabase.rpc("complete_capture_refund", {
+      p_obligation_id: extraObligation.id,
+      p_success: mappedStatus !== "failed",
+      p_refund_id: entity.id,
+      p_status: mappedStatus,
+      p_amount: Number(entity.amount ?? 0),
+    })
+    if (syncErr) throw syncErr
+    if (syncResult?.error) throw new Error(syncResult.error)
+    return
+  }
 
   const paymentColumns = "id, refund_attempt_count, refund_claim_state, refund_status, status, razorpay_refund_id"
 
@@ -286,57 +311,145 @@ Deno.serve(async (req) => {
       return new Response("Payment not in captured state or already refunded", { status: 200 })
     }
 
-    // Find payments row by razorpay_order_id
-    const { data: paymentRow } = await supabase
-      .from("payments")
-      .select("id, status, amount, currency")
+    // Prefer the immutable checkout-order record. This also finds captures on
+    // superseded/locally-expired orders, which must be revalidated or refunded.
+    const { data: orderRow } = await supabase
+      .from("payment_orders")
+      .select("id, payment_id, amount, currency, local_status, expires_at, coupon_id")
       .eq("razorpay_order_id", payment.order_id)
       .maybeSingle()
+
+    let paymentRow: any = null
+    if (orderRow?.payment_id) {
+      const { data } = await supabase
+        .from("payments")
+        .select("id, status, amount, currency, razorpay_payment_id, razorpay_order_id")
+        .eq("id", orderRow.payment_id)
+        .maybeSingle()
+      paymentRow = data
+    } else {
+      const { data } = await supabase
+        .from("payments")
+        .select("id, status, amount, currency, razorpay_payment_id, razorpay_order_id")
+        .eq("razorpay_order_id", payment.order_id)
+        .maybeSingle()
+      paymentRow = data
+    }
 
     if (!paymentRow) {
       return new Response("Order not found", { status: 404 })
     }
 
-    // Idempotency — already processed (confirmed, or auto-refunded)
+    // Extra capture after another capture already fulfilled the booking:
+    // full refund of this actual captured amount, valid booking untouched.
     if (paymentRow.status === "success" || paymentRow.status === "refunded") {
-      return new Response("Already processed", { status: 200 })
+      if (paymentRow.razorpay_payment_id === payment.id) {
+        return new Response("Already processed", { status: 200 })
+      }
+      if (orderRow?.id) {
+        await supabase.from("payment_orders").update({
+          razorpay_payment_id: payment.id,
+          captured_amount: Number(payment.amount ?? 0),
+          captured_currency: payment.currency || "INR",
+          provider_status: "captured",
+          local_status: "duplicate_capture",
+          updated_at: new Date().toISOString(),
+        }).eq("id", orderRow.id)
+      }
+      await refundExtraCapture(supabase, {
+        paymentId: paymentRow.id,
+        paymentOrderId: orderRow?.id ?? null,
+        razorpayPaymentId: payment.id,
+        amount: Number(payment.amount ?? 0),
+        reason: "duplicate_capture",
+      })
+      return new Response("Duplicate capture refund processed", { status: 200 })
     }
 
-    // Amount and currency security assertions (PAY-SEC-004)
-    if (payment.amount !== paymentRow.amount || (payment.currency && payment.currency !== (paymentRow.currency || "INR"))) {
+    const expectedAmount = Number(orderRow?.amount ?? paymentRow.amount)
+    const expectedCurrency = String(orderRow?.currency ?? paymentRow.currency ?? "INR")
+    if (Number(payment.amount) !== expectedAmount || (payment.currency && payment.currency !== expectedCurrency)) {
       await supabase.from("admin_alerts").insert({
         severity: "critical",
-        alert_key: `webhook_amount_mismatch_${paymentRow.id}`,
-        message: `Webhook amount/currency mismatch for order ${payment.order_id}: expected ₹${paymentRow.amount/100} ${paymentRow.currency || "INR"}, got ₹${payment.amount/100} ${payment.currency}`
+        alert_key: `webhook_amount_mismatch_${paymentRow.id}_${payment.id}`,
+        message: `Captured amount/currency mismatch for order ${payment.order_id}: expected ₹${expectedAmount/100} ${expectedCurrency}, got ₹${Number(payment.amount ?? 0)/100} ${payment.currency || "unknown"}. The actual captured amount will be refunded.`
       })
-      return new Response("Payment amount/currency mismatch", { status: 400 })
+      if (orderRow?.id) {
+        await supabase.from("payment_orders").update({
+          razorpay_payment_id: payment.id,
+          captured_amount: Number(payment.amount ?? 0),
+          captured_currency: payment.currency || "INR",
+          provider_status: "captured",
+          updated_at: new Date().toISOString(),
+        }).eq("id", orderRow.id)
+        await supabase.rpc("fail_payment_order", { p_order_id: orderRow.id, p_reason: "capture_amount_mismatch" })
+      }
+      await refundExtraCapture(supabase, {
+        paymentId: paymentRow.id,
+        paymentOrderId: orderRow?.id ?? null,
+        razorpayPaymentId: payment.id,
+        amount: Number(payment.amount ?? 0),
+        reason: "capture_amount_mismatch",
+      })
+      return new Response("Capture mismatch refund processed", { status: 200 })
     }
 
-    // Run atomic deduplication + confirmation RPC (PAY-REL-002)
+    if (!orderRow) {
+      // Legacy order not present in payment_orders history.
+      const { data: confirmResult, error: confirmErr } = await supabase
+        .rpc("confirm_payment_from_webhook", {
+          p_payment_id: paymentRow.id,
+          p_webhook_id: razorpayEventId,
+          p_razorpay_payment_id: payment.id,
+          p_expected_amount: payment.amount,
+          p_expected_currency: payment.currency || "INR",
+        })
+      if (confirmErr) throw confirmErr
+      if (confirmResult?.action === "refund_required") {
+        await processRefund(paymentRow.id, payment.amount, confirmResult?.reason || "payment_not_fulfillable")
+      }
+      return new Response("OK", { status: 200 })
+    }
+
+    // Atomic webhook dedup in the same DB as the confirmation transition.
+    const { data: dedupResult, error: dedupErr } = await supabase.rpc("try_process_webhook", {
+      p_webhook_id: razorpayEventId,
+      p_provider: "razorpay",
+      p_event_type: eventType,
+    })
+    if (dedupErr) throw dedupErr
+    if (dedupResult === false) return new Response("Already processed", { status: 200 })
+
     const { data: confirmResult, error: confirmErr } = await supabase
-      .rpc("confirm_payment_from_webhook", {
+      .rpc("confirm_payment_order", {
         p_payment_id: paymentRow.id,
-        p_webhook_id: razorpayEventId,
-        p_razorpay_payment_id: payment.id,
+        p_razorpay_order_id: payment.order_id,
         p_expected_amount: payment.amount,
         p_expected_currency: payment.currency || "INR",
+        p_razorpay_payment_id: payment.id,
       })
-
     if (confirmErr) throw confirmErr
 
-    if (confirmResult?.action === "skipped") {
-      return new Response("Already processed", { status: 200 })
-    }
+    if (confirmResult?.action === "skipped") return new Response("Already processed", { status: 200 })
 
     if (confirmResult?.action === "refund_required") {
       const reason = confirmResult?.reason || "capacity_full"
-      try {
-        await processRefund(paymentRow.id, payment.amount, reason)
-        return new Response("Refund issued", { status: 200 })
-      } catch (refundErr) {
-        logError("verify-payment-webhook refund", refundErr)
-        return new Response("Refund failed, manual intervention required", { status: 200 })
+      if (reason === "duplicate_capture") {
+        await refundExtraCapture(supabase, {
+          paymentId: paymentRow.id,
+          paymentOrderId: orderRow.id,
+          razorpayPaymentId: payment.id,
+          amount: Number(payment.amount ?? 0),
+          reason,
+        })
+      } else {
+        try {
+          await processRefund(paymentRow.id, payment.amount, reason)
+        } catch (refundErr) {
+          logError("verify-payment-webhook refund", refundErr)
+        }
       }
+      return new Response("Refund issued", { status: 200 })
     }
 
     if (confirmResult?.error) {

@@ -83,10 +83,13 @@ async function scrubUserFreeText(userId: string, email: string | null): Promise<
   }
 
   // payment_audit_log: scrub user UUIDs and raw Cashfree responses.
-  const { data: auditRows, error: auditRowsErr } = await supabase
+  const auditRowsResult = await supabase
     .from("payment_audit_log")
     .select("id, details")
+  const auditRows = auditRowsResult.data
+  const auditRowsErr = auditRowsResult.error
   if (auditRowsErr) throw auditRowsErr
+  const auditScrubUpdates: Array<{ id: string; details: Record<string, unknown> }> = []
   for (const row of auditRows ?? []) {
     const d = row.details as Record<string, unknown> | null
     if (!d) continue
@@ -101,12 +104,14 @@ async function scrubUserFreeText(userId: string, email: string | null): Promise<
         .replace(/"ifsc[^"]*":\s*"[^"]*"/g, '"ifsc":"[redacted]"')
         .replace(/"email[^"]*":\s*"[^"]*"/g, '"email":"[redacted]"')
     )
-    const { error: auditUpdateErr } = await supabase
-      .from("payment_audit_log")
-      .update({ details: scrubbedDetails })
-      .eq("id", row.id)
-    if (auditUpdateErr) throw auditUpdateErr
+    auditScrubUpdates.push({ id: row.id, details: scrubbedDetails })
     scrubbed = true
+  }
+  if (auditScrubUpdates.length > 0) {
+    const { error: auditScrubErr } = await supabase.rpc("scrub_payment_audit_details", {
+      p_updates: auditScrubUpdates,
+    })
+    if (auditScrubErr) throw auditScrubErr
   }
 
   // consent_log: contains email; CASCADE-deleted with the account, but we
@@ -296,8 +301,8 @@ Deno.serve(async (req) => {
         try { await supabase.rpc("set_config", { setting: "app.allow_cancelled_event_cleanup", value: "true" }) } catch {}
 
         // Resolve community subscriptions
-        await supabase.from("community_subscriptions").delete().eq("community_id", communityId).catch(() => {})
-        await supabase.from("community_subscriptions").update({ status: "cancelled" }).eq("community_id", communityId).catch(() => {})
+        try { await supabase.from("community_subscriptions").delete().eq("community_id", communityId) } catch {}
+        try { await supabase.from("community_subscriptions").update({ status: "cancelled" }).eq("community_id", communityId) } catch {}
 
         // Anonymize sensitive beneficiary details FIRST (mandatory)
         try {
@@ -325,8 +330,8 @@ Deno.serve(async (req) => {
         }
 
         // Delete personal associations (members). Keep registrations/events for financial integrity
-        await supabase.from("community_members").delete().eq("community_id", communityId).catch(() => {})
-        await supabase.from("join_requests").delete().eq("community_id", communityId).catch(() => {})
+        try { await supabase.from("community_members").delete().eq("community_id", communityId) } catch {}
+        try { await supabase.from("join_requests").delete().eq("community_id", communityId) } catch {}
 
         // Close community - preserve row for referential integrity
         const { error: closeErr } = await supabase
@@ -351,7 +356,7 @@ Deno.serve(async (req) => {
         communitiesPurged++
       } catch (e) {
         logError(`close-community ${communityId}`, e)
-        await supabase.from("communities").update({ deletion_purging_at: null }).eq("id", communityId).catch(() => {})
+        try { await supabase.from("communities").update({ deletion_purging_at: null }).eq("id", communityId) } catch {}
         communitiesSkipped.push({ communityId, reason: "error" })
       }
     }
