@@ -153,15 +153,23 @@ async function safetyRecheck(userId: string): Promise<{ safe: boolean; reason?: 
     .gt("events.start_date", new Date().toISOString())
   if (upcoming && upcoming.length > 0) return { safe: false, reason: "upcoming_registrations" }
 
-  const { data: pending } = await supabase
-    .from("payments").select("id")
-    .eq("user_id", userId).eq("status", "pending")
+  // payments has no user_id column — reach it through registrations, matching
+  // delete-account's guards. An ignored PostgREST error here used to let a
+  // user with money in flight pass the final purge re-check.
+  const { data: pending, error: pendingErr } = await supabase
+    .from("payments")
+    .select("id, registrations!inner(user_id)")
+    .eq("registrations.user_id", userId)
+    .eq("status", "pending")
+  if (pendingErr) return { safe: false, reason: "pending_payment_check_failed" }
   if (pending && pending.length > 0) return { safe: false, reason: "pending_payment" }
 
-  const { data: refunds } = await supabase
-    .from("payments").select("id")
-    .eq("user_id", userId)
+  const { data: refunds, error: refundsErr } = await supabase
+    .from("payments")
+    .select("id, registrations!inner(user_id)")
+    .eq("registrations.user_id", userId)
     .or("refund_claim_state.eq.claimed,refund_status.in.(requested,pending,queued)")
+  if (refundsErr) return { safe: false, reason: "refund_check_failed" }
   if (refunds && refunds.length > 0) return { safe: false, reason: "refund_in_flight" }
 
   const { data: team } = await supabase
@@ -393,19 +401,10 @@ Deno.serve(async (req) => {
       // 5. Scrub free-text and JSONB that reference the user.
       await scrubUserFreeText(userId, email)
 
-      // 5b. Detach financial data from the user (retain for accounting/compliance)
-      try {
-        await supabase.from("payments").update({ user_id: null }).eq("user_id", userId)
-      } catch (e) { logError("purge-detach-payments", e) }
-      try {
-        await supabase.from("payout_items").update({ user_id: null } as any).eq("user_id", userId)
-      } catch (e) { /* ignore if column doesn't exist */ }
-      try {
-        await supabase.from("wallet_transactions").update({ user_id: null } as any).eq("user_id", userId)
-      } catch (e) { /* ignore if column doesn't exist */ }
-      try {
-        await supabase.from("beneficiaries").update({ user_id: null } as any).eq("user_id", userId)
-      } catch (e) { /* ignore if column doesn't exist */ }
+      // 5b. Financial PII detachment happens inside delete_user_auth_cascade
+      // (detach_user_financial_links) under the controlled immutable-ledger
+      // path. The old direct updates targeted payments/payout_items columns
+      // that do not exist here and silently failed.
 
       // 6. Delete owned content NOT covered by the delete_user_auth_cascade RPC.
       //    - consent_log (has email column, no FK to auth.users)

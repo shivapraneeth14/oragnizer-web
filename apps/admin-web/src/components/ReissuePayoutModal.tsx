@@ -57,7 +57,10 @@ export default function ReissuePayoutModal({ isOpen, transaction, onClose, onSuc
       setError("A valid new UTR / bank reference is required.")
       return
     }
-    if (transaction.reference_id && cleanUtr === transaction.reference_id.trim()) {
+    if (
+      transaction.reference_id &&
+      cleanUtr.toUpperCase() === transaction.reference_id.trim().toUpperCase()
+    ) {
       setError("The new UTR must be different from the disputed payout's original UTR.")
       return
     }
