@@ -54,7 +54,7 @@ const COPY: Record<
   reconfirm: {
     title: "Ask Organizer to Re-confirm",
     subtitle:
-      "Re-send the confirmation request to the organizer. This keeps the same payout row and the same UTR and moves it back to pending confirmation.",
+      "Re-send confirmation for the same transfer. Keeps the same payout row and same UTR and does not create a new payout.",
     notesLabel: "Investigation Notes (min 10 chars)",
     placeholder:
       "Detail the banking investigation and what you communicated to the organizer...",
@@ -64,7 +64,7 @@ const COPY: Record<
   force_received: {
     title: "Force Mark Received",
     subtitle:
-      "Only use this after verifying the transfer in the bank statement. This marks the payout settled and debits the organizer's wallet exactly once.",
+      "Only use this after verifying the transfer in the bank statement. Marks this same payout/UTR settled and debits the organizer's wallet exactly once.",
     notesLabel: "Verification Evidence (min 10 chars)",
     placeholder:
       "Detail the bank statement reference, date, and how the payment was verified...",

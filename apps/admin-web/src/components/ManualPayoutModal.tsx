@@ -674,6 +674,9 @@ export default function ManualPayoutModal({
                       />
                     </div>
                   </div>
+                  <p className="text-[11px] text-neutral-500">
+                    Each UTR / bank reference can be used for only one payout across the platform.
+                  </p>
                 </div>
               )}
 

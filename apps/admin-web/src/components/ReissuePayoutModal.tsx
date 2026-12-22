@@ -73,7 +73,7 @@ export default function ReissuePayoutModal({ isOpen, transaction, onClose, onSuc
     try {
       const { data, error: rpcError } = await supabase.rpc("admin_reissue_disputed_payout", {
         p_payout_id: transaction.transaction_id,
-        p_utr: cleanUtr,
+        p_utr: cleanUtr.toUpperCase(),
         p_payment_method: paymentMethod,
         p_admin_notes: cleanNotes,
       })
@@ -159,6 +159,11 @@ export default function ReissuePayoutModal({ isOpen, transaction, onClose, onSuc
             <p className="pt-1.5 border-t border-neutral-200 text-[11px] text-neutral-500">
               The amount cannot be edited — a reissue always pays the disputed amount. The organizer's
               wallet is not debited until they confirm the new transfer.
+            </p>
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900">
+              Only use a new UTR from a new bank transfer. If the original transfer already reached the
+              organizer, go back and choose <strong>Ask Organizer to Re-confirm</strong> or{" "}
+              <strong>Force Mark Received</strong> instead. Each UTR can be used for only one payout.
             </p>
           </div>
 
