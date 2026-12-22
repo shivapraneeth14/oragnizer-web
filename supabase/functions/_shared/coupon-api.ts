@@ -128,10 +128,10 @@ export async function handleCouponManagement(
           ? supabase.from("coupon_redemptions").select("coupon_id, status, user_id").in("coupon_id", couponIds)
           : Promise.resolve({ data: [], error: null }),
         couponIds.length
-          ? supabase.from("payment_sales").select("payment_id, coupon_id, platform_coupon_cost").in("coupon_id", couponIds)
+          ? supabase.from("payment_sales").select("id, payment_id, coupon_id, platform_coupon_cost").in("coupon_id", couponIds)
           : Promise.resolve({ data: [], error: null }),
         couponIds.length
-          ? supabase.from("payment_refund_history").select("payment_id, platform_coupon_cost_reversed, refund_status").not("platform_coupon_cost_reversed", "eq", 0)
+          ? supabase.from("payment_refund_history").select("id, sale_id, payment_id, platform_coupon_cost_reversed, refund_status, created_at").not("platform_coupon_cost_reversed", "eq", 0)
           : Promise.resolve({ data: [], error: null }),
       ])
       if (scopeErr) throw scopeErr
@@ -153,14 +153,33 @@ export async function handleCouponManagement(
       }
       const promoByCoupon = new Map<string, { promo_cost: number; promo_reversed: number }>()
       const couponByPayment = new Map<string, string>()
+      const couponBySale = new Map<string, string>()
       for (const sale of sales ?? []) {
         if (sale.payment_id && sale.coupon_id) couponByPayment.set(String(sale.payment_id), String(sale.coupon_id))
+        if (sale.id && sale.coupon_id) couponBySale.set(String(sale.id), String(sale.coupon_id))
         const p = promoByCoupon.get(String(sale.coupon_id)) ?? { promo_cost: 0, promo_reversed: 0 }
         p.promo_cost += Number(sale.platform_coupon_cost ?? 0)
         promoByCoupon.set(String(sale.coupon_id), p)
       }
+      // Failed refund attempts can share a sale with a successful retry. Count
+      // the promo reversal once per effective sale/refund obligation and
+      // attribute it by immutable sale_id (not the reused payment row).
+      const bestRefundByKey = new Map<string, any>()
+      const refundRank = (status: string | null | undefined) =>
+        status === "processed" ? 0 : ["pending", "queued", "requested"].includes(String(status ?? "")) ? 1 : 2
       for (const refund of refunds ?? []) {
-        const couponId = refund.payment_id ? couponByPayment.get(String(refund.payment_id)) : null
+        const key = refund.sale_id ? `sale:${refund.sale_id}` : `refund:${refund.id ?? refund.created_at ?? ""}`
+        const existing = bestRefundByKey.get(key)
+        if (!existing || refundRank(refund.refund_status) < refundRank(existing.refund_status)) {
+          bestRefundByKey.set(key, refund)
+        }
+      }
+      for (const refund of bestRefundByKey.values()) {
+        const couponId = refund.sale_id
+          ? couponBySale.get(String(refund.sale_id))
+          : refund.payment_id
+            ? couponByPayment.get(String(refund.payment_id))
+            : null
         if (!couponId) continue
         const p = promoByCoupon.get(couponId) ?? { promo_cost: 0, promo_reversed: 0 }
         p.promo_reversed += Number(refund.platform_coupon_cost_reversed ?? 0)

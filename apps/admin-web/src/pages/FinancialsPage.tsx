@@ -653,7 +653,7 @@ export default function FinancialsPage() {
   const selectedEventSummary = useMemo(() => {
     if (!selectedEventItem) return null
     const matched = eventBreakdownList.find((b) => b.id === selectedEventItem.id)
-    if (matched && matched.gross > 0) return matched
+    if (matched) return matched
 
     const gross = kpis.grossRevenue
     const platformFee = kpis.platformFees
@@ -771,6 +771,13 @@ export default function FinancialsPage() {
       "Secondary Ref (Order ID)",
       "Total Collected (INR)",
       "Platform Fee 6% (INR)",
+      "Original Ticket Price (INR)",
+      "Coupon Discount (INR)",
+      "Customer Ticket (INR)",
+      "Coupon Code",
+      "Coupon Funding Source",
+      "Platform Promo Cost (INR)",
+      "Platform Net Revenue (INR)",
       "Money In (INR)",
       "Money Out (INR)",
       "Running Balance (INR)",
@@ -792,6 +799,13 @@ export default function FinancialsPage() {
       csvCell(tx.secondary_ref),
       (tx.gross_amount / 100).toFixed(2),
       (tx.platform_fee / 100).toFixed(2),
+      ((tx.base_ticket_amount ?? tx.gross_amount ?? 0) / 100).toFixed(2),
+      ((tx.discount_amount ?? 0) / 100).toFixed(2),
+      ((tx.customer_ticket_amount ?? tx.gross_amount ?? 0) / 100).toFixed(2),
+      csvCell(tx.coupon_code_snapshot),
+      csvCell(tx.coupon_funding_source),
+      ((tx.platform_coupon_cost ?? 0) / 100).toFixed(2),
+      ((tx.platform_net_revenue ?? tx.platform_fee ?? 0) / 100).toFixed(2),
       (tx.money_in / 100).toFixed(2),
       (tx.money_out / 100).toFixed(2),
       (tx.running_balance / 100).toFixed(2),

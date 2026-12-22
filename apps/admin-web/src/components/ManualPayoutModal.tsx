@@ -100,6 +100,7 @@ export default function ManualPayoutModal({
   const [adminNotes, setAdminNotes] = useState<string>("")
   const [submitting, setSubmitting] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
+  const [serverEventAvailable, setServerEventAvailable] = useState<{ eventId: string; amount: number } | null>(null)
 
   // Initialize or reset when modal opens
   useEffect(() => {
@@ -120,6 +121,7 @@ export default function ManualPayoutModal({
       setIssuingBank("")
       setAdminNotes("")
       setError(null)
+      setServerEventAvailable(null)
 
       if (initialScope === "specific_event" && initialEventId) {
         const evSummary = eventSummaries.find((s) => s.id === initialEventId)
@@ -148,6 +150,7 @@ export default function ManualPayoutModal({
   const handleScopeChange = (newScope: PayoutScope) => {
     setScope(newScope)
     setError(null)
+    setServerEventAvailable(null)
     if (newScope === "entire_wallet") {
       setRupees(community && community.wallet_balance > 0 ? (community.wallet_balance / 100).toFixed(2) : "")
     } else {
@@ -163,6 +166,7 @@ export default function ManualPayoutModal({
   const handleEventChange = (newEvId: string) => {
     setSelectedEventId(newEvId)
     setError(null)
+    setServerEventAvailable(null)
     const evSummary = eventSummaries.find((s) => s.id === newEvId)
     setRupees(
       evSummary && evSummary.remainingBalance > 0
@@ -175,7 +179,10 @@ export default function ManualPayoutModal({
 
   const parsedAmountPaise = Math.round((parseFloat(rupees) || 0) * 100)
   const isOverBalance = parsedAmountPaise > community.wallet_balance
-  const activeEventRemaining = activeEventSummary?.remainingBalance ?? 0
+  const activeEventRemaining =
+    serverEventAvailable && serverEventAvailable.eventId === selectedEventId
+      ? serverEventAvailable.amount
+      : activeEventSummary?.remainingBalance ?? 0
   const isEventScope = scope === "specific_event"
   const isEventBalanceUnavailable = isEventScope && (!selectedEventId || !activeEventSummary)
   const isEventBalanceZero = isEventScope && activeEventSummary != null && activeEventRemaining <= 0
@@ -266,6 +273,17 @@ export default function ManualPayoutModal({
       }
 
       if (!data || data.ok === false) {
+        if (
+          data?.error === "insufficient_event_payable_balance" &&
+          data?.event_available_payable != null &&
+          scope === "specific_event" &&
+          selectedEventId
+        ) {
+          setServerEventAvailable({
+            eventId: selectedEventId,
+            amount: Number(data.event_available_payable),
+          })
+        }
         throw new Error(data?.message || data?.error || "Failed to record manual payout.")
       }
 
@@ -424,10 +442,10 @@ export default function ManualPayoutModal({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setRupees((activeEventSummary.remainingBalance / 100).toFixed(2))}
+                        onClick={() => setRupees(activeEventRemaining > 0 ? (activeEventRemaining / 100).toFixed(2) : "")}
                         className="text-[11px] font-semibold text-cluvo-primary hover:underline"
                       >
-                        ⚡ Auto-fill Due (₹{(activeEventSummary.remainingBalance / 100).toFixed(2)})
+                        ⚡ Auto-fill Due (₹{(activeEventRemaining / 100).toFixed(2)})
                       </button>
                     </div>
 
@@ -468,7 +486,7 @@ export default function ManualPayoutModal({
                       <div>
                         <span className="text-neutral-400 block">Remaining Due</span>
                         <span className="font-bold text-cluvo-primary">
-                          {formatCurrency(activeEventSummary.remainingBalance)}
+                          {formatCurrency(activeEventRemaining)}
                         </span>
                       </div>
                     </div>

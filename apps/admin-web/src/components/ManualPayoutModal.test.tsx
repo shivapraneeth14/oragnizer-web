@@ -315,6 +315,42 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
     expect(mockOnSuccess).not.toHaveBeenCalled()
   })
 
+  it("refreshes selected event remaining due after server reports fresh availability", async () => {
+    server.use(
+      http.post(`${BASE_URL}/rest/v1/rpc/admin_record_manual_payout`, () => {
+        return HttpResponse.json({
+          ok: false,
+          error: "insufficient_event_payable_balance",
+          message: "Requested payout amount (₹564.00) exceeds available uncommitted event balance (₹200.00).",
+          event_available_payable: 20000,
+        })
+      })
+    )
+
+    const user = userEvent.setup()
+    render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={stableEvents}
+        eventSummaries={stableSummaries}
+        beneficiary={stableBeneficiary}
+      />
+    )
+
+    const utrInput = screen.getByPlaceholderText("e.g. UTR1234567890")
+    await user.type(utrInput, "UTR_STALE_AVAILABILITY")
+    const submitBtn = screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })
+    await user.click(submitBtn)
+
+    expect(await screen.findByText(/Requested payout amount \(₹564\.00\) exceeds available uncommitted event balance \(₹200\.00\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Amount exceeds selected event remaining due \(₹200\.00\)/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
+    expect(mockOnSuccess).not.toHaveBeenCalled()
+  })
+
   it("prevents double-submission by disabling commit button while in-flight", async () => {
     let resolveRpc: (val: unknown) => void
     const rpcPromise = new Promise((resolve) => {

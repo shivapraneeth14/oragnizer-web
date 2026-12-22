@@ -1395,6 +1395,71 @@ export default function PayoutSection({ communityId }: Props) {
                   {formatCurrency(inspectedTx.money_in || inspectedTx.money_out || inspectedTx.gross_amount || 0)}
                 </span>
               </div>
+              {inspectedTx.transaction_type === "ticket_sale" && (
+                <>
+                  <div className="flex justify-between py-1 border-b border-neutral-100">
+                    <span className="text-neutral-500">Original Ticket Price</span>
+                    <span className="font-medium text-neutral-800">
+                      {formatCurrency(inspectedTx.gross_amount ?? 0)}
+                    </span>
+                  </div>
+                  {(inspectedTx.discount_amount ?? 0) > 0 && (
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <span className="text-neutral-500">
+                        Coupon Discount{inspectedTx.coupon_code_snapshot ? ` (${inspectedTx.coupon_code_snapshot})` : ""}
+                      </span>
+                      <span className="font-semibold text-emerald-700">
+                        −{formatCurrency(inspectedTx.discount_amount ?? 0)}
+                        {inspectedTx.coupon_funding_source ? (
+                          <span className="ml-1 text-[10px] text-neutral-500">
+                            {inspectedTx.coupon_funding_source === "platform" ? "platform funded" : "organizer funded"}
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between py-1 border-b border-neutral-100">
+                    <span className="text-neutral-500">Platform Fee</span>
+                    <span className="font-medium text-neutral-800">
+                      {formatCurrency(inspectedTx.platform_fee_gst != null
+                        ? (inspectedTx.platform_fee_net ?? inspectedTx.platform_fee ?? 0)
+                        : (inspectedTx.platform_fee ?? 0))}
+                    </span>
+                  </div>
+                  {(inspectedTx.platform_coupon_cost ?? 0) > 0 && (
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <span className="text-neutral-500">Platform Promo Cost</span>
+                      <span className="font-semibold text-amber-700">
+                        {formatCurrency(inspectedTx.platform_coupon_cost ?? 0)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between py-1 border-b border-neutral-100">
+                    <span className="text-neutral-500">Organizer Share</span>
+                    <span className="font-semibold text-cluvo-primary">
+                      {formatCurrency(inspectedTx.organizer_share ?? inspectedTx.money_in ?? 0)}
+                    </span>
+                  </div>
+                </>
+              )}
+              {inspectedTx.transaction_type === "refund" && (
+                <>
+                  <div className="flex justify-between py-1 border-b border-neutral-100">
+                    <span className="text-neutral-500">Organizer Clawback</span>
+                    <span className="font-semibold text-neutral-800">
+                      {formatCurrency(inspectedTx.organizer_clawed ?? inspectedTx.money_out ?? 0)}
+                    </span>
+                  </div>
+                  {(inspectedTx.platform_coupon_cost_reversed ?? 0) > 0 && (
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <span className="text-neutral-500">Platform Promo Reversed</span>
+                      <span className="font-semibold text-emerald-700">
+                        {formatCurrency(inspectedTx.platform_coupon_cost_reversed ?? 0)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="flex justify-between py-1 border-b border-neutral-100">
                 <span className="text-neutral-500">Reference</span>
                 <span className="font-mono text-neutral-800 select-all">{inspectedTx.reference_id || "—"}</span>
