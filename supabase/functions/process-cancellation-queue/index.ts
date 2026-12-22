@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { attemptRefund, refundAmountForPayment } from "../_shared/refunds.ts"
@@ -30,13 +31,9 @@ async function cancelTicket(task: RefundTask, context: string): Promise<boolean>
   return data === true
 }
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-worker-secret",
-}
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, x-worker-secret" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -120,6 +117,7 @@ Deno.serve(async (req) => {
 
             await supabase.from("refund_task_queue").update({
               status: "completed",
+              resolution_type: "cancel_only",
               error_message: null,
               updated_at: new Date().toISOString(),
             }).eq("id", task.id)
@@ -153,6 +151,7 @@ Deno.serve(async (req) => {
 
             await supabase.from("refund_task_queue").update({
               status: "completed",
+              resolution_type: "already_refunded",
               razorpay_refund_id: payment.razorpay_refund_id,
               error_message: "Payment already refunded",
               updated_at: new Date().toISOString(),
@@ -217,6 +216,7 @@ Deno.serve(async (req) => {
 
               await supabase.from("refund_task_queue").update({
                 status: "completed",
+                resolution_type: "unpaid_closed",
                 error_message: "Unpaid pending order closed on event cancellation",
                 updated_at: new Date().toISOString(),
               }).eq("id", task.id)
@@ -236,6 +236,7 @@ Deno.serve(async (req) => {
             await cancelTicket(task, "unpaid_pending")
             await supabase.from("refund_task_queue").update({
               status: "completed",
+              resolution_type: "unpaid_closed",
               error_message: "Unpaid checkout closed on event cancellation",
               updated_at: new Date().toISOString(),
             }).eq("id", task.id)
@@ -280,6 +281,7 @@ Deno.serve(async (req) => {
 
           await supabase.from("refund_task_queue").update({
             status: "completed",
+            resolution_type: "refunded",
             amount: refundAmount,
             razorpay_refund_id: outcome.refund_id,
             error_message: null,

@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
@@ -7,14 +8,9 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
-  "Access-Control-Max-Age": "86400",
-}
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "GET, OPTIONS", headers: "Content-Type, Authorization, apikey" })
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
   if (req.method !== "GET") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
@@ -27,7 +23,7 @@ Deno.serve(async (req) => {
     if (authError || !user) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     const rl = await checkRateLimit(user.id, "get-wallet-statement")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const url = new URL(req.url)
     const communityId = url.searchParams.get("community_id")

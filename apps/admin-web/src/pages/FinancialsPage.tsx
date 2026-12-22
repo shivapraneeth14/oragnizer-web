@@ -103,6 +103,20 @@ export interface ReconciliationReport {
     discrepancy_details: string
     created_at: string
   }>
+  // Immutable per-sale/capture ledger totals (payments.amount is only the
+  // latest capture workspace value after rebooking).
+  sale_reconciliation?: Array<{
+    sale_id: string
+    payment_id: string
+    razorpay_payment_id: string
+    event_id: string
+    community_id: string
+    gross_amount: number
+    ticket_amount: number
+    captured_at: string
+    total_refunded: number
+    refund_count: number
+  }>
   settlement_discrepancies: Array<{
     settlement_id: string
     community_id: string
@@ -367,16 +381,34 @@ export default function FinancialsPage() {
       ) as string[]
       const paymentIds = rows.map((r) => r.id)
 
-      const [{ data: profiles }, { data: workflows }] = await Promise.all([
+      const [{ data: profiles, error: profilesError }, { data: workflows, error: workflowsError }] = await Promise.all([
         userIds.length
-          ? supabase.from("profiles").select("id, email").in("id", userIds)
-          : Promise.resolve({ data: [] as any[] }),
+          // profiles.email is revoked from authenticated/anon; read it through
+          // the admin-only RPC that enforces is_admin_user() server-side.
+          ? supabase.rpc("get_admin_profiles", {
+              p_include_deleted: true,
+              p_deleted_only: false,
+              p_scheduled_only: false,
+            })
+          : Promise.resolve({ data: [] as any[], error: null }),
         paymentIds.length
           ? supabase.from("refund_workflows").select("payment_id, status, upi_id, utr").in("payment_id", paymentIds)
-          : Promise.resolve({ data: [] as any[] }),
+          : Promise.resolve({ data: [] as any[], error: null }),
       ])
 
-      const emailById = new Map((profiles || []).map((p: any) => [p.id, p.email]))
+      if (profilesError) {
+        console.error("Error loading failed refund customer emails:", profilesError)
+      }
+      if (workflowsError) {
+        console.error("Error loading failed refund workflows:", workflowsError)
+      }
+
+      const wantedUserIds = new Set(userIds)
+      const emailById = new Map(
+        (profiles || [])
+          .filter((p: any) => wantedUserIds.has(p.id))
+          .map((p: any) => [p.id, p.email])
+      )
       const wfByPayment = new Map((workflows || []).map((w: any) => [w.payment_id, w]))
 
       setFailedRefunds(

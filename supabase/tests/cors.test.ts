@@ -83,10 +83,52 @@ Deno.test("getCorsHeaders blocks untrusted origin by falling back to primary dom
   assertEquals(headers["Access-Control-Allow-Origin"], "https://cluvo.app")
 })
 
-Deno.test("getCorsHeaders returns wildcard when no origin header is present", () => {
+Deno.test("getCorsHeaders never emits wildcard when no origin header is present", () => {
   const req = new Request("https://api.example.com")
   const headers = getCorsHeaders(req)
-  assertEquals(headers["Access-Control-Allow-Origin"], "*")
+  assertEquals(headers["Access-Control-Allow-Origin"], "https://cluvo.app")
+})
+
+Deno.test("getCorsHeaders preserves endpoint-specific methods and headers", () => {
+  const req = new Request("https://api.example.com", {
+    headers: { origin: "https://admin.cluvo.app" },
+  })
+  const headers = getCorsHeaders(req, {
+    methods: "POST, OPTIONS",
+    headers: "Content-Type, Authorization, x-worker-secret",
+  })
+  assertEquals(headers["Access-Control-Allow-Origin"], "https://admin.cluvo.app")
+  assertEquals(headers["Access-Control-Allow-Methods"], "POST, OPTIONS")
+  assertEquals(headers["Access-Control-Allow-Headers"], "Content-Type, Authorization, x-worker-secret")
+})
+
+Deno.test("edge functions do not hardcode wildcard CORS headers", async () => {
+  const functionsDir = new URL("../functions/", import.meta.url)
+  const offenders: string[] = []
+  async function scan(dir: URL, prefix = ""): Promise<void> {
+    for await (const entry of Deno.readDir(dir)) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+      if (entry.isDirectory) {
+        await scan(new URL(`${entry.name}/`, dir), rel)
+        continue
+      }
+      if (!entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) continue
+      const src = await Deno.readTextFile(new URL(entry.name, dir))
+      if (/Access-Control-Allow-Origin["']?\s*:\s*["']\*["']/.test(src)) {
+        offenders.push(rel)
+      }
+    }
+  }
+  await scan(functionsDir)
+  assertEquals(offenders, [], `hardcoded wildcard CORS in: ${offenders.join(", ")}`)
+})
+
+Deno.test("rate limit responses use the shared CORS allowlist, not wildcard", async () => {
+  const src = await Deno.readTextFile(
+    new URL("../functions/_shared/rate-limit.ts", import.meta.url),
+  )
+  assert(src.includes("...getCorsHeaders(req)"))
+  assert(!src.includes('Access-Control-Allow-Origin": "*"'))
 })
 
 // Regression guard: every edge function invoked from a web app must allow the

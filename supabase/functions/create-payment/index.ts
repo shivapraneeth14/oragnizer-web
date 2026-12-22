@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
@@ -22,14 +23,8 @@ import {
 
 const supabase = createClient(requiredEnv("SUPABASE_URL"), requiredEnv("SUPABASE_SERVICE_ROLE_KEY"))
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-function json(body: unknown, status = 200) {
+function jsonBase(body: unknown, status = 200, corsHeaders: Record<string, string>) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -146,6 +141,8 @@ async function releaseUnusedCapacity(registrationId: string) {
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
+  const json = (body: unknown, status = 200) => jsonBase(body, status, corsHeaders)
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405)
 
@@ -157,7 +154,7 @@ Deno.serve(async (req) => {
     if (authError || !user) return json({ error: "Your session has expired. Please sign in again." }, 401)
 
     const rl = await checkRateLimit(user.id, "create-payment")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     if (!(await hasConsentRecord(supabase, user.id))) {
       return json({ error: "Please accept the Privacy Policy and Terms of Service to continue." }, 403)

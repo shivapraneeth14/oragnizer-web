@@ -41,7 +41,7 @@ Deno.serve(async (req) => {
     if (!caller?.is_admin) return json({ error: "Access denied." }, 403)
 
     const rl = await checkRateLimit(user.id, "admin-list-profiles")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     let id: string | undefined
     let includeDeleted = false

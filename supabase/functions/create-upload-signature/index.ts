@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
     }
 
     const rl = await checkRateLimit(user.id, "create-upload-signature")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const body = await req.json().catch(() => null) as {
       purpose?: unknown

@@ -9,13 +9,13 @@ import { assert, assertEquals } from "jsr:@std/assert"
 const root = new URL("../../", import.meta.url)
 const read = (path: string) => Deno.readTextFile(new URL(path, root))
 
-Deno.test("refundAmountForPayment: organizer_share wins, else full amount", async () => {
+Deno.test("refundAmountForPayment: confirmed bookings refund ticket amount, else full capture", async () => {
   const src = await read("supabase/functions/_shared/refunds.ts")
   assert(src.includes("export function refundAmountForPayment"))
-  assert(
-    src.includes("if (payment.organizer_share != null) return Math.max(Number(payment.organizer_share), 0)"),
-    "confirmed bookings must refund the ticket price and keep the fee",
-  )
+  assert(src.includes("if (payment.organizer_share != null) {"))
+  assert(src.includes("if (payment.customer_ticket_amount != null)"))
+  assert(src.includes("return Math.max(Number(payment.customer_ticket_amount), 0)"))
+  assert(src.includes("return Math.max(Number(payment.amount ?? 0) - Number(payment.platform_fee ?? 0), 0)"))
   assert(src.includes("return Math.max(Number(payment.amount ?? 0), 0)"))
 })
 
@@ -64,40 +64,41 @@ Deno.test("organizer legal copy says the fee is not refunded on event cancellati
 
 Deno.test("customer mobile disclosure no longer promises the fee back on organizer cancellation", async () => {
   let src: string
+  let legal: string
   try {
     src = await read("apps/mobile/lib/screens/event_detail_screen.dart")
+    legal = await read("apps/mobile/lib/legal_content.dart")
   } catch (err) {
     if (err instanceof Deno.errors.NotFound) return // mobile app lives in its own repo in CI
     throw err
   }
   assert(src.includes("refund of the ticket price only"))
+  assert(src.includes("the platform fee is kept"))
   assert(!src.includes("full refund, including the platform fee"))
+  assert(legal.includes("If the organizer cancels the event, the ticket price is refunded and the platform fee is kept."))
+  assert(!legal.includes("If the organizer cancels the event, you get the full amount back."))
 })
 
-Deno.test("mobile refund displays fall back to organizer_share, then full amount", async () => {
+Deno.test("mobile refund displays use recorded refund, customer ticket, then full capture", async () => {
   let paymentDetail: string
   let myPayments: string
-  let myRegistrations: string
   try {
     paymentDetail = await read("apps/mobile/lib/screens/payment_detail_screen.dart")
     myPayments = await read("apps/mobile/lib/screens/my_payments_screen.dart")
-    myRegistrations = await read("apps/mobile/lib/screens/my_registrations_screen.dart")
   } catch (err) {
     if (err instanceof Deno.errors.NotFound) return // mobile app lives in its own repo in CI
     throw err
   }
 
   assertEquals(paymentDetail.includes("organizerSharePaise"), true)
-  assertEquals(paymentDetail.includes("refundDisplayPaise = organizerSharePaise"), true)
+  assertEquals(paymentDetail.includes("refundDisplayPaise = customerTicketPaise"), true)
+  assertEquals(paymentDetail.includes("refundDisplayPaise = amountPaise"), true)
   assertEquals(myPayments.includes("displayAmount = organizerShare"), true)
-  assertEquals(myRegistrations.includes("refundDisplay = organizerShare"), true)
 
-  for (const src of [paymentDetail, myPayments, myRegistrations]) {
+  for (const src of [paymentDetail, myPayments]) {
     assert(
-      !src.includes("amountPaise - platformFee") &&
-        !src.includes("amount - platformFee") &&
-        !src.includes("paidAmount - platformFee"),
-      "old amount-minus-fee fallback must be gone",
+      !src.includes("paidAmount - platformFee"),
+      "old paid-amount-minus-fee fallback must be gone",
     )
   }
 })

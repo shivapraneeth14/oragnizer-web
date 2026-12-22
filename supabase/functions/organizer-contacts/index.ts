@@ -15,14 +15,12 @@ const MEMBER_VISIBILITY_PERMS = new Set([
   "members.manage",
   "events.view",
   "check_in.view",
-  "refunds.manage",
   "payout.view",
 ])
 const REGISTRATION_VISIBILITY_PERMS = new Set([
   "check_in.scan",
   "check_in.view",
   "events.view",
-  "refunds.manage",
   "payout.view",
 ])
 
@@ -62,7 +60,7 @@ Deno.serve(async (req) => {
     if (userError || !user) return json({ error: "Invalid session." }, 401)
 
     const rl = await checkRateLimit(user.id, "organizer-contacts")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const { data: caller } = await supabase
       .from("profiles")

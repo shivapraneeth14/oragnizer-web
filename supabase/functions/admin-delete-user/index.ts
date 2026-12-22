@@ -14,10 +14,11 @@ const supabase = createClient(supabaseUrl, supabaseServiceKey)
 // Blocks if user cannot be safely deleted/scheduled for account deletion.
 async function checkDeletionGuards(userId: string): Promise<{ error: string; owned?: string[] } | null> {
   // 1. Owns any community (live or soft-deleted) — FK blocks hard delete.
-  const { data: owned } = await supabase
+  const { data: owned, error: ownedErr } = await supabase
     .from("communities")
     .select("name")
     .eq("owner_id", userId)
+  if (ownedErr) throw ownedErr
   if (owned && owned.length > 0) {
     const names = owned.map((c: any) => `"${c.name}"`).join(", ")
     return {
@@ -28,12 +29,13 @@ async function checkDeletionGuards(userId: string): Promise<{ error: string; own
   }
 
   // 2. Has upcoming live registrations (event hasn't started yet).
-  const { data: upcomingRegs } = await supabase
+  const { data: upcomingRegs, error: upcomingErr } = await supabase
     .from("registrations")
     .select("id, events!inner(start_date)")
     .eq("user_id", userId)
     .in("status", ["pending", "confirmed"])
     .gt("events.start_date", new Date().toISOString())
+  if (upcomingErr) throw upcomingErr
   if (upcomingRegs && upcomingRegs.length > 0) {
     return {
       error: `This user has ${upcomingRegs.length} upcoming registration(s). ` +
@@ -41,36 +43,40 @@ async function checkDeletionGuards(userId: string): Promise<{ error: string; own
     }
   }
 
-  // 3. Has a pending payment (money in flight).
-  const { data: pendingPays } = await supabase
+  // 3. Has a pending payment (money in flight). payments has no user_id
+  // column; reach the user through registrations (same as delete-account).
+  const { data: pendingPays, error: pendingErr } = await supabase
     .from("payments")
-    .select("id")
-    .eq("user_id", userId)
+    .select("id, registrations!inner(user_id)")
+    .eq("registrations.user_id", userId)
     .eq("status", "pending")
     .not("razorpay_order_id", "is", null)
     .lt("created_at", new Date(Date.now() - 5 * 60 * 1000).toISOString())
+  if (pendingErr) throw pendingErr
   if (pendingPays && pendingPays.length > 0) {
     return {
       error: "This user has a payment being processed. Please wait for it to complete or fail before scheduling deletion.",
     }
   }
 
-  // 4. Has a refund in flight.
-  const { data: refundClaims } = await supabase
+  // 4. Has a refund in flight (scoped through registrations).
+  const { data: refundClaims, error: refundClaimErr } = await supabase
     .from("payments")
-    .select("id")
-    .eq("user_id", userId)
+    .select("id, registrations!inner(user_id)")
+    .eq("registrations.user_id", userId)
     .eq("refund_claim_state", "claimed")
+  if (refundClaimErr) throw refundClaimErr
   if (refundClaims && refundClaims.length > 0) {
     return {
       error: "This user has a refund being processed. Please wait for it to complete before scheduling deletion.",
     }
   }
-  const { data: refundStatuses } = await supabase
+  const { data: refundStatuses, error: refundStatusErr } = await supabase
     .from("payments")
-    .select("id")
-    .eq("user_id", userId)
+    .select("id, registrations!inner(user_id)")
+    .eq("registrations.user_id", userId)
     .in("refund_status", ["requested", "pending", "queued"])
+  if (refundStatusErr) throw refundStatusErr
   if (refundStatuses && refundStatuses.length > 0) {
     return {
       error: "This user has a refund being processed. Please wait for it to complete before scheduling deletion.",
@@ -78,11 +84,12 @@ async function checkDeletionGuards(userId: string): Promise<{ error: string; own
   }
 
   // 5. Is on a community team (MODERATOR/ORGANIZER/OWNER role).
-  const { data: teamRows } = await supabase
+  const { data: teamRows, error: teamErr } = await supabase
     .from("community_members")
     .select("role, communities!inner(name)")
     .eq("user_id", userId)
     .in("role", ["MODERATOR", "ORGANIZER", "OWNER"])
+  if (teamErr) throw teamErr
   if (teamRows && teamRows.length > 0) {
     const names = teamRows.map((r: any) => `"${r.communities?.name}"`).join(", ")
     return {
@@ -91,11 +98,12 @@ async function checkDeletionGuards(userId: string): Promise<{ error: string; own
   }
 
   // 6. Is a platform admin.
-  const { data: profile } = await supabase
+  const { data: profile, error: profileErr } = await supabase
     .from("profiles")
     .select("is_admin")
     .eq("id", userId)
     .single()
+  if (profileErr) throw profileErr
   if (profile?.is_admin) {
     return {
       error: "Admin accounts cannot be scheduled for deletion. Please contact another admin.",
@@ -163,7 +171,7 @@ Deno.serve(async (req) => {
     }
 
     const rl = await checkRateLimit(user.id, "admin-delete-user")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const { user_id, mode } = await req.json()
     if (!user_id) {

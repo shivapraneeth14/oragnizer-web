@@ -111,7 +111,8 @@ Deno.test("edge permissions for existing organizer actions", () => {
   assert(removeMember.includes('"members.manage"'))
 
   const refund = Deno.readTextFileSync(new URL("../functions/issue-refund/index.ts", import.meta.url))
-  assert(refund.includes('"refunds.manage"'))
+  assert(refund.includes("Only platform administrators can issue refunds."))
+  assert(refund.includes("callerProfile?.is_admin !== true"))
 
   const upload = Deno.readTextFileSync(new URL("../functions/create-upload-signature/index.ts", import.meta.url))
   assert(upload.includes('purpose !== "avatars"'))

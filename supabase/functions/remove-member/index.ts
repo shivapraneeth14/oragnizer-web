@@ -39,7 +39,7 @@ Deno.serve(async (req) => {
 
     const rl = await checkRateLimit(user.id, "remove-member")
     if (!rl.allowed) {
-      return rateLimitResponse(rl.retryAfter)
+      return rateLimitResponse(rl.retryAfter, req)
     }
 
     const { community_id, user_id } = await req.json()

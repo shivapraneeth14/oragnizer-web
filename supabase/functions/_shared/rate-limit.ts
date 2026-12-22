@@ -1,4 +1,5 @@
 import { optionalEnv, requiredEnv } from "./env.ts"
+import { getCorsHeaders } from "./cors.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
@@ -69,6 +70,23 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   "get-wallet-statement": { maxRequests: 30, windowSeconds: 60, action: "get_wallet_statement" },
   "delete-media": { maxRequests: 20, windowSeconds: 300, action: "delete_media" },
   "create-upload-signature": { maxRequests: 30, windowSeconds: 60, action: "create_upload_signature" },
+  // Explicit defaults for every action used across edge functions. Unknown
+  // actions are denied below (fail closed), never silently allowed.
+  "access-grant": { maxRequests: 30, windowSeconds: 60, action: "access_grant" },
+  "access-list": { maxRequests: 60, windowSeconds: 60, action: "access_list" },
+  "access-lookup": { maxRequests: 60, windowSeconds: 60, action: "access_lookup" },
+  "access-revoke": { maxRequests: 30, windowSeconds: 60, action: "access_revoke" },
+  "access-update": { maxRequests: 30, windowSeconds: 60, action: "access_update" },
+  "admin-adopt-refund": { maxRequests: 20, windowSeconds: 300, action: "admin_adopt_refund" },
+  "admin-cancel-community-deletion": { maxRequests: 20, windowSeconds: 300, action: "admin_cancel_community_deletion" },
+  "admin-delete-community": { maxRequests: 10, windowSeconds: 300, action: "admin_delete_community" },
+  "admin-retry-refund": { maxRequests: 20, windowSeconds: 300, action: "admin_retry_refund" },
+  "cancel-community-deletion": { maxRequests: 10, windowSeconds: 300, action: "cancel_community_deletion" },
+  "check-in-data": { maxRequests: 120, windowSeconds: 60, action: "check_in_data" },
+  "get-organizer-activity": { maxRequests: 60, windowSeconds: 60, action: "get_organizer_activity" },
+  "organizer-access": { maxRequests: 30, windowSeconds: 60, action: "organizer_access" },
+  "remove-member": { maxRequests: 30, windowSeconds: 60, action: "remove_member" },
+  "verify-payment": { maxRequests: 30, windowSeconds: 60, action: "verify_payment" },
 }
 
 export async function checkRateLimit(
@@ -77,7 +95,10 @@ export async function checkRateLimit(
   config?: RateLimitConfig,
 ): Promise<{ allowed: boolean; remaining: number; retryAfter: number }> {
   const cfg = config ?? DEFAULTS[functionName]
-  if (!cfg) return { allowed: true, remaining: 999, retryAfter: 0 }
+  if (!cfg) {
+    console.error(`[rate-limit] missing configuration for action: ${functionName}`)
+    return { allowed: false, remaining: 0, retryAfter: 60 }
+  }
 
   const { data } = await supabase.rpc("check_rate_limit", {
     p_identifier: await pepperIdentifier(identifier),
@@ -94,13 +115,13 @@ export async function checkRateLimit(
   }
 }
 
-export function rateLimitResponse(retryAfter: number): Response {
+export function rateLimitResponse(retryAfter: number, req?: Request): Response {
   return new Response(JSON.stringify({ error: "Too many requests. Please wait before trying again." }), {
     status: 429,
     headers: {
       "Content-Type": "application/json",
       "Retry-After": retryAfter.toString(),
-      "Access-Control-Allow-Origin": "*",
+      ...getCorsHeaders(req),
     },
   })
 }

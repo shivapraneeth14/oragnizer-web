@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
@@ -8,12 +9,6 @@ const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const RECONCILE_SECRET = optionalEnv("RECONCILE_SECRET")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
 // ============================================================================
 // CHIGZO — STAGE 5 MILESTONE B: DURABLE EVENT CANCELLATION
@@ -29,6 +24,7 @@ const corsHeaders = {
 // ============================================================================
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -58,7 +54,7 @@ Deno.serve(async (req) => {
     }
 
     const rl = await checkRateLimit(user.id, "cancel-event")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const { event_id } = await req.json()
     if (!event_id) {

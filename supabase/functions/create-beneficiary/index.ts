@@ -23,7 +23,7 @@ Deno.serve(async (req) => {
     if (authError || !user) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     const rl = await checkRateLimit(user.id, "create-beneficiary")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const { community_id, bank_account_number, bank_ifsc, bank_account_holder, label } = await req.json()
     if (!community_id || !bank_account_number || !bank_ifsc || !bank_account_holder) {

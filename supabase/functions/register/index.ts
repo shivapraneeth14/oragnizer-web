@@ -25,7 +25,7 @@ Deno.serve(async (req) => {
 
   const ip = getClientIp(req)
   const rl = await checkRateLimit(ip, "register")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   try {
     // NOTE: only these fields are read from the client. Any client-supplied

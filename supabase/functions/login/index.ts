@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
 
   const ip = getClientIp(req)
   const rl = await checkRateLimit(ip, "login")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   try {
     const { email, password } = await req.json()
@@ -69,7 +69,7 @@ Deno.serve(async (req) => {
     // cannot mint fresh login buckets.
     const emailKey = email.trim().toLowerCase()
     const emailRl = await checkRateLimit(emailKey, "login-email")
-    if (!emailRl.allowed) return rateLimitResponse(emailRl.retryAfter)
+    if (!emailRl.allowed) return rateLimitResponse(emailRl.retryAfter, req)
 
     const { data, error } = await anonClient.auth.signInWithPassword({
       email: email.trim(),

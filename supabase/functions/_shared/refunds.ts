@@ -126,7 +126,9 @@ export function customerOwedAmount(payment: {
 // How a failed/in-flight refund must be RETRIED: the persisted owed amount
 // and the persisted cancellation type — never re-derived. A failed
 // customer-cancellation refund retries exactly refund_amount_due (ticket
-// only, fee kept); an organizer-cancellation refund retries the full amount.
+// only, fee kept); organizer-cancellation refunds retry the persisted owed
+// amount (ticket only, fee kept for a confirmed booking; full amount for a
+// never-confirmed capture).
 // The old `refunded_amount ?? amount` fallback retried the FULL amount for
 // failed self-cancels — handing back the fee the platform is entitled to
 // keep. Legacy rows without persisted due/reason keep the historical
@@ -281,10 +283,23 @@ export async function attemptRefund(
   }
 
   const releaseClaim = async () => {
-    await supabase.rpc("complete_payment_refund", {
-      p_payment_id: payment.id,
-      p_success: false,
-    }).catch(() => {})
+    // Best-effort release: never mask the original provider error and never
+    // chain a catch handler on the PostgREST thenable (it has no catch method).
+    try {
+      const { data, error } = await supabase.rpc("complete_payment_refund", {
+        p_payment_id: payment.id,
+        p_success: false,
+      })
+      if (error) {
+        console.error(`[refund] failed to release claim for ${payment.id}:`, error)
+        return
+      }
+      if (data?.error) {
+        console.error(`[refund] failed to release claim for ${payment.id}:`, data.error)
+      }
+    } catch (releaseErr) {
+      console.error(`[refund] failed to release claim for ${payment.id}:`, releaseErr)
+    }
   }
 
   // The claim is held now, so no other flow can issue a refund while we ask

@@ -7,6 +7,7 @@ import { attemptRefund, settleRefund, markRefundFailed } from "../_shared/refund
 import { refundSyncRowTrustworthy } from "../_shared/payments.ts"
 import { logError } from "../_shared/logger.ts"
 import { refundExtraCapture } from "../_shared/extra-capture-refund.ts"
+import { getCorsHeaders } from "../_shared/cors.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -186,11 +187,21 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
     }
   }
 
-  await supabase.from("payment_audit_log").insert({
-    action: "refund_status_synced",
-    payment_id: paymentRow.id,
-    details: { razorpay_refund_id: entity.id, razorpay_status: entity.status, refund_status: refundStatus },
-  })
+  const { data: existingSyncAudit } = await supabase
+    .from("payment_audit_log")
+    .select("id")
+    .eq("action", "refund_status_synced")
+    .eq("payment_id", paymentRow.id)
+    .contains("details", { razorpay_refund_id: entity.id, refund_status: refundStatus })
+    .limit(1)
+    .maybeSingle()
+  if (!existingSyncAudit) {
+    await supabase.from("payment_audit_log").insert({
+      action: "refund_status_synced",
+      payment_id: paymentRow.id,
+      details: { razorpay_refund_id: entity.id, razorpay_status: entity.status, refund_status: refundStatus },
+    })
+  }
 
   // Money is back at the bank — tell the customer (with a rebook nudge when
   // the refund came from a cancellation: the gate will now let them rebook).
@@ -241,15 +252,19 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
 }
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*" } })
-  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { "Access-Control-Allow-Origin": "*" } })
+  const corsHeaders = getCorsHeaders(req, {
+    methods: "POST, OPTIONS",
+    headers: "Content-Type, Authorization, apikey, x-client-info",
+  })
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: corsHeaders })
 
   try {
     // Generous per-IP cap: pure abuse protection for the unauthenticated
     // endpoint, set high enough that real Razorpay bursts are never dropped.
     const ip = getClientIp(req)
     const rl = await checkRateLimit(ip, "verify-payment-webhook")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const body = await req.text()
 
@@ -261,7 +276,15 @@ Deno.serve(async (req) => {
       return new Response("Invalid signature", { status: 401 })
     }
 
-    const payload = JSON.parse(body)
+    let payload: any
+    try {
+      payload = JSON.parse(body)
+    } catch {
+      return new Response("Malformed JSON", { status: 400, headers: corsHeaders })
+    }
+    if (!payload || typeof payload !== "object") {
+      return new Response("Malformed JSON", { status: 400, headers: corsHeaders })
+    }
 
     const eventType: string = payload.event
     const isCaptured = eventType === "payment.captured"

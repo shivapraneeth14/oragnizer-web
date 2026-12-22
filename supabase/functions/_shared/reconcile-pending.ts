@@ -3,7 +3,7 @@
 // G-01: a payment is never given up on (marked failed, registration cancelled)
 // until Razorpay proves no money was captured. Age alone is not proof. The
 // same resolver now covers every stale pending payment, so a paid order can no
-// longer fall through a ">2h, assume unpaid" gap.
+// longer fall through a stale ">2h, assume unpaid" gap.
 
 export const PENDING_GIVE_UP_AFTER_MS = 10 * 60 * 1000
 
@@ -153,7 +153,7 @@ export async function resolvePendingPayment(
   // expiry sweep (linked to payment_orders.expires_at), never by an ad-hoc
   // mutable coupon counter.
   await deps.audit("payment_reconcile_gave_up", pay.id, {
-    note: "Pending >2h — Razorpay confirms no payment was captured; registration cancelled",
+    note: `Pending >${Math.round(PENDING_GIVE_UP_AFTER_MS / 60000)}m — Razorpay confirms no payment was captured; registration cancelled`,
   })
   return { action: "expired" }
 }

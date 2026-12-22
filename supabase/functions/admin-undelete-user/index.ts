@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     }
 
     const rl = await checkRateLimit(user.id, "admin-undelete-user")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const { user_id } = await req.json()
     if (!user_id) {

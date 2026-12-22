@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { safeEqual } from "../_shared/crypto.ts"
@@ -11,11 +12,6 @@ const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 const PURGE_SECRET = optionalEnv("PURGE_SECRET")
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, x-purge-secret",
-}
 
 // Maximum number of users to purge in one run (each user's scrub is many
 // statements; keep one invocation bounded so it finishes inside the
@@ -185,6 +181,7 @@ async function safetyRecheck(userId: string): Promise<{ safe: boolean; reason?: 
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, x-purge-secret" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -312,21 +309,35 @@ Deno.serve(async (req) => {
         try { await supabase.from("community_subscriptions").delete().eq("community_id", communityId) } catch {}
         try { await supabase.from("community_subscriptions").update({ status: "cancelled" }).eq("community_id", communityId) } catch {}
 
-        // Anonymize sensitive beneficiary details FIRST (mandatory)
+        // Anonymize sensitive beneficiary details FIRST (mandatory).
+        // Keep the row itself for payout_items FK/financial retention.
         try {
           const { error: anonErr } = await supabase.from("community_beneficiaries").update({
-            account_holder_name: "[redacted]",
-            account_number: "[redacted]",
-            ifsc_code: "[redacted]",
-            upi_id: null,
+            account_holder: "[redacted]",
+            bank_account_number: "[redacted]",
+            bank_ifsc: "[redacted]",
+            label: "",
+            is_active: false,
           }).eq("community_id", communityId)
           if (anonErr) {
             throw anonErr
           }
-          // Verify redaction (best effort)
-          const { data: benefs } = await supabase.from("community_beneficiaries").select("account_holder_name, account_number, ifsc_code, upi_id").eq("community_id", communityId)
+          // Verify redaction using the real schema columns.
+          const { data: benefs, error: verifyErr } = await supabase
+            .from("community_beneficiaries")
+            .select("account_holder, bank_account_number, bank_ifsc, label, is_active")
+            .eq("community_id", communityId)
+          if (verifyErr) {
+            throw verifyErr
+          }
           for (const b of benefs || []) {
-            if ((b.account_number && b.account_number !== "[redacted]") || (b.ifsc_code && b.ifsc_code !== "[redacted]")) {
+            if (
+              b.account_holder !== "[redacted]" ||
+              b.bank_account_number !== "[redacted]" ||
+              b.bank_ifsc !== "[redacted]" ||
+              (b.label && b.label !== "") ||
+              b.is_active !== false
+            ) {
               throw new Error("Beneficiary anonymization verification failed")
             }
           }

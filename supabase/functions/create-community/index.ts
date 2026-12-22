@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
@@ -9,14 +10,9 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
-  "Access-Control-Max-Age": "86400",
-}
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -30,7 +26,7 @@ Deno.serve(async (req) => {
 
   const ip = getClientIp(req)
   const rl = await checkRateLimit(ip, "create-community")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   try {
     const authHeader = req.headers.get("Authorization")
@@ -52,7 +48,7 @@ Deno.serve(async (req) => {
     // Authenticated abuse guard keyed on the user id (cannot be spoofed by a
     // client-supplied IP header). Complements the best-effort IP check above.
     const userRl = await checkRateLimit(user.id, "create-community")
-    if (!userRl.allowed) return rateLimitResponse(userRl.retryAfter)
+    if (!userRl.allowed) return rateLimitResponse(userRl.retryAfter, req)
 
     const { data: existingOwner } = await supabase
       .from("community_members")
@@ -101,13 +97,13 @@ Deno.serve(async (req) => {
       [contact_email, "Please enter a contact email."],
       [contact_phone, "Please enter a contact phone number."],
       [rules, "Please enter community rules."],
-      [agree18, "You must confirm you are 18 years or older."],
-      [agreeContent, "You must agree to the content guidelines."],
     ]
     for (const [value, message] of required) {
-      const missing = typeof value === "string" ? !value.trim() : !value
+      const missing = typeof value !== "string" || !value.trim()
       if (missing) errors.push(message)
     }
+    if (agree18 !== true) errors.push("You must confirm you are 18 years or older.")
+    if (agreeContent !== true) errors.push("You must agree to the content guidelines.")
 
     if (errors.length > 0) {
       return new Response(JSON.stringify({ error: errors[0] }), {

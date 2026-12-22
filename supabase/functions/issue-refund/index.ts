@@ -1,34 +1,23 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund, refundAmountForPayment } from "../_shared/refunds.ts"
 import { logError } from "../_shared/logger.ts"
-import { userHasCommunityPermission, logOrganizerActivity } from "../_shared/authz.ts"
+import { logOrganizerActivity } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-// Authorize: owner, legacy team, platform admin, or delegated refunds.manage grant.
-async function isAuthorized(userId: string, communityId: string): Promise<boolean> {
-  return await userHasCommunityPermission(supabase, userId, communityId, "refunds.manage")
-}
-
-// Organizer-initiated refund (e.g. member support, special case resolved
-// outside the 24h window). FULL amount goes back to the customer — fee
-// included, exactly like an organizer-cancelled event — because the
-// organizer is the one choosing to cancel this booking.
+// Manual single-booking refunds are platform-admin only. Community owners,
+// legacy team members, and delegated access grants must not issue them.
 // Refund issuance is claim-guarded by _shared/refunds.attemptRefund so two
 // concurrent requests cannot refund the same payment twice; the loser gets a
 // clean 409.
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
   if (req.method !== "POST") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
@@ -41,7 +30,20 @@ Deno.serve(async (req) => {
     if (userError || !user) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     const rl = await checkRateLimit(user.id, "issue-refund")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
+
+    const { data: callerProfile, error: callerProfileErr } = await supabase
+      .from("profiles")
+      .select("is_admin")
+      .eq("id", user.id)
+      .maybeSingle()
+    if (callerProfileErr) throw callerProfileErr
+    if (callerProfile?.is_admin !== true) {
+      return new Response(JSON.stringify({ error: "Only platform administrators can issue refunds." }), {
+        status: 403,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
+    }
 
     const { payment_id } = await req.json()
     if (!payment_id) return new Response(JSON.stringify({ error: "Payment ID required" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
@@ -77,10 +79,6 @@ Deno.serve(async (req) => {
       .eq("id", registration.event_id)
       .maybeSingle()
     if (!event) return new Response(JSON.stringify({ error: "Event not found" }), { status: 404, headers: { "Content-Type": "application/json", ...corsHeaders } })
-
-    if (!await isAuthorized(user.id, event.community_id)) {
-      return new Response(JSON.stringify({ error: "Not authorized to refund this payment" }), { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } })
-    }
 
     // REF-001 & REF-002: Atomically cancel registration (releasing ticket & QR, decrementing
     // capacity exactly once) and acquire the refund claim in one database transaction.

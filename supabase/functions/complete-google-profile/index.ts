@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
@@ -8,14 +9,8 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-const json = (body: Record<string, unknown>, status = 200): Response =>
+const jsonBase = (body: Record<string, unknown>, status = 200, corsHeaders: Record<string, string>): Response =>
   new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -34,6 +29,8 @@ function bearerToken(req: Request): string {
 // verify_jwt defaults to true (no [functions.complete-google-profile] override),
 // so the platform rejects calls without a valid session before we run.
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
+  const json = (body: Record<string, unknown>, status = 200) : Response => jsonBase(body, status, corsHeaders)
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -52,7 +49,7 @@ Deno.serve(async (req) => {
   const user = userData.user
 
   const rl = await checkRateLimit(user.id, "complete-google-profile")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   try {
     // Only these fields are read from the client. Consent version and

@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
@@ -11,22 +12,16 @@ const supabase = createClient(supabaseUrl, supabaseServiceKey)
 // Cancellations (with refund) close 24 hours before the event starts.
 const CANCELLATION_WINDOW_MS = 24 * 60 * 60 * 1000
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
 // Claw back the organizer's share from the community wallet. POLICY: on a
 // customer self-cancellation the platform fee is NEVER refunded — only the
-// organizer's share goes back to the customer, so there is no
-// commission_reversed record here (unlike organizer-initiated cancellation,
-// where the full amount is refunded and the fee record is zeroed).
+// organizer's share goes back to the customer. The unified refund policy also
+// keeps the platform fee for confirmed bookings on organizer cancellation.
 // `refundAmount` IS the organizer share (amount − persisted platform fee).
 // The clawback itself runs inside the refund-claim RPC (exactly once).
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
   if (req.method !== "POST") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
@@ -39,7 +34,7 @@ Deno.serve(async (req) => {
     if (userError || !user) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     const rl = await checkRateLimit(user.id, "cancel-registration")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const body = await req.json()
     const ack = checkPolicyAcknowledgement(body, TRANSACTION_POLICY_VERSION)

@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
@@ -11,14 +12,8 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-const jsonResponse = (body: Record<string, unknown>, status = 200) =>
+const jsonResponseBase = (body: Record<string, unknown>, status = 200, corsHeaders: Record<string, string>) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -40,10 +35,12 @@ const UNIFIED_MESSAGE =
 // organizer, or is inside the resend cooldown. A caller cannot distinguish an
 // existing address from a missing one. Only a real password account actually
 // receives a code.
-const neutralResponse = () =>
-  jsonResponse({ sent: true, expiresIn: OTP_TTL_SECONDS, message: UNIFIED_MESSAGE })
+const neutralResponse = (corsHeaders: Record<string, string>) =>
+  jsonResponseBase({ sent: true, expiresIn: OTP_TTL_SECONDS, message: UNIFIED_MESSAGE }, 200, corsHeaders)
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
+  const jsonResponse = (body: Record<string, unknown>, status = 200) => jsonResponseBase(body, status, corsHeaders)
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -54,7 +51,7 @@ Deno.serve(async (req) => {
 
   const ip = getClientIp(req)
   const rl = await checkRateLimit(ip, "forgot-password")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   try {
     const { email, requireOrganizer } = await req.json()
@@ -68,23 +65,23 @@ Deno.serve(async (req) => {
     // Per-email flood guard (spoof-proof): stop repeated reset requests for a
     // single address without revealing whether it exists (neutral response).
     const emailRl = await checkRateLimit(normalizedEmail, "forgot-password-email")
-    if (!emailRl.allowed) return neutralResponse()
+    if (!emailRl.allowed) return neutralResponse(corsHeaders)
 
     const user = await findUserByEmail(supabase, normalizedEmail)
     if (!user) {
-      return neutralResponse()
+      return neutralResponse(corsHeaders)
     }
 
     // Google-only accounts have no password to reset — no code is sent, but the
     // reply stays identical to every other non-send case.
     if (!hasEmailIdentity(user.identities ?? [])) {
-      return neutralResponse()
+      return neutralResponse(corsHeaders)
     }
 
     if (requireOrganizer === true) {
       const isOrganizer = await isOrganizerAccount(supabase, user)
       if (!isOrganizer) {
-        return neutralResponse()
+        return neutralResponse(corsHeaders)
       }
     }
 
@@ -104,7 +101,7 @@ Deno.serve(async (req) => {
       if (Date.now() - created < RESEND_COOLDOWN_SECONDS * 1000) {
         // Do not send another code yet, but keep the reply indistinguishable
         // from every other branch (no account-specific 429).
-        return neutralResponse()
+        return neutralResponse(corsHeaders)
       }
     }
 
@@ -135,7 +132,7 @@ Deno.serve(async (req) => {
         `— Chigzo`,
     )
 
-    return neutralResponse()
+    return neutralResponse(corsHeaders)
   } catch (err) {
     logError("forgot-password", err)
     return jsonResponse({ error: "Something went wrong. Try again." }, 500)

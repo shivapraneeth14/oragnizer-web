@@ -169,4 +169,75 @@ describe("FinancialsPage (Admin Financial Observability & Control)", () => {
     expect(await screen.findByText("−₹2.00")).toBeInTheDocument()
     expect(screen.queryByText("−₹0.00")).not.toBeInTheDocument()
   })
+  it("loads failed-refund customer emails via admin RPC without querying protected profiles.email", async () => {
+    let legacyProfilesRequested = false
+    let rpcArgs: Record<string, unknown> | null = null
+
+    server.use(
+      http.get(`${BASE_URL}/rest/v1/profiles`, () => {
+        legacyProfilesRequested = true
+        return HttpResponse.json(
+          { message: "permission denied for table profiles" },
+          { status: 403 },
+        )
+      }),
+      http.post(`${BASE_URL}/rest/v1/rpc/get_admin_profiles`, async ({ request }) => {
+        rpcArgs = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json([
+          {
+            id: "customer-user-1",
+            email: "owed.customer@example.com",
+            first_name: "Owed",
+            last_name: "Customer",
+            username: "owed_customer",
+            avatar_url: null,
+            is_admin: false,
+            created_at: new Date().toISOString(),
+            deleted_at: null,
+            deletion_grace_started_at: null,
+          },
+        ])
+      }),
+      http.get(`${BASE_URL}/rest/v1/payments`, () => {
+        return HttpResponse.json([
+          {
+            id: "pay-failed-refund-1",
+            amount: 50000,
+            refunded_amount: 0,
+            refund_amount_due: 50000,
+            refund_status: "failed",
+            refund_settlement_type: null,
+            refund_reason: "provider error",
+            refund_attempt_count: 5,
+            razorpay_payment_id: "pay_test_failed",
+            registration_id: "reg-failed-refund-1",
+            registrations: {
+              id: "reg-failed-refund-1",
+              user_id: "customer-user-1",
+              event_id: "event_mock_admin_1",
+              events: { title: "Admin Super Event" },
+            },
+          },
+        ])
+      }),
+      http.get(`${BASE_URL}/rest/v1/refund_workflows`, () => {
+        return HttpResponse.json([])
+      }),
+    )
+
+    render(<FinancialsPage />)
+
+    expect(await screen.findByText(/1 Failed Refund Still Owed to a Customer/i)).toBeInTheDocument()
+    const reviewButton = screen.getByRole("button", { name: /Review Refunds \(1\)/i })
+    await userEvent.setup().click(reviewButton)
+
+    expect(await screen.findByText("owed.customer@example.com")).toBeInTheDocument()
+    expect(rpcArgs).toEqual({
+      p_include_deleted: true,
+      p_deleted_only: false,
+      p_scheduled_only: false,
+    })
+    expect(legacyProfilesRequested).toBe(false)
+  })
+
 })

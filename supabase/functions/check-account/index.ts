@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
@@ -15,14 +16,8 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-const jsonResponse = (body: Record<string, unknown>, status = 200) =>
+const jsonResponseBase = (body: Record<string, unknown>, status = 200, corsHeaders: Record<string, string>) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -37,6 +32,8 @@ const jsonResponse = (body: Record<string, unknown>, status = 200) =>
 // but it is already public through register / the GoTrue signup endpoint; this
 // endpoint deliberately leaks no *additional* fact.
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
+  const jsonResponse = (body: Record<string, unknown>, status = 200) => jsonResponseBase(body, status, corsHeaders)
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -47,7 +44,7 @@ Deno.serve(async (req) => {
 
   const ip = getClientIp(req)
   const ipLimit = await checkRateLimit(ip, "check-account")
-  if (!ipLimit.allowed) return rateLimitResponse(ipLimit.retryAfter)
+  if (!ipLimit.allowed) return rateLimitResponse(ipLimit.retryAfter, req)
 
   try {
     const body = await req.json().catch(() => ({}))
@@ -63,7 +60,7 @@ Deno.serve(async (req) => {
     // store never holds a raw address). This throttles someone probing many
     // addresses from rotating IPs.
     const emailLimit = await checkRateLimit(await sha256Hex(email), "check-account-email")
-    if (!emailLimit.allowed) return rateLimitResponse(emailLimit.retryAfter)
+    if (!emailLimit.allowed) return rateLimitResponse(emailLimit.retryAfter, req)
 
     const user = await findUserByEmail(supabase, email)
 

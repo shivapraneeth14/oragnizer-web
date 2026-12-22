@@ -29,7 +29,7 @@ Deno.serve(async (req) => {
     if (!user) return json(req, { error: "Unauthorized. Please sign in again." }, 401)
 
     const rl = await checkRateLimit(user.id, "get-organizer-activity")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const body = await req.json().catch(() => null) as Record<string, unknown> | null
     const communityId = typeof body?.community_id === "string" ? body.community_id : ""

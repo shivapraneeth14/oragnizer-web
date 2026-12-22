@@ -182,6 +182,8 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
     const endDate = new Date(data.end_date)
     if (!endDate.getTime() || endDate <= startDate) return "End date must be after start date"
     if (!data.category) return "Category is required"
+    const parsedPrice = parseFloat(data.price || "0")
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) return "Price cannot be negative"
 
     const { data: createdEvent, error } = await supabase
       .from("events")
@@ -198,7 +200,7 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
         latitude: data.latitude ? parseFloat(data.latitude) : null,
         longitude: data.longitude ? parseFloat(data.longitude) : null,
         capacity: data.capacity ? parseInt(data.capacity) : null,
-        price: Math.round(parseFloat(data.price || "0") * 100),
+        price: Math.round(parsedPrice * 100),
         status: data.status,
         discussion_enabled: data.discussion_enabled,
         discussion_restricted: data.discussion_restricted,
@@ -246,6 +248,8 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
     if (data.status === "draft" && currentEvent && (currentEvent.booked_count ?? 0) > 0) {
       return "Cannot revert event to draft when attendee registrations already exist"
     }
+    const parsedPrice = parseFloat(data.price || "0")
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) return "Price cannot be negative"
 
     const { error } = await supabase.from("events").update({
       title: data.title.trim(),
@@ -259,7 +263,7 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
       latitude: data.latitude ? parseFloat(data.latitude) : null,
       longitude: data.longitude ? parseFloat(data.longitude) : null,
       capacity: data.capacity ? parseInt(data.capacity) : null,
-      price: Math.round(parseFloat(data.price || "0") * 100),
+      price: Math.round(parsedPrice * 100),
       status: data.status,
       discussion_enabled: data.discussion_enabled,
       discussion_restricted: data.discussion_restricted,

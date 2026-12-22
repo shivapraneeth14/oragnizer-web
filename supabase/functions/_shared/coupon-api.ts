@@ -1,20 +1,8 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2"
 import { userHasCommunityPermission } from "./authz.ts"
 import { checkRateLimit, rateLimitResponse } from "./rate-limit.ts"
+import { getCorsHeaders } from "./cors.ts"
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json", ...corsHeaders },
-  })
-}
 
 function normalizeScopes(input: unknown): Array<{ scope_type: string; community_id: string | null; event_id: string | null }> {
   if (!Array.isArray(input)) return []
@@ -42,6 +30,16 @@ export async function handleCouponManagement(
   supabase: SupabaseClient,
   creatorType: "admin" | "organizer",
 ): Promise<Response> {
+  const corsHeaders = getCorsHeaders(req, {
+    methods: "POST, OPTIONS",
+    headers: "Content-Type, Authorization, apikey, x-client-info",
+  })
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json", ...corsHeaders },
+    })
+
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405)
 
@@ -53,7 +51,7 @@ export async function handleCouponManagement(
     if (authError || !user) return json({ error: "Your session has expired. Please sign in again." }, 401)
 
     const rl = await checkRateLimit(user.id, "coupon-management")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const body = await req.json().catch(() => null)
     const action = String(body?.action ?? "list")

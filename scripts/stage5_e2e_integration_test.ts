@@ -385,7 +385,7 @@ try {
     body: JSON.stringify({
       event_id: p2EventId,
       policy_acknowledged: true,
-      policy_version: "2026-11-20",
+      policy_version: "2026-12-22",
       source: "web"
     })
   })

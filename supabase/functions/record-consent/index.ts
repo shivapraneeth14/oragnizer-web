@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { CONSENT_VERSION, isValidConsentSource } from "../_shared/consent.ts"
@@ -7,14 +8,8 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-function json(body: unknown, status = 200): Response {
+function jsonBase(body: unknown, status = 200, corsHeaders: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -27,6 +22,8 @@ function bearerToken(req: Request): string {
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "GET, POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
+  const json = (body: unknown, status = 200) : Response => jsonBase(body, status, corsHeaders)
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
 
   const jwt = bearerToken(req)

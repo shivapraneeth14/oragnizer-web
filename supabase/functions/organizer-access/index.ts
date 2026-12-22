@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
     if (!user) return json(req, { error: "Unauthorized. Please sign in again." }, 401)
 
     const rl = await checkRateLimit(user.id, "organizer-access")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const { relations, error } = await resolveAccessRelations(supabase, user)
     if (error) {

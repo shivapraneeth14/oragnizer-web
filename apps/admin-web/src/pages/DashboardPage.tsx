@@ -16,8 +16,21 @@ interface FinancialKpis {
   timestamp: string
 }
 
+interface OverviewCounts {
+  communities: number | null
+  users: number | null
+  events: number | null
+  members: number | null
+}
+
 export default function DashboardPage() {
-  const [counts, setCounts] = useState({ communities: 0, users: 0, events: 0, members: 0 })
+  const [counts, setCounts] = useState<OverviewCounts>({
+    communities: 0,
+    users: 0,
+    events: 0,
+    members: 0,
+  })
+  const [countsError, setCountsError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [financialKpis, setFinancialKpis] = useState<FinancialKpis | null>(null)
   const [loadingKpis, setLoadingKpis] = useState(true)
@@ -27,16 +40,25 @@ export default function DashboardPage() {
       supabase.from("communities").select("id", { count: "exact", head: true }),
       supabase.from("profiles").select("id", { count: "exact", head: true }),
       supabase.from("events").select("id", { count: "exact", head: true }),
-      supabase.from("community_members").select("id", { count: "exact", head: true }),
+      // community_members has a composite PK (community_id, user_id) and no id column.
+      supabase.from("community_members").select("community_id", { count: "exact", head: true }),
     ]).then(([c, p, e, m]) => {
+      if (c.error || p.error || e.error || m.error) {
+        setCountsError("Some platform overview counts could not be loaded. Please refresh.")
+      } else {
+        setCountsError(null)
+      }
       setCounts({
-        communities: c.count ?? 0,
-        users: p.count ?? 0,
-        events: e.count ?? 0,
-        members: m.count ?? 0,
+        communities: c.error ? null : c.count ?? 0,
+        users: p.error ? null : p.count ?? 0,
+        events: e.error ? null : e.count ?? 0,
+        members: m.error ? null : m.count ?? 0,
       })
       setLoading(false)
-    }, () => setLoading(false))
+    }, () => {
+      setCountsError("Some platform overview counts could not be loaded. Please refresh.")
+      setLoading(false)
+    })
 
     // Load Financial Observability KPIs (Milestone D)
     supabase
@@ -54,11 +76,19 @@ export default function DashboardPage() {
       <div>
         <h3 className="text-xl font-semibold text-neutral-900">Platform Overview</h3>
         <p className="mt-2 text-sm text-neutral-500">Summary of all activity across chigzo.</p>
+        {countsError && (
+          <div
+            role="alert"
+            className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+          >
+            {countsError}
+          </div>
+        )}
         <div className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard title="Total Communities" value={loading ? "..." : counts.communities} label="All communities on the platform" />
-          <StatCard title="Total Users" value={loading ? "..." : counts.users} label="All registered users" />
-          <StatCard title="Total Events" value={loading ? "..." : counts.events} label="All events across communities" />
-          <StatCard title="Total Memberships" value={loading ? "..." : counts.members} label="Total community memberships" />
+          <StatCard title="Total Communities" value={loading ? "..." : counts.communities ?? "—"} label="All communities on the platform" />
+          <StatCard title="Total Users" value={loading ? "..." : counts.users ?? "—"} label="All registered users" />
+          <StatCard title="Total Events" value={loading ? "..." : counts.events ?? "—"} label="All events across communities" />
+          <StatCard title="Total Memberships" value={loading ? "..." : counts.members ?? "—"} label="Total community memberships" />
         </div>
       </div>
 

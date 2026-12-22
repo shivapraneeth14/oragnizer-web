@@ -1,3 +1,4 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2"
 import { recordAlert } from "../_shared/alerts.ts"
@@ -12,6 +13,7 @@ import {
   shouldFlagExhausted,
 } from "../_shared/refund-retry.ts"
 import {
+  PENDING_GIVE_UP_AFTER_MS,
   resolvePendingPayment,
   type PendingDeps,
 } from "../_shared/reconcile-pending.ts"
@@ -24,11 +26,6 @@ const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 const RECONCILE_SECRET = optionalEnv("RECONCILE_SECRET")
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-reconcile-secret",
-}
 
 // Everything the pending-payment resolver needs from the real world. Kept as
 // an explicit dependency object so the decision/ordering can be unit-tested
@@ -351,9 +348,9 @@ async function retryPendingRefunds(): Promise<number> {
 
       // No provider refund yet, or the last one failed: issue/retry one.
       // POLICY INTEGRITY: refundRetryPlan uses the persisted owed amount and
-      // cancellation type — never re-derives. A failed customer-cancellation
-      // refund retries exactly the owed ticket (platform fee excluded); an
-      // organizer-cancellation refund retries the full amount.
+      // cancellation type — never re-derives. A failed confirmed-booking
+      // refund retries exactly the persisted ticket amount (platform fee
+      // excluded); a never-confirmed capture retries the full persisted amount.
       const { amount: retryAmount, reason: retryReason } = refundRetryPlan(pay)
       if (await processRefund(pay.id, retryAmount, retryReason)) handled++
     } catch (err) {
@@ -392,13 +389,14 @@ async function retryPendingRefunds(): Promise<number> {
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, x-reconcile-secret" })
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
   if (req.method !== "POST") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
   // Throttle before the secret check so a flood of bad-secret calls cannot spam
   // the critical alert stream. The legitimate cron runs once per few minutes.
   const rl = await checkRateLimit(getClientIp(req), "reconcile-payments")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   const presentedSecret = req.headers.get("x-reconcile-secret") ?? ""
   if (!RECONCILE_SECRET || !safeEqual(presentedSecret, RECONCILE_SECRET)) {
@@ -574,7 +572,7 @@ Deno.serve(async (req) => {
               details: {
                 payment_id: pay.id,
                 razorpay_order_id: pay.razorpay_order_id,
-                note: "Pending >2h and Razorpay confirms no payment was captured — registration cancelled; manual review required",
+                note: `Pending >${Math.round(PENDING_GIVE_UP_AFTER_MS / 60000)}m and Razorpay confirms no payment was captured — registration cancelled; manual review required`,
               },
             })
             totalActions++

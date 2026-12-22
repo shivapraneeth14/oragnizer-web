@@ -49,7 +49,7 @@ Deno.test("acknowledgement validation is strict and source is audit-only", () =>
 })
 
 Deno.test("transaction and deletion versions are distinct from sign-in consent", () => {
-  assertEquals(TRANSACTION_POLICY_VERSION, "2026-11-20")
+  assertEquals(TRANSACTION_POLICY_VERSION, "2026-12-22")
   assertEquals(DELETION_POLICY_VERSION, "2026-11-20")
 })
 
@@ -57,11 +57,11 @@ Deno.test("payment requires and stores a per-payment acknowledgement", () => {
   assert(createPayment.includes("checkPolicyAcknowledgement(body, TRANSACTION_POLICY_VERSION)"))
   assert(createPayment.includes('action: "payment_policy_ack"'))
   assert(createPayment.includes("policy_version: TRANSACTION_POLICY_VERSION"))
-  assert(createPayment.includes("source: ackSource"))
-  assert(createPayment.includes("payment_ack_write_failed"))
+  assert(createPayment.includes("source: ack.source"))
+  assert(createPayment.includes("if (ackError) throw ackError"))
 
-  const ackAt = createPayment.indexOf("recordPaymentAcknowledgement(persistedPaymentId")
-  const orderAt = createPayment.indexOf("const order = await createRazorpayOrder")
+  const ackAt = createPayment.indexOf("await recordPaymentAcknowledgement(paymentId")
+  const orderAt = createPayment.indexOf("createProviderOrder(order, paymentId, registrationId)")
   assert(ackAt >= 0 && orderAt >= 0 && ackAt < orderAt, "proof must exist before a live order")
 })
 
@@ -93,7 +93,7 @@ Deno.test("deletion validates before idempotency and stores proof; keep-account 
 Deno.test("smoke scripts send the acknowledgement fields", () => {
   for (const src of [smoke1, smoke5, smoke2]) {
     assert(src.includes("policy_acknowledged: true"))
-    assert(src.includes('policy_version: "2026-11-20"'))
+    assert(src.includes('policy_version: "2026-12-22"'))
     assert(src.includes('source: "web"'))
   }
 })
