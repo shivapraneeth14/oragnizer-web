@@ -1300,7 +1300,6 @@ export default function PayoutSection({ communityId }: Props) {
                   Reason for Dispute <span className="text-red-500">*</span>
                 </label>
                 <textarea
-                  required
                   rows={3}
                   value={disputeReason}
                   onChange={(e) => setDisputeReason(e.target.value)}

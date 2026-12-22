@@ -25,8 +25,9 @@ export const privacySections: LegalSection[] = [
           <strong>Payment information:</strong> when you buy event tickets, payment is processed
           through Razorpay. Card details and UPI details are entered directly in Razorpay's
           checkout and are not stored on our servers. We store the booking record, the amount,
-          the payment status, and refund records (purchase history). Organizers receiving
-          payouts are onboarded and paid out through Cashfree.
+          the payment status, and refund records (purchase history). Organizer payouts are
+          recorded manually by platform administrators and paid to the organizer's verified bank
+          account or UPI details.
         </p>
         <p>
           <strong>Sign-in information:</strong> if you sign in with Google, we receive your name
@@ -69,7 +70,7 @@ export const privacySections: LegalSection[] = [
           <li><strong>Razorpay</strong> — payment processing, refunds, and fraud prevention.</li>
           <li><strong>Cloudinary</strong> — image and media hosting.</li>
           <li><strong>Google</strong> — Google Sign-in (if you choose it).</li>
-          <li><strong>Cashfree</strong> — payouts to community organizers.</li>
+          <li><strong>Bank / UPI transfer</strong> — organizer payouts, recorded manually by platform administrators using the organizer&apos;s verified bank or UPI details.</li>
           <li><strong>Supabase</strong> — hosting, authentication, database, and realtime infrastructure for the Services.</li>
         </ul>
         <p>

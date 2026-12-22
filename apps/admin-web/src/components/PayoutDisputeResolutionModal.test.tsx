@@ -97,6 +97,26 @@ describe("PayoutDisputeResolutionModal", () => {
     expect(screen.getByText("Funds not credited to bank account as of 48h.")).toBeInTheDocument()
   })
 
+  it("shows the custom error when audit notes are empty", async () => {
+    const user = userEvent.setup()
+    render(
+      <PayoutDisputeResolutionModal
+        isOpen={true}
+        transaction={sampleDisputedTx}
+        mode="reconfirm"
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /Request Re-confirmation/i }))
+
+    expect(
+      await screen.findByText(/Audit notes and explanation are required \(minimum 10 characters\)/i)
+    ).toBeInTheDocument()
+    expect(mockOnSuccess).not.toHaveBeenCalled()
+  })
+
   it("rejects audit notes shorter than 10 characters", async () => {
     const user = userEvent.setup()
     render(

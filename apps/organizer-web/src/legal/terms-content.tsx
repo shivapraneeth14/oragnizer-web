@@ -50,7 +50,7 @@ export const termsSections: LegalSection[] = [
         You agree not to misuse the Services, including: violating any law; posting
         threatening, harassing, or infringing content; impersonating others; attempting to
         interfere with or break the security of the Services or our providers (including
-        Supabase, Cloudinary, Razorpay, and Cashfree); reselling tickets or accounts in
+        Supabase, Cloudinary, and Razorpay); reselling tickets or accounts in
         violation of an event's terms; or using the Services to conduct fraudulent
         transactions.
       </p>

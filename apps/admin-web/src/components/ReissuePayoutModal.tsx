@@ -167,7 +167,6 @@ export default function ReissuePayoutModal({ isOpen, transaction, onClose, onSuc
               New UTR / Bank Reference <span className="text-red-500">*</span>
             </label>
             <input
-              required
               type="text"
               value={utr}
               onChange={(e) => setUtr(e.target.value)}
@@ -196,7 +195,6 @@ export default function ReissuePayoutModal({ isOpen, transaction, onClose, onSuc
               Admin Resolution Notes (min 10 chars) <span className="text-red-500">*</span>
             </label>
             <textarea
-              required
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}

@@ -259,6 +259,28 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     })
   })
 
+  it("shows the app error for a past start date instead of relying on native validation", async () => {
+    const user = userEvent.setup()
+    const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
+    const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
+    const initial: EventFormData = {
+      title: "Past Date Test", description: "", image_url: "", video_url: "",
+      category: "Technology", start_date: futureStart, end_date: futureEnd,
+      location: "MG Road, Bengaluru", latitude: "12.9716", longitude: "77.5946",
+      capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+    render(<EventForm initial={initial} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    fireEvent.change(document.getElementById("event-start-date")!, {
+      target: { value: "2020-01-01T10:00" },
+    })
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
+
+    expect(await screen.findByText("Start date cannot be in the past")).toBeInTheDocument()
+    expect(mockOnSave).not.toHaveBeenCalled()
+  })
+
   it("only closes from the top close button, not from Cancel, backdrop or Escape", async () => {
     const user = userEvent.setup()
 

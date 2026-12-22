@@ -106,11 +106,17 @@ export function rateLimitResponse(retryAfter: number): Response {
 }
 
 export function getClientIp(req: Request): string {
-  // Never trust the LEFTMOST x-forwarded-for entry: that is whatever the
-  // caller supplied, so an attacker can mint a fresh rate-limit bucket per
-  // request by rotating it. Prefer the platform-set x-real-ip; otherwise use
-  // the RIGHTMOST x-forwarded-for hop, which is the one appended by the
-  // trusted edge proxy.
+  // Supabase Edge sits behind Cloudflare. On TEST we observed:
+  //   cf-connecting-ip: <stable client IP>
+  //   x-forwarded-for: <client>,<client>, <varying Cloudflare egress IP>
+  // so the rightmost hop is NOT a stable client identity there. CF-Connecting-IP
+  // is set by Cloudflare and cannot be spoofed by the caller; use it first.
+  const cfIp = req.headers.get("cf-connecting-ip")?.trim()
+  if (cfIp) return cfIp
+
+  // Local edge runtime / non-Cloudflare proxies: x-real-ip is a single
+  // platform-provided client IP. Never trust the leftmost x-forwarded-for
+  // entry because a caller could rotate it to mint fresh buckets.
   const realIp = req.headers.get("x-real-ip")?.trim()
   if (realIp) return realIp
 

@@ -125,6 +125,22 @@ describe("PayoutSection (Organizer Financial Observability & Payout Reconciliati
     })
   })
 
+  it("shows the custom error when dispute reason is empty", async () => {
+    const user = userEvent.setup()
+    render(<PayoutSection communityId="comm_mock_123" />)
+
+    const disputeBtns = await screen.findAllByRole("button", { name: /Dispute/i })
+    await user.click(disputeBtns[0])
+    await screen.findByText(/Dispute Manual Settlement/i)
+
+    await user.click(screen.getByRole("button", { name: /Submit Dispute/i }))
+
+    expect(
+      await screen.findByText(/Please provide a reason for disputing this payout\./i)
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Dispute Manual Settlement/i)).toBeInTheDocument()
+  })
+
   it("handles race condition gracefully when payout is no longer pending", async () => {
     const user = userEvent.setup()
 

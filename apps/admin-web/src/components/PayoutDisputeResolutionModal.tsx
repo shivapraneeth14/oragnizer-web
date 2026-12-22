@@ -231,7 +231,6 @@ export default function PayoutDisputeResolutionModal({
               {copy.notesLabel} <span className="text-red-500">*</span>
             </label>
             <textarea
-              required
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}

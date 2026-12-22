@@ -271,7 +271,7 @@ export default function EventForm({ initial, communityId, eventId, saving, error
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown} className="space-y-4 px-4 py-5 sm:px-6">
+        <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown} noValidate className="space-y-4 px-4 py-5 sm:px-6">
           {/* Image */}
           <div>
             <label className="mb-1 block text-xs font-medium text-neutral-500">Event Image</label>
