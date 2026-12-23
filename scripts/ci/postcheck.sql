@@ -4,7 +4,7 @@ select 'scheduled job missing: ' || j as problem
                     'lapse-cancellation-requests', 'check-worker-health', 'prune-rate-limits']) j
  where not exists (select 1 from cron.job c where c.jobname = j and c.active)
 union all
-select 'Vault secret missing: ' || s from unnest(array['project_url', 'reconcile_secret', 'purge_secret']) s
+select 'Vault secret missing: ' || s from unnest(array['project_url', 'reconcile_service_key', 'purge_secret']) s
  where not exists (select 1 from vault.secrets v where v.name = s)
 union all
 select 'table without row level security: ' || relname from pg_class
