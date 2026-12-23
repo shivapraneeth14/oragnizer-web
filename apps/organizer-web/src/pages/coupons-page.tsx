@@ -163,8 +163,7 @@ export default function CouponsPage() {
     const value = Number(form.discount_value || 0)
     let raw = form.discount_type === "percentage" ? Math.floor(base * Math.min(Math.max(value, 0), 100) / 100) : Math.round(value * 100)
     if (form.max_discount_amount) raw = Math.min(raw, Math.round(Number(form.max_discount_amount) * 100))
-    const maxSafe = Math.min(base, base + fee.total - 100)
-    const discount = Math.max(0, Math.min(raw, maxSafe))
+    const discount = Math.max(0, Math.min(raw, base))
     const customerTicket = base - discount
     return {
       eventTitle: firstEvent?.title ?? "Example ticket",
@@ -455,7 +454,7 @@ export default function CouponsPage() {
                     </label>
                     <label className="block">
                       <span className="text-xs font-medium text-neutral-600">{form.discount_type === "percentage" ? "Percentage off" : "Amount off (₹)"}</span>
-                      <input type="number" min={form.discount_type === "percentage" ? 1 : 1} max={form.discount_type === "percentage" ? 99 : undefined} step={form.discount_type === "flat" ? "0.01" : 1} value={form.discount_value} onChange={(e) => setForm({ ...form, discount_value: e.target.value })} className="mt-1 w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-cluvo-primary focus:ring-2 focus:ring-cluvo-primary/15" />
+                      <input type="number" min={form.discount_type === "percentage" ? 1 : 1} max={form.discount_type === "percentage" ? 100 : undefined} step={form.discount_type === "flat" ? "0.01" : 1} value={form.discount_value} onChange={(e) => setForm({ ...form, discount_value: e.target.value })} className="mt-1 w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-cluvo-primary focus:ring-2 focus:ring-cluvo-primary/15" />
                     </label>
                     <label className="block">
                       <span className="text-xs font-medium text-neutral-600">Maximum discount (₹, optional)</span>
@@ -466,7 +465,7 @@ export default function CouponsPage() {
                       <input type="number" min="0" step="0.01" value={form.min_ticket_amount} onChange={(e) => setForm({ ...form, min_ticket_amount: e.target.value })} placeholder="No minimum" className="mt-1 w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-cluvo-primary focus:ring-2 focus:ring-cluvo-primary/15" />
                     </label>
                   </div>
-                  <p className="mt-3 text-xs text-neutral-500">The discount is clamped to keep the ticket above ₹0 and the total payable at or above Razorpay’s ₹1 minimum. Fees and GST are never discounted.</p>
+                  <p className="mt-3 text-xs text-neutral-500">A discount can cover the whole ticket price. The platform fee is never discounted, and a booking whose total is below ₹1 cannot be paid online and is refused.</p>
                 </fieldset>
 
                 <div className="grid gap-4 sm:grid-cols-2">

@@ -132,7 +132,15 @@ Deno.serve(async (req) => {
       return reply({ state: "none", reason: "checkout_expired", payment_status: "failed", rebookable: true })
     }
 
-    return new Response(JSON.stringify({ state: "awaiting", registration_id: registration.id, payment_status: payment.status }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    // Razorpay says nobody has paid yet. While the hold lasts the customer may
+    // go back to the same checkout; create-payment checks Razorpay once more.
+    if (outcome?.state === "unpaid") {
+      const { data: open } = await supabase.from("payment_orders").select("expires_at")
+        .eq("payment_id", payment.id).eq("local_status", "active").gt("expires_at", new Date().toISOString())
+        .order("created_at", { ascending: false }).limit(1).maybeSingle()
+      if (open) return reply({ state: "awaiting", can_continue: true, expires_at: open.expires_at })
+    }
+    return reply({ state: "awaiting" })
   } catch (err) {
     console.error(err)
     return new Response(JSON.stringify({ error: "Something went wrong. Try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
