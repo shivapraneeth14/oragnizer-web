@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { useParams, Link } from "react-router-dom"
 import { supabase } from "../supabase"
 import { fetchAdminProfiles, type AdminProfile } from "../lib/admin-profiles"
+import DiscussionRestrictionsCard from "../components/DiscussionRestrictionsCard"
 import { daysRemaining, deletionDueAt } from "../lib/deletion"
 import { COMMUNITY_CLIENT_COLUMNS_SELECT, type Community, type CommunityMember, type Registration, type Event } from "shared"
 
@@ -298,6 +299,8 @@ export default function UserDetailPage() {
           </div>
         </div>
       </div>
+
+      {id && <DiscussionRestrictionsCard userId={id} />}
 
       <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-soft sm:p-6">
         <h4 className="text-sm font-semibold text-neutral-900">Owned Communities ({ownedCommunities.length})</h4>

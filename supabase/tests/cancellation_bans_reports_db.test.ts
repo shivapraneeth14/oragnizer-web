@@ -153,3 +153,20 @@ t("reports: warn, restrict, and reporting the same target again later", async ()
   id = (await report(r, "community", w.c)).rows[0].id
   assert((await act(id, "remove_message", null)).error); assert((await act(id, "restrict_discussion", null)).error); assertEquals((await act(id, "dismiss", null)).ok, true)
 })
+
+t("discussion: only the platform admin can lift or shorten a restriction the admin placed", async () => {
+  const w = await talk(); const a = await admin(); const x = await user("Bad"); await w.join(x); const m = await w.post(x)
+  const id = (await report(await user(), "event_message", m)).rows[0].id
+  assertEquals((await as(a, "select admin_moderate_report($1,'restrict_discussion','Abuse') r", [id], "aal2")).rows[0].r.ok, true)
+  const ban = async () => (await one("select id, placed_by_admin p, lifted_at is null active from discussion_bans where user_id=$1 order by created_at desc limit 1", [x]))
+  const b = await ban(); assertEquals([b.p, b.active], [true, true])
+  await denied(as(w.owner, "select lift_discussion_ban($1)", [b.id], "aal2"), "only Chigzo can lift it")
+  await denied(as(w.owner, "select restrict_from_discussion($1,$2,'24h','Shorter')", [w.e, x]), "Only Chigzo can change that")
+  assertEquals((await ban()).active, true); await denied(w.post(x), "row-level security")
+  assertEquals((await as(a, "select id from discussion_bans where user_id=$1", [x], "aal2")).rows.length, 1)
+  assertEquals((await as(a, "select lift_discussion_ban($1) r", [b.id], "aal2")).rows[0].r.ok, true)
+  assertEquals((await ban()).active, false); await w.join(x); await w.post(x)
+  // The community still manages its own restrictions.
+  const own = (await as(w.owner, "select restrict_from_discussion($1,$2,'24h','Spam') r", [w.e, x])).rows[0].r
+  assertEquals((await as(w.owner, "select lift_discussion_ban($1) r", [own.ban_id])).rows[0].r.ok, true)
+})

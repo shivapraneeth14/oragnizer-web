@@ -56,6 +56,7 @@ interface RestrictedUserWithProfile {
   user_id: string
   event_id: string | null
   expires_at: string | null
+  placed_by_admin?: boolean
   profiles: Pick<Profile, "first_name" | "last_name" | "email"> | null
 }
 
@@ -431,7 +432,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
   async function loadRestrictedUsers() {
     const { data, error } = await supabase
       .from("discussion_bans")
-      .select("id, user_id, event_id, expires_at, profiles:user_id(first_name, last_name)")
+      .select("id, user_id, event_id, expires_at, placed_by_admin, profiles:user_id(first_name, last_name)")
       .eq("community_id", event.community_id)
       .is("lifted_at", null)
       .or(`event_id.is.null,event_id.eq.${event.id}`)
@@ -1205,12 +1206,16 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                               {ru.event_id ? "This event" : "Whole community"} · {ru.expires_at ? `until ${formatDateTime(ru.expires_at)}` : "until lifted"}
                             </span>
                           </span>
-                          <button
-                            onClick={() => void liftRestriction(ru.user_id)}
-                            className="shrink-0 text-xs font-medium text-blue-600 hover:text-blue-800"
-                          >
-                            Unrestrict
-                          </button>
+                          {ru.placed_by_admin ? (
+                            <span className="shrink-0 text-xs text-neutral-500">Placed by Chigzo</span>
+                          ) : (
+                            <button
+                              onClick={() => void liftRestriction(ru.user_id)}
+                              className="shrink-0 text-xs font-medium text-blue-600 hover:text-blue-800"
+                            >
+                              Unrestrict
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>

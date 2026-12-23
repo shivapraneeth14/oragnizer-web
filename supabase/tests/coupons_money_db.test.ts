@@ -220,3 +220,23 @@ t("finished money states cannot be reopened, even by the service role", async ()
   await denied(q("update payment_orders set local_status='active' where payment_id=$1", [o.pay]), "cannot change")
   await denied(q("update payment_sales set ticket_amount=ticket_amount+1 where payment_id=$1", [o.pay]))
 })
+
+t("refund finished: a refunded late or second payment stops blocking account deletion and community closure", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const u = await user(); const o = await order(w, e, u)
+  const codes = async () => ({
+    person: (await one("select account_deletion_blockers($1) r", [u])).r.map((b: { code: string }) => b.code),
+    community: (await one("select community_closure_blockers($1) r", [w.c])).r.map((b: { code: string }) => b.code),
+  })
+  // Too late: the event is over when the money arrives.
+  await side("update events set start_date=now()-interval '3 hours', end_date=now()-interval '1 hour' where id=$1", [e])
+  assertEquals((await capture(o)).action, "refund_required")
+  assertEquals(await codes(), { person: ["refund_outstanding"], community: ["refunds_outstanding"] })
+  assertEquals((await one("select claim_payment_refund($1,null,106000) r", [o.pay])).r.error, undefined)
+  await one("select complete_payment_refund($1,true,$2,'processed',106000) r", [o.pay, `rfnd_${crypto.randomUUID()}`])
+  assertEquals((await one("select local_status s from payment_orders where payment_id=$1", [o.pay])).s, "refund_required")
+  assertEquals(await codes(), { person: [], community: [] })
+  // A second capture of another order of the same booking is owed until it is refunded too.
+  const second = `pay_${crypto.randomUUID()}`
+  await side("update payment_orders set local_status='duplicate_capture', razorpay_payment_id=$2, captured_amount=106000 where payment_id=$1", [o.pay, second])
+  assertEquals(await codes(), { person: ["refund_outstanding"], community: ["refunds_outstanding"] })
+})
