@@ -37,7 +37,7 @@ function makeProvider(opts: { postStatus?: number; postFails?: boolean } = {}) {
     }
     if (method === "POST" && u.endsWith("/refund")) {
       state.posts++
-      if (opts.postFails) throw new Error("provider refund failed")
+      if (opts.postFails) return new Response(JSON.stringify({ error: { description: "provider refund failed" } }), { status: 400 })
       if (opts.postStatus && opts.postStatus >= 500) {
         return new Response(JSON.stringify({ error: { description: "server error" } }), {
           status: opts.postStatus,

@@ -170,3 +170,20 @@ t("discussion: only the platform admin can lift or shorten a restriction the adm
   const own = (await as(w.owner, "select restrict_from_discussion($1,$2,'24h','Spam') r", [w.e, x])).rows[0].r
   assertEquals((await as(w.owner, "select lift_discussion_ban($1) r", [own.ban_id])).rows[0].r.ok, true)
 })
+
+t("refund review: an admin cannot record an invented or offline refund, and needs the second factor", async () => {
+  const w = await world(); const e = await w.ev(); const a = await admin(); const tk = await w.ticket(e)
+  const job = (await one("insert into event_cancellation_jobs(event_id,status) values ($1,'processing') returning id", [e])).id
+  const task = (await one("insert into refund_task_queue(job_id,event_id,registration_id,status,attempt_count) values ($1,$2,$3,'manual_review',5) returning id", [job, e, tk.id])).id
+  const resolve = (who: string, kind: string, aal = "aal2") => as(who, "select admin_resolve_refund_task($1,$2,$3,'rfnd_INVENTED1234','Paid the customer by bank transfer') r", [task, kind, a], aal)
+  await q("update app_security_config set mfa_enforced=true")
+  await denied(resolve(a, "adopt_provider_refund"), "checked at Razorpay")
+  await denied(resolve(a, "manual_settlement"), "only through Razorpay")
+  await denied(resolve(w.owner, "retry_task"), "Unauthorized")
+  assertEquals((await one("select status from refund_task_queue where id=$1", [task])).status, "manual_review")
+  let refused = false
+  try { await resolve(a, "retry_task", "aal1") } catch { refused = true }
+  assertEquals(refused, true)
+  assertEquals((await resolve(a, "retry_task")).rows[0].r.ok, true)
+  assertEquals((await one("select status, attempt_count n from refund_task_queue where id=$1", [task])), { status: "pending", n: 0 })
+})

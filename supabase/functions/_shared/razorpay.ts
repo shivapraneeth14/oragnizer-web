@@ -178,6 +178,11 @@ export async function razorpayRequest<T = any>(
           )
         }
         lastError = new RazorpayTimeoutError(`Razorpay request to ${path} timed out after ${timeoutMs}ms`)
+      } else if (isRefundPost && !/^Razorpay/.test(err?.name ?? "")) {
+        // A dropped connection or unreadable reply: the refund may have been made.
+        throw new RazorpayUncertainOutcomeError(
+          `Connection lost during refund request to ${path}. Outcome is uncertain.`,
+        )
       } else {
         lastError = err
       }

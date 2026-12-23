@@ -37,7 +37,7 @@ function makeProvider(
 
     if (method === "POST" && u.endsWith("/refund")) {
       state.posts++
-      if (opts.postFails) throw new Error("provider refund failed")
+      if (opts.postFails) return new Response(JSON.stringify({ error: { description: "provider refund failed" } }), { status: 400 })
       const body = JSON.parse(String(init?.body))
       const refund = { id: `ref_new_${state.posts}`, status: "processed", amount: body.amount }
       state.refunds.push(refund)

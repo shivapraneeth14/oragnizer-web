@@ -31,7 +31,7 @@ interface Props {
   onResolved: () => void
 }
 
-type ResolutionType = "adopt_provider_refund" | "retry_task" | "manual_settlement"
+type ResolutionType = "adopt_provider_refund" | "retry_task"
 
 export default function RefundManualReviewModal({
   isOpen,
@@ -42,8 +42,6 @@ export default function RefundManualReviewModal({
   const { user } = useAuth()
   const [resolutionType, setResolutionType] = useState<ResolutionType>("adopt_provider_refund")
   const [razorpayRefundId, setRazorpayRefundId] = useState("")
-  const [settlementMethod, setSettlementMethod] = useState<string>("bank_transfer")
-  const [referenceNumber, setReferenceNumber] = useState("")
   const [notes, setNotes] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -84,30 +82,6 @@ export default function RefundManualReviewModal({
         })
 
         if (fnError) throw fnError
-        if (data?.error) throw new Error(data.error)
-      } else if (resolutionType === "manual_settlement") {
-        const cleanRef = referenceNumber.trim()
-        if (!cleanRef || cleanRef.length < 10 || !/^[A-Za-z0-9_-]+$/.test(cleanRef)) {
-          throw new Error("A valid settlement reference / UTR is required (at least 10 alphanumeric characters).")
-        }
-        if (!notes.trim() || notes.trim().length < 20) {
-          throw new Error("Detailed settlement notes and evidence are required (minimum 20 characters).")
-        }
-
-        const { data, error: rpcError } = await supabase.rpc("admin_resolve_refund_task", {
-          p_task_id: task.id,
-          p_resolution_type: "manual_settlement",
-          p_admin_id: user.id,
-          p_razorpay_refund_id: cleanRef,
-          p_notes: notes.trim(),
-          p_evidence: {
-            settlement_method: settlementMethod,
-            reference_number: cleanRef,
-            notes: notes.trim(),
-          },
-        })
-
-        if (rpcError) throw rpcError
         if (data?.error) throw new Error(data.error)
       } else if (resolutionType === "retry_task") {
         const { data, error: rpcError } = await supabase.rpc("admin_resolve_refund_task", {
@@ -299,32 +273,6 @@ export default function RefundManualReviewModal({
                   </p>
                 </div>
               </label>
-
-              {/* Option 3: Manual Offline Settlement */}
-              <label
-                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-all ${
-                  resolutionType === "manual_settlement"
-                    ? "border-cluvo-primary bg-pink-50/40 ring-1 ring-cluvo-primary"
-                    : "border-neutral-200 bg-white hover:bg-neutral-50"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="resolution"
-                  value="manual_settlement"
-                  checked={resolutionType === "manual_settlement"}
-                  onChange={() => setResolutionType("manual_settlement")}
-                  className="mt-1 h-4 w-4 text-cluvo-primary focus:ring-cluvo-primary"
-                />
-                <div className="flex-1">
-                  <span className="text-xs font-bold text-neutral-900">
-                    3. Record Offline / Direct Settlement
-                  </span>
-                  <p className="mt-0.5 text-xs text-neutral-500">
-                    Use when the refund was sent directly to the customer via IMPS/NEFT/UPI transfer outside of Razorpay. Requires an audited reference/UTR.
-                  </p>
-                </div>
-              </label>
             </div>
           </div>
 
@@ -348,75 +296,18 @@ export default function RefundManualReviewModal({
             </div>
           )}
 
-          {resolutionType === "manual_settlement" && (
-            <div className="space-y-3 animate-in fade-in duration-150">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-neutral-700">
-                  Settlement Method <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  value={settlementMethod}
-                  onChange={(e) => setSettlementMethod(e.target.value)}
-                  className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-900 focus:border-cluvo-primary focus:outline-none focus:ring-1 focus:ring-cluvo-primary bg-white"
-                >
-                  <option value="bank_transfer">Bank Transfer (NEFT / IMPS / RTGS)</option>
-                  <option value="upi">UPI Direct Transfer</option>
-                  <option value="cash">Direct Cash Handover</option>
-                  <option value="cheque">Account Payee Cheque</option>
-                  <option value="dispute_resolution">Dispute / Legal Settlement</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-neutral-700">
-                  Bank Reference Number / UTR <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={referenceNumber}
-                  onChange={(e) => setReferenceNumber(e.target.value)}
-                  placeholder="e.g. UTR429381028481 (min 10 chars)"
-                  className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-xs font-mono font-semibold text-neutral-900 focus:border-cluvo-primary focus:outline-none focus:ring-1 focus:ring-cluvo-primary"
-                  required
-                />
-                <p className="text-[11px] text-neutral-500">
-                  Unique bank UTR or IMPS reference number (minimum 10 alphanumeric characters).
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-neutral-700">
-                  Settlement Details & Justification Notes <span className="text-rose-500">*</span>
-                </label>
-                <textarea
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  rows={2}
-                  placeholder="e.g. Direct IMPS transfer to customer HDFC Acct ending 4910 on 2026-10-31 per ticket refund request (min 20 chars)..."
-                  className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-900 focus:border-cluvo-primary focus:outline-none focus:ring-1 focus:ring-cluvo-primary"
-                  required
-                />
-                <p className="text-[11px] text-neutral-500">
-                  Comprehensive audit justification for accounting and dispute compliance (minimum 20 characters).
-                </p>
-              </div>
-            </div>
-          )}
-
-          {resolutionType !== "manual_settlement" && (
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-neutral-700">
-                Audit Notes (Optional)
-              </label>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={2}
-                placeholder="Add context for internal financial audit log..."
-                className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-xs text-neutral-900 focus:border-cluvo-primary focus:outline-none focus:ring-1 focus:ring-cluvo-primary"
-              />
-            </div>
-          )}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-neutral-700">
+              Audit Notes (Optional)
+            </label>
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={2}
+              placeholder="Add context for internal financial audit log..."
+              className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-xs text-neutral-900 focus:border-cluvo-primary focus:outline-none focus:ring-1 focus:ring-cluvo-primary"
+            />
+          </div>
 
           {/* Action Buttons */}
           <div className="pt-3 border-t border-neutral-200 flex items-center justify-end gap-2.5">

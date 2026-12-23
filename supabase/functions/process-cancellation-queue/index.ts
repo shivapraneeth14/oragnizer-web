@@ -167,6 +167,8 @@ Deno.serve(async (req) => {
                 status: "pending",
                 next_attempt_at: new Date(Date.now() + 30_000).toISOString(),
                 error_message: "Provider unavailable while checking unpaid order; retry scheduled",
+                // Waiting is not a failed refund attempt.
+                attempt_count: Math.max(0, task.attempt_count - 1),
                 updated_at: new Date().toISOString(),
               }).eq("id", task.id)
               continue
@@ -253,6 +255,8 @@ Deno.serve(async (req) => {
               status: "pending",
               next_attempt_at: new Date(Date.now() + 30_000).toISOString(),
               error_message: "Concurrent claim conflict; backoff scheduled",
+                // Waiting is not a failed refund attempt.
+                attempt_count: Math.max(0, task.attempt_count - 1),
               updated_at: new Date().toISOString(),
             }).eq("id", task.id)
             continue
