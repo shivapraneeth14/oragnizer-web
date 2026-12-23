@@ -14,6 +14,7 @@ interface Beneficiary {
   bank_ifsc: string
   label: string
   is_active: boolean
+  has_full_number?: boolean
 }
 
 export default function PaymentAccounts({ communityId }: Props) {
@@ -134,6 +135,9 @@ export default function PaymentAccounts({ communityId }: Props) {
               <div className="min-w-0">
                 <p className="font-medium text-neutral-800 truncate">{b.label || b.account_holder}</p>
                 <p className="text-xs text-neutral-500 truncate">{b.account_holder} · {b.bank_ifsc} · {b.bank_account_number}</p>
+                {b.is_active && b.has_full_number === false && (
+                  <p className="text-xs text-amber-700">Add this account again so we have its full number for payouts.</p>
+                )}
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">

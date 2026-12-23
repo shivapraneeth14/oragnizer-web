@@ -1,6 +1,6 @@
 // Account deletion, community closure, profile privacy and database hardening on
 // a real Postgres. Run like rbac_tix_db.test.ts (CHECKOUT_TEST_DB_URL = throwaway local database).
-import { assert, assertEquals } from "jsr:@std/assert"
+import { assert, assertEquals, assertRejects } from "jsr:@std/assert"
 import { as, denied, one, q, side, t, user, world } from "./_db.ts"
 
 const svc = async (fn: string, ...a: unknown[]) =>
@@ -318,16 +318,16 @@ t("pause: an admin can stop new bookings everywhere, and only an admin with a se
 
 t("suspension: no new payout account, no switch and no application; removal still works", async () => {
   const w = await world(); const owner = (await one("select owner_id o from communities where id=$1", [w.c])).o
-  const change = (action: string, id: string | null = null, number = "xxxxxx1111", who = owner) =>
+  const change = (action: string, id: string | null = null, number = "5010001111", who = owner) =>
     svc("change_payout_account", who, w.c, action, id, "Meera K", number, "HDFC0000001", "Main")
   const rows = () => q("select id, is_active a from community_beneficiaries where community_id=$1 order by created_at, id", [w.c])
-  assertEquals((await change("add")).ok, true); assertEquals((await change("add", null, "xxxxxx2222")).ok, true)
+  assertEquals((await change("add")).ok, true); assertEquals((await change("add", null, "5010002222")).ok, true)
   assertEquals((await change("add")).error, "duplicate_account")
-  assertEquals((await change("add", null, "xxxxxx9999", await user())).error, "not_owner")
+  assertEquals((await change("add", null, "5010009999", await user())).error, "not_owner")
   const off = (await rows()).find((r: { a: boolean }) => !r.a)!.id; const on = (await rows()).find((r: { a: boolean }) => r.a)!.id
   assertEquals((await change("remove", on)).error, "account_active")
   await side("update profiles set suspended_at=now(), suspension_reason='Account takeover' where id=$1", [owner])
-  assertEquals((await change("add", null, "xxxxxx3333")).error, "account_suspended")
+  assertEquals((await change("add", null, "5010003333")).error, "account_suspended")
   assertEquals((await change("switch", off)).error, "account_suspended")
   // The table refuses too, whatever code writes to it.
   await denied(q("insert into community_beneficiaries(community_id,cashfree_beneficiary_id,account_holder,bank_account_number,bank_ifsc,is_active) values ($1,'x','X','xxxxxx4444','HDFC0000001',false)", [w.c]), "account_suspended")
@@ -342,7 +342,7 @@ t("suspension: no new payout account, no switch and no application; removal stil
 t("payout accounts: switching at the same time always leaves exactly one in use", async () => {
   const w = await world(); const owner = (await one("select owner_id o from communities where id=$1", [w.c])).o
   const change = (...a: unknown[]) => svc("change_payout_account", owner, w.c, ...a)
-  const added = await Promise.all(Array.from({ length: 6 }, (_, i) => change("add", null, "Meera K", `xxxxxx000${i}`, "HDFC0000001", "A")))
+  const added = await Promise.all(Array.from({ length: 6 }, (_, i) => change("add", null, "Meera K", `501000000${i}`, "HDFC0000001", "A")))
   assert(added.every((r) => r.ok))
   const ids = (await q("select id from community_beneficiaries where community_id=$1", [w.c])).map((r: { id: string }) => r.id)
   await Promise.all(Array.from({ length: 24 }, (_, i) => change("switch", ids[i % ids.length])))
@@ -358,4 +358,40 @@ t("deletion: staff access stops while deletion is scheduled and returns if the a
   assertEquals(await may(), true)
   assertEquals((await start(staff)).ok, true); assertEquals(await may(), false)
   assertEquals((await cancel(staff)).cancelled, true); assertEquals(await may(), true)
+})
+
+t("bank numbers: encrypted, masked everywhere, revealed only to an admin with a second factor, and erased", async () => {
+  const w = await world(); const [admin, other] = [await user("Admin"), await user()]
+  const owner = (await one("select owner_id o from communities where id=$1", [w.c])).o; const number = "50100098765432"
+  await side("update profiles set is_admin=true where id=$1", [admin]); await q("update app_security_config set mfa_enforced=true")
+  const add = (n: string, ifsc = "HDFC0000001") => svc("change_payout_account", owner, w.c, "add", null, "Meera K", n, ifsc, "Main")
+  const secrets = async () => (await one("select count(*)::int n from vault.secrets where name like 'beneficiary_%' and name in (select 'beneficiary_'||id from community_beneficiaries where community_id=$1)", [w.c])).n
+  assertEquals((await add("xxxxxx5432")).error, "invalid_number")
+  assertEquals((await add(number)).ok, true)
+  assertEquals((await add(number)).error, "duplicate_account")
+  // Same last four digits and branch, but a different account.
+  assertEquals((await add("50100011115432")).ok, true); assertEquals(await secrets(), 2)
+  const b = await one("select id, bank_account_number n, has_full_number f from community_beneficiaries where community_id=$1 and not is_active", [w.c])
+  assertEquals([b.n, b.f], ["xxxxxx5432", true])
+  assertEquals((await one("select secret s from vault.secrets where name=$1", [`beneficiary_${b.id}`])).s.includes(number), false)
+
+  const reveal = (who: string, aal = "aal2", id = b.id) => as(who, "select admin_reveal_beneficiary($1,$2) r", [w.c, id], aal)
+  const seen = async () => (await one("select count(*)::int n from payment_audit_log where action='beneficiary_full_reveal' and details->>'community_id'=$1", [w.c])).n
+  for (const [who, aal] of [[owner, "aal2"], [other, "aal2"], [admin, "aal1"]]) await assertRejects(() => reveal(who, aal))
+  assertEquals(await seen(), 0)
+  assertEquals((await reveal(admin)).rows[0].r.bank_account_number, number); assertEquals(await seen(), 1)
+  // Nobody reads the store, and the owner cannot rewrite an account directly.
+  for (const who of [owner, admin]) await assertRejects(() => as(who, "select * from beneficiary_account_secrets", [], "aal2"))
+  await assertRejects(() => as(owner, "update community_beneficiaries set bank_ifsc='ICIC0000009' where id=$1", [b.id]))
+  await assertRejects(() => as(owner, "insert into community_beneficiaries(community_id,cashfree_beneficiary_id,account_holder,bank_account_number,bank_ifsc) values ($1,'x','X','1','HDFC0000001')", [w.c]))
+  await assertRejects(() => as(owner, "delete from community_beneficiaries where id=$1", [b.id]))
+  assertEquals((await as(owner, "select count(*)::int n from community_beneficiaries where community_id=$1", [w.c])).rows[0].n, 2)
+  assertEquals((await as(other, "select count(*)::int n from community_beneficiaries where community_id=$1", [w.c])).rows[0].n, 0)
+
+  // Removing or redacting an account erases its number; no false reveal is recorded.
+  assertEquals((await svc("change_payout_account", owner, w.c, "remove", b.id)).ok, true)
+  assertEquals((await one("select count(*)::int n from vault.secrets where name=$1", [`beneficiary_${b.id}`])).n, 0)
+  const last = (await one("update community_beneficiaries set bank_account_number='[redacted]' where community_id=$1 returning id", [w.c])).id
+  assertEquals(await secrets(), 0)
+  assertEquals((await reveal(admin, "aal2", last)).rows[0].r.error, "full_number_not_stored"); assertEquals(await seen(), 1)
 })

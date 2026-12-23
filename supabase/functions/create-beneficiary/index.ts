@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
       p_community_id: community_id,
       p_action: "add",
       p_holder: cleanHolder,
-      p_number: "xxxxxx" + cleanAccount.slice(-4),
+      p_full_number: cleanAccount, // encrypted by the database; only the last four digits are shown
       p_ifsc: ifscUpper,
       p_label: label ? String(label).trim() : null,
     })

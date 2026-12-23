@@ -325,7 +325,11 @@ export default function FinancialsPage() {
       })
       if (error) throw new Error(error.message)
       if (!data || data.ok === false) {
-        setRevealError(data?.error === "beneficiary_not_found" ? "Beneficiary not found." : "Could not reveal the account number.")
+        setRevealError(
+          data?.error === "beneficiary_not_found" ? "Beneficiary not found."
+          : data?.error === "full_number_not_stored" ? "Only the last 4 digits are on file. Ask the organizer to add this account again in Settings, Payment Accounts."
+          : "Could not reveal the account number.",
+        )
         return
       }
       setRevealedAccount(data.bank_account_number as string)

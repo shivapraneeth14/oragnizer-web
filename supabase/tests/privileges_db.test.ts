@@ -7,7 +7,7 @@ t("privileges: clients can write only where the apps do", async () => {
     where c.relnamespace='public'::regnamespace and c.relkind in ('r','v') and
       case when p='DELETE' then has_table_privilege('authenticated',c.oid,p) else has_any_column_privilege('authenticated',c.oid,p) end group by 1`)
   assertEquals(Object.fromEntries(rows.map((r) => [r.t, r.p])), {
-    admin_alerts: "UPDATE", communities: "UPDATE", community_beneficiaries: "DELETE,INSERT,UPDATE", community_members: "DELETE,INSERT",
+    admin_alerts: "UPDATE", communities: "UPDATE", community_members: "DELETE,INSERT",
     content_reports: "INSERT", event_messages: "DELETE,INSERT,UPDATE", events: "DELETE,INSERT,UPDATE", media: "DELETE,INSERT",
     notifications: "UPDATE", profiles: "UPDATE", user_blocks: "DELETE,INSERT", wishlist: "DELETE,INSERT,UPDATE",
   })

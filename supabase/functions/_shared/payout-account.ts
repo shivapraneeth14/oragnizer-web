@@ -6,6 +6,7 @@ const REFUSALS: Record<string, [number, string]> = {
   not_owner: [403, "Only the community owner can manage payout accounts"],
   account_suspended: [403, "Your account is suspended, so payout accounts cannot be changed. Please contact customer support."],
   community_closing: [409, COMMUNITY_CLOSING_MESSAGE],
+  invalid_number: [400, "Bank account number must be between 9 and 18 digits"],
   duplicate_account: [409, "This bank account is already added to this community."],
   account_not_found: [404, "Beneficiary not found"],
   account_active: [400, "Cannot remove active beneficiary. Switch to another account first."],
