@@ -176,6 +176,40 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
     expect(mockOnSuccess).not.toHaveBeenCalled()
   })
 
+  it("Entire Wallet pays ended events by name and never sends a payout without one (WAL-1)", async () => {
+    let single = 0
+    let sent: { p_allocations: { event_id: string; amount: number }[] } | null = null
+    server.use(
+      http.post(`${BASE_URL}/rest/v1/rpc/admin_record_manual_payout`, () => { single++; return HttpResponse.json({ ok: true }) }),
+      http.post(`${BASE_URL}/rest/v1/rpc/admin_record_combined_payout`, async ({ request }) => {
+        sent = (await request.json()) as typeof sent
+        return HttpResponse.json({ ok: true, transfer_id: "t-1" })
+      })
+    )
+    const row = { platformFee: 0, refunds: 0, settled: 0, pending: 0 }
+    render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={stableEvents}
+        eventSummaries={[
+          { id: "event-1", title: "React Meetup", gross: 30000, remainingBalance: 30000, eventEnded: true, ...row },
+          { id: "event-2", title: "Go Workshop", gross: 70000, remainingBalance: 70000, eventEnded: false, ...row },
+        ]}
+        beneficiary={stableBeneficiary}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: /Entire Wallet/i }))
+    expect(screen.getByText("Payout unlocks after the event ends")).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText(/UTR1234567890/), { target: { value: "UTR99887766" } })
+    fireEvent.click(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i }))
+    await waitFor(() => expect(sent).not.toBeNull())
+    expect(sent!.p_allocations).toEqual([{ event_id: "event-1", amount: 30000 }])
+    expect(single).toBe(0)
+  })
+
   it("warns administrator when payout amount exceeds available wallet balance", async () => {
     render(
       <ManualPayoutModal

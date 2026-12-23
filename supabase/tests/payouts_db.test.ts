@@ -1,0 +1,117 @@
+// WAL-1..14 on a real Postgres: money leaves only for ended, cleared events,
+// never twice, and only the owner can say it arrived.
+import { assert, assertEquals } from "jsr:@std/assert"
+import { as, denied, one, q, side, t, user, world } from "./_db.ts"
+
+type W = Awaited<ReturnType<typeof world>>
+const utr = () => `UTR${crypto.randomUUID().replace(/-/g, "").slice(0, 14).toUpperCase()}`
+const wallet = async (w: W) => (await one("select wallet_balance b from communities where id=$1", [w.c])).b
+const payouts = async (w: W) => (await one("select count(*) n from payout_items where community_id=$1", [w.c])).n
+const admin = async () => { const a = await user("Admin"); await side("update profiles set is_admin=true where id=$1", [a]); return a }
+const bank = (w: W) => q("insert into community_beneficiaries(community_id,account_holder,bank_account_number,bank_ifsc,label,is_active,cashfree_beneficiary_id) values ($1,'Owner','50100012345678','HDFC0001234','Main',true,$2)", [w.c, `b_${w.c}`])
+const end = (e: string) => side("update events set start_date=now()-interval '3 hours', end_date=now()-interval '1 minute' where id=$1", [e])
+
+async function sell(w: W, e: string, price: number) {
+  const u = await user()
+  const hold = (await one("select reserve_ticket_capacity($1,$2,600) r", [e, u])).r
+  const pay = (await one("insert into payments(registration_id,amount,status) values ($1,$2,'pending') returning id", [hold.registration_id, price])).id
+  const r = (await one("select prepare_payment_order($1,$2,$3,$4,$5,null,null,0,$6,now()+interval '1 hour') r",
+    [pay, hold.registration_id, u, e, w.c, crypto.randomUUID().slice(0, 30)])).r
+  assert(!r.error, JSON.stringify(r))
+  const po = await one("select id, amount from payment_orders where payment_id=$1", [pay]); const rz = `order_${crypto.randomUUID()}`
+  await q("update payment_orders set razorpay_order_id=$2, local_status='active' where id=$1", [po.id, rz])
+  await q("update payments set razorpay_order_id=$2 where id=$1", [pay, rz])
+  assertEquals((await one("select confirm_payment_order($1,$2,$3,'INR',$4) r", [pay, rz, po.amount, `pay_${crypto.randomUUID()}`])).r.action, "confirmed")
+  return { pay, u }
+}
+const manual = async (a: string, w: W, amount: number, e: string | null, ref = utr()) =>
+  (await as(a, "select admin_record_manual_payout($1,$2,$3,'IMPS',$4,null) r", [w.c, amount, ref, e], "aal2")).rows[0].r
+const combined = async (a: string, w: W, allocations: unknown[]) =>
+  (await as(a, "select admin_record_combined_payout($1,$2,$3,'IMPS',null) r", [w.c, JSON.stringify(allocations), utr()], "aal2")).rows[0].r
+async function ready(price = 100000) {
+  const w = await world(); await bank(w); const e = await w.ev("published", price); const s = await sell(w, e, price); return { w, e, s, a: await admin() }
+}
+
+t("a payout without an event is refused in every form, and so is one before the event ends", async () => {
+  const { w, e, a } = await ready()
+  await denied(manual(a, w, 1000, null), "Choose the event")
+  await denied(combined(a, w, [{ event_id: null, amount: 1000 }]), "Choose the event")
+  await denied(combined(a, w, [{ amount: 1000 }]), "Choose the event")
+  await denied(manual(a, w, 1000, e), "not officially ended")
+  await denied(q("insert into payout_items(community_id,event_id,amount,status) values ($1,$2,1000,'pending_confirmation')", [w.c, e]))
+  assertEquals(await payouts(w), 0); assertEquals(await wallet(w), 100000)
+  assertEquals((await one("select count(*) n from payout_transfers where community_id=$1", [w.c])).n, 0, "nothing half-written")
+})
+
+t("one unfinished event stops the whole combined payout", async () => {
+  const { w, e, a } = await ready(); const later = await w.ev("published", 50000); await sell(w, later, 50000); await end(e)
+  await denied(combined(a, w, [{ event_id: e, amount: 100000 }, { event_id: later, amount: 50000 }]), "not officially ended")
+  assertEquals(await payouts(w), 0)
+  assertEquals((await combined(a, w, [{ event_id: e, amount: 100000 }])).ok, true)
+})
+
+t("a payout needs a bank account, the right community and no more than is due", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); await sell(w, e, 100000); await end(e); const a = await admin()
+  await denied(manual(a, w, 1000, e), "bank account")
+  await bank(w)
+  const other = await ready(); await end(other.e)
+  await denied(manual(a, w, 1000, other.e), "does not belong")
+  await denied(manual(a, w, 100001, e)); await denied(manual(a, w, 0, e)); await denied(manual(a, w, -5, e))
+  assertEquals((await manual(a, w, 100000, e)).ok, true)
+  await denied(manual(a, w, 1, e))
+})
+
+t("a refund still owed to a customer holds the event's payout", async () => {
+  const { w, e, s, a } = await ready()
+  await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u]); await end(e)
+  await denied(manual(a, w, 1000, e), "before payout")
+})
+
+t("eight payouts at once for the same money: one is recorded", async () => {
+  const { w, e, a } = await ready(); await end(e)
+  const r = await Promise.allSettled(Array.from({ length: 8 }, () => manual(a, w, 100000, e)))
+  assertEquals(r.filter((x) => x.status === "fulfilled").length, 1); assertEquals(await payouts(w), 1)
+})
+
+t("the same bank reference cannot be used twice, even at once", async () => {
+  const { w, e, a } = await ready(); await end(e); const ref = utr()
+  const r = await Promise.allSettled([1, 2, 3, 4].map(() => manual(a, w, 1000, e, ref)))
+  assertEquals(r.filter((x) => x.status === "fulfilled").length, 1); assertEquals(await payouts(w), 1)
+})
+
+t("only the owner confirms; confirming five times at once moves the money once", async () => {
+  const { w, e, a } = await ready(); await end(e); await manual(a, w, 100000, e)
+  assertEquals(await wallet(w), 100000, "a pending payout is a reserve, not a movement")
+  const id = (await one("select id from payout_items where community_id=$1", [w.c])).id
+  const staff = await user("Staff"); await w.grant(staff, ["payout.view", "payout.manage"])
+  const confirm = (u: string) => as(u, "select organizer_confirm_manual_payout($1) r", [id])
+  const dispute = (u: string) => as(u, "select organizer_dispute_manual_payout($1,'Not received') r", [id])
+  for (const u of [staff, a, await user()]) { await denied(confirm(u), "Only the community owner"); await denied(dispute(u), "Only the community owner") }
+  const r = await Promise.allSettled(Array.from({ length: 5 }, () => confirm(w.owner)))
+  assert(r.some((x) => x.status === "fulfilled")); assertEquals(await wallet(w), 0)
+  assertEquals((await q("select coalesce(sum(amount),0)::bigint s from financial_journal where payout_id=$1", [id]))[0].s, 0)
+  assertEquals((await one("select count(*) n from financial_journal where payout_id=$1 and account_kind='organizer_wallet'", [id])).n, 1)
+})
+
+t("a disputed payout keeps its money reserved until it is reissued, once", async () => {
+  const { w, e, a } = await ready(); await end(e); await manual(a, w, 100000, e)
+  const id = (await one("select id from payout_items where community_id=$1", [w.c])).id
+  await as(w.owner, "select organizer_dispute_manual_payout($1,$2) r", [id, "The money has not reached our account"])
+  await denied(manual(a, w, 1, e))
+  const proof = { type: "bank_return_memo", reference: "RET-88213", description: "Bank memo shows the transfer was returned to us on Monday", attested: true }
+  const reissue = () => as(a, "select admin_reissue_disputed_payout($1,$2,'NEFT',null,$3) r", [id, utr(), JSON.stringify(proof)], "aal2")
+  const r = await Promise.allSettled([reissue(), reissue(), reissue()])
+  assertEquals(r.filter((x) => x.status === "fulfilled").length, 1)
+  assertEquals((await q("select status from payout_items where community_id=$1 order by status", [w.c])).map((x) => x.status), ["cancelled", "pending_confirmation"])
+  assertEquals(await wallet(w), 100000)
+})
+
+t("a payout recorded before this rule can still be cancelled", async () => {
+  const { w, a } = await ready()
+  const ref = utr(); const tr = crypto.randomUUID()
+  await side("insert into payout_transfers(id,community_id,utr,total_amount) values ($1,$2,$3,1000)", [tr, w.c, ref])
+  await side("insert into payout_items(transfer_id,community_id,amount,status,utr) values ($1,$2,1000,'pending_confirmation',$3)", [tr, w.c, ref])
+  const id = (await one("select id from payout_items where transfer_id=$1", [tr])).id
+  await as(a, "select admin_cancel_manual_payout($1,$2)", [id, "Recorded before the event ended"], "aal2")
+  assertEquals((await one("select status from payout_items where id=$1", [id])).status, "cancelled"); assertEquals(await wallet(w), 100000)
+})

@@ -164,7 +164,9 @@ export default function CouponsPage() {
     const value = Number(form.discount_value || 0)
     let raw = form.discount_type === "percentage" ? Math.floor(base * Math.min(Math.max(value, 0), 100) / 100) : Math.round(value * 100)
     if (form.max_discount_amount) raw = Math.min(raw, Math.round(Number(form.max_discount_amount) * 100))
-    const discount = Math.max(0, Math.min(raw, base))
+    // Razorpay cannot collect less than ₹1, so checkout reduces the discount to leave ₹1 to pay.
+    const maxSafe = Math.min(base, base + fee.total - 100)
+    const discount = Math.max(0, Math.min(raw, maxSafe))
     const customerTicket = base - discount
     const funding = form.id ? form.funding : "platform"
     return {
@@ -469,7 +471,7 @@ export default function CouponsPage() {
                       <input type="number" min="0" step="0.01" value={form.min_ticket_amount} onChange={(e) => setForm({ ...form, min_ticket_amount: e.target.value })} placeholder="No minimum" className="mt-1 w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-cluvo-primary focus:ring-2 focus:ring-cluvo-primary/15" />
                     </label>
                   </div>
-                  <p className="mt-3 text-xs text-neutral-500">A discount can cover the whole ticket price. The platform fee is never discounted, and a booking whose total is below ₹1 cannot be paid online and is refused.</p>
+                  <p className="mt-3 text-xs text-neutral-500">A discount can cover the whole ticket price, but never the platform fee. If the total would fall below ₹1, the least Razorpay can collect, the discount is reduced so that ₹1 is paid.</p>
                 </fieldset>
 
                 <div className="grid gap-4 sm:grid-cols-2">

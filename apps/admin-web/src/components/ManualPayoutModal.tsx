@@ -157,7 +157,7 @@ export default function ManualPayoutModal({
     setScope(newScope)
     setError(null)
     setServerEventAvailable(null)
-    if (newScope === "combined_events") {
+    if (newScope !== "specific_event") {
       // Pre-select every event that has a remaining due, pre-filled to its due.
       const rows: Record<string, string> = {}
       for (const s of eventSummaries) {
@@ -168,15 +168,11 @@ export default function ManualPayoutModal({
       return
     }
     setComboRows({})
-    if (newScope === "entire_wallet") {
-      setRupees(community && community.wallet_balance > 0 ? (community.wallet_balance / 100).toFixed(2) : "")
-    } else {
-      setRupees(
-        activeEventSummary && activeEventSummary.remainingBalance > 0
-          ? (activeEventSummary.remainingBalance / 100).toFixed(2)
-          : ""
-      )
-    }
+    setRupees(
+      activeEventSummary && activeEventSummary.remainingBalance > 0
+        ? (activeEventSummary.remainingBalance / 100).toFixed(2)
+        : ""
+    )
   }
 
   // Handle event selection change
@@ -201,7 +197,9 @@ export default function ManualPayoutModal({
       ? serverEventAvailable.amount
       : activeEventSummary?.remainingBalance ?? 0
   const isEventScope = scope === "specific_event"
-  const isCombinedScope = scope === "combined_events"
+  // "Entire wallet" is a combined payout with every ended event filled in: a
+  // payout is never recorded without the events it pays for (WAL-1, WAL-7).
+  const isCombinedScope = scope !== "specific_event"
   const isEventBalanceUnavailable = isEventScope && (!selectedEventId || !activeEventSummary)
   const isEventNotEnded = isEventScope && activeEventSummary != null && activeEventSummary.eventEnded === false
   const isEventBalanceZero = isEventScope && activeEventSummary != null && activeEventRemaining <= 0
@@ -488,7 +486,7 @@ export default function ManualPayoutModal({
                     🏦 Entire Wallet
                   </span>
                   <span className="text-[11px] text-neutral-500 mt-0.5">
-                    Clear all event dues
+                    Everything due from ended events
                   </span>
                 </button>
               </div>
@@ -576,7 +574,7 @@ export default function ManualPayoutModal({
                   </div>
                 )}
               </div>
-            ) : scope === "combined_events" ? (
+            ) : (
               /* Combined multi-event allocation builder (one transfer, one UTR) */
               <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 text-xs space-y-2">
                 <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
@@ -666,40 +664,6 @@ export default function ManualPayoutModal({
                   All selected events are paid by a single bank transfer sharing one UTR. The organizer
                   confirms or disputes the whole transfer at once.
                 </p>
-              </div>
-            ) : (
-              /* Entire Community Wallet Breakdown Notice */
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 text-xs space-y-2">
-                <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
-                  <span className="font-bold text-neutral-800">
-                    Contributing Community Events
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setRupees((community.wallet_balance / 100).toFixed(2))}
-                    className="text-[11px] font-semibold text-cluvo-primary hover:underline"
-                  >
-                    ⚡ Auto-fill Wallet Balance (₹{(community.wallet_balance / 100).toFixed(2)})
-                  </button>
-                </div>
-                {eventSummaries.length > 0 ? (
-                  <div className="max-h-28 overflow-y-auto divide-y divide-neutral-200/60 pr-1">
-                    {eventSummaries.map((s) => (
-                      <div key={s.id} className="py-1.5 flex items-center justify-between text-[11px]">
-                        <span className="text-neutral-700 truncate max-w-[240px] font-medium">
-                          {s.title}
-                        </span>
-                        <span className="font-semibold text-neutral-900 shrink-0">
-                          Due: {formatCurrency(s.remainingBalance)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-neutral-500 text-[11px]">
-                    Settle general wallet balance of {formatCurrency(community.wallet_balance)}.
-                  </p>
-                )}
               </div>
             )}
 

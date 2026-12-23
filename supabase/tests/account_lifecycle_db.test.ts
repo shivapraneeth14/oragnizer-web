@@ -144,7 +144,8 @@ t("closure: an ended event is finished; money, refunds, payouts and live events 
   await side("update communities set wallet_balance=50000 where id=$1", [w.c]); assertEquals(codes(await plan()), ["wallet_balance"])
   await side("update communities set wallet_balance=0 where id=$1", [w.c])
   const tr = (await one("insert into payout_transfers(community_id,utr,total_amount) values ($1,$2,100) returning id", [w.c, `U${crypto.randomUUID().slice(0, 12)}`])).id
-  const po = (await one("insert into payout_items(community_id,amount,status,transfer_id) values ($1,100,'pending_confirmation',$2) returning id", [w.c, tr])).id
+  const po = crypto.randomUUID()
+  await side("insert into payout_items(id,community_id,amount,status,transfer_id) values ($3,$1,100,'pending_confirmation',$2)", [w.c, tr, po])
   assertEquals(codes(await plan()), ["payouts_open"])
   await side("delete from payout_items where id=$1", [po])
   assertEquals((await plan()).ok, true); assertEquals((await plan()).error, "already_scheduled")

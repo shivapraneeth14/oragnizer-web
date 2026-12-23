@@ -217,6 +217,8 @@ function describeTransaction(tx: OrganizerFinancialTransaction): {
 export default function PayoutSection({ communityId }: Props) {
   const access = useOptionalAccess()
   const canManagePayouts = access ? access.can("payout.manage") : true
+  // Only the owner may see bank details, so nobody else can tell whether they are missing.
+  const isOwner = access ? access.activeRelation?.kind === "owner" : true
   const [walletBalance, setWalletBalance] = useState(0)
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([])
   const [events, setEvents] = useState<EventItem[]>([])
@@ -699,7 +701,7 @@ export default function PayoutSection({ communityId }: Props) {
               <span className="text-3xl font-extrabold text-neutral-900">
                 {formatCurrency(walletBalance)}
               </span>
-              <span className="text-xs text-neutral-500">available funds</span>
+              <span className="text-xs text-neutral-500">in your wallet</span>
             </div>
           </div>
 
@@ -717,7 +719,7 @@ export default function PayoutSection({ communityId }: Props) {
                 A/C: {activeBeneficiary.bank_account_number} • IFSC: {activeBeneficiary.bank_ifsc}
               </p>
             </div>
-          ) : (
+          ) : isOwner && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
               ⚠️ No verified bank beneficiary linked. Please add one under Community Settings.
             </div>
@@ -778,7 +780,7 @@ export default function PayoutSection({ communityId }: Props) {
               <div className="mt-1 text-base font-extrabold text-indigo-700">
                 {formatCurrency(settlementSummary.uncommittedBalance)}
               </div>
-              <span className="text-[10px] text-indigo-600">Available to withdraw</span>
+              <span className="text-[10px] text-indigo-600">Not reserved · paid out after each event ends</span>
             </div>
           </div>
         )}
@@ -995,7 +997,7 @@ export default function PayoutSection({ communityId }: Props) {
               </div>
               <div className="flex items-center gap-2">
                 <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-semibold text-neutral-700">
-                  {selectedEventSummary.price ? `Ticket: ₹${selectedEventSummary.price}` : "Free Event"}
+                  {selectedEventSummary.price ? `Ticket: ${formatCurrency(selectedEventSummary.price)}` : "Free Event"}
                 </span>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -1030,7 +1032,7 @@ export default function PayoutSection({ communityId }: Props) {
                 <div className="rounded-xl bg-neutral-50 p-3">
                   <span className="text-[11px] font-medium text-neutral-500">Refunds Deducted</span>
                   <p className="text-base font-bold text-neutral-700 mt-0.5">
-                    -{formatCurrency(selectedEventSummary.refunds)}
+                    {selectedEventSummary.refunds > 0 ? "-" : ""}{formatCurrency(selectedEventSummary.refunds)}
                   </p>
                 </div>
                 <div className="rounded-xl bg-neutral-50 p-3">
@@ -1094,7 +1096,7 @@ export default function PayoutSection({ communityId }: Props) {
                     </p>
                   </div>
                   <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-neutral-600">
-                    {ev.price ? `₹${ev.price}` : "Free"}
+                    {ev.price ? formatCurrency(ev.price) : "Free"}
                   </span>
                 </div>
 
@@ -1118,7 +1120,7 @@ export default function PayoutSection({ communityId }: Props) {
                   </div>
                   <div>
                     <span className="text-neutral-500 block">Refunds</span>
-                    <span className="font-semibold text-neutral-700">-{formatCurrency(ev.refunds)}</span>
+                    <span className="font-semibold text-neutral-700">{ev.refunds > 0 ? "-" : ""}{formatCurrency(ev.refunds)}</span>
                   </div>
                   <div>
                     <span className="text-neutral-500 block">Settled</span>
