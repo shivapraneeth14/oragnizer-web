@@ -115,3 +115,21 @@ t("a payout recorded before this rule can still be cancelled", async () => {
   await as(a, "select admin_cancel_manual_payout($1,$2)", [id, "Recorded before the event ended"], "aal2")
   assertEquals((await one("select status from payout_items where id=$1", [id])).status, "cancelled"); assertEquals(await wallet(w), 100000)
 })
+
+t("a chargeback names its payment after a rebooking, is posted once, reversed once and never charged to the organizer", async () => {
+  const { w, s } = await ready(); const cap = (await one("select razorpay_payment_id r from payment_sales where payment_id=$1", [s.pay])).r
+  await side("update payments set razorpay_payment_id='pay_later_booking' where id=$1", [s.pay])
+  const id = `disp_${crypto.randomUUID()}`
+  const report = async (status: string) => (await one(
+    `with c as materialized (select set_config('request.jwt.claims','{"role":"service_role"}',true)) select record_chargeback($1,$2,106000,$3,'test',null) r from c`, [id, cap, status])).r
+  const held = async () => (await one("select coalesce(sum(amount),0)::int n from financial_journal where payment_id=$1 and account_kind='clearing'", [s.pay])).n
+  const row = () => one("select payment_id, community_id, status from payment_chargebacks where dispute_id=$1", [id])
+  const first = await Promise.all(Array.from({ length: 6 }, () => report("open")))
+  assertEquals(first.filter((r) => r.recorded).length, 1)
+  assertEquals(await row(), { payment_id: s.pay, community_id: w.c, status: "open" })
+  assertEquals([await held(), await wallet(w)], [106000, 100000])
+  const won = await Promise.all(Array.from({ length: 6 }, () => report("won")))
+  assertEquals(won.filter((r) => r.reversed).length, 1)
+  await report("open")
+  assertEquals([(await row()).status, await held(), await wallet(w)], ["won", 0, 100000])
+})
