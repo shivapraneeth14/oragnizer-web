@@ -273,6 +273,11 @@ export default function FinancialsPage() {
     }
 
     let isMounted = true
+    // Never show the previous community's money or bank details while loading.
+    setSelectedCommunityBalance(0)
+    setBeneficiary(null)
+    setRevealedAccount(null)
+    setRevealError("")
 
     const loadCommunityMeta = async () => {
       try {

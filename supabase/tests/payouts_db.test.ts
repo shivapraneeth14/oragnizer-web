@@ -155,3 +155,23 @@ t("notices: a person is told once when their team access is removed", async () =
   for (let i = 0; i < 2; i++) await q("update organizer_access_grants set revoked_at=now() where user_id=$1", [s])
   assertEquals((await one("select count(*)::int n from notifications where user_id=$1 and type='organizer_access_revoked'", [s])).n, 1)
 })
+
+t("records: the money log names who cancelled, and a settled dispute carries the settlement date", async () => {
+  const { w, e, s, a } = await ready(); const other = await sell(w, e, 100000)
+  await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u])
+  assertEquals((await one("select details->>'cancelled_by' by, details->>'role' role from payment_audit_log where payment_id=$1 and action='booking_cancelled'", [s.pay])), { by: s.u, role: "customer" })
+  await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u])
+  assertEquals((await one("select count(*)::int n from payment_audit_log where payment_id=$1 and action='booking_cancelled'", [s.pay])).n, 1)
+  await one("select complete_payment_refund($1,true,$2,'processed',100000) r", [s.pay, `rfnd_${crypto.randomUUID()}`])
+  const third = await sell(w, e, 100000)
+  assertEquals((await one("select cancel_registration_and_claim_refund($1,$2) r", [third.pay, a])).r.ok, true)
+  assertEquals((await one("select details->>'cancelled_by' by, details->>'role' role from payment_audit_log where payment_id=$1 and action='booking_cancelled'", [third.pay])), { by: a, role: "admin" })
+  await one("select complete_payment_refund($1,true,$2,'processed',100000) r", [third.pay, `rfnd_${crypto.randomUUID()}`])
+  assert(other.pay); await end(e); await manual(a, w, 100000, e)
+  const id = (await one("select id from payout_items where community_id=$1", [w.c])).id
+  await as(w.owner, "select organizer_dispute_manual_payout($1,$2) r", [id, "The money has not reached our account"])
+  await side("update payout_transfers set confirmed_at=now()-interval '5 days' where community_id=$1", [w.c])
+  assertEquals((await as(a, "select admin_resolve_payout_dispute($1,'confirm_received_payout',$2) r", [id, "Bank statement shows the credit on the organizer account"], "aal2")).rows[0].r.ok, true)
+  assertEquals((await one("select confirmed_at > now()-interval '1 minute' ok from payout_transfers where community_id=$1", [w.c])).ok, true)
+  assertEquals((await one("select title from notifications where user_id=$1 and type='payout_update' order by created_at desc, title limit 1", [w.owner])).title, "Payout dispute settled")
+})
