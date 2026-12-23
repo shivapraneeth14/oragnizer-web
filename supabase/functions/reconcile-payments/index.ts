@@ -131,7 +131,7 @@ async function processRefund(paymentId: string, amount: number, reason: string):
         : {
             fee_amount: payment.platform_fee,
             reason,
-            note: `Platform fee kept — ₹${(Number(payment.platform_fee) / 100).toFixed(2)} booking fee retained; ₹${(Number(payment.organizer_share ?? 0) / 100).toFixed(2)} refunded to customer`,
+            note: `Platform fee kept — ₹${(Number(payment.platform_fee) / 100).toFixed(2)} booking fee retained; ${rupees(Number(payment.amount) - Number(payment.platform_fee))} refunded to customer`,
           },
     })
   }
@@ -404,6 +404,15 @@ Deno.serve(async (req) => {
   if (!(await workerAuthorized("reconcile-payments", req.headers.get("x-reconcile-secret"), RECONCILE_SECRET))) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
+      headers: { "Content-Type": "application/json", ...corsHeaders },
+    })
+  }
+
+  // Cron starts a run every minute; a slow one is not joined by a second.
+  const { data: mine, error: leaseError } = await supabase.rpc("start_worker_run", { p_worker: "reconcile-payments" })
+  if (!leaseError && mine === false) {
+    return new Response(JSON.stringify({ skipped: "already running" }), {
+      status: 200,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     })
   }

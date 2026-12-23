@@ -395,3 +395,12 @@ t("bank numbers: encrypted, masked everywhere, revealed only to an admin with a 
   assertEquals(await secrets(), 0)
   assertEquals((await reveal(admin, "aal2", last)).rows[0].r.error, "full_number_not_stored"); assertEquals(await seen(), 1)
 })
+
+t("workers: only one run at a time, and a crashed run frees itself", async () => {
+  const w = `lease_${crypto.randomUUID().slice(0, 8)}`; await q("insert into worker_health(worker,max_silence) values ($1,'15 minutes')", [w])
+  const go = async () => (await one("select start_worker_run($1) r", [w])).r
+  const all = await Promise.all(Array.from({ length: 8 }, go)); assertEquals(all.filter(Boolean).length, 1)
+  await q("select record_worker_run($1,false,'boom')", [w]); assertEquals(await go(), true)
+  assertEquals(await go(), false); await q("update worker_health set running_until=now()-interval '1 second' where worker=$1", [w]); assertEquals(await go(), true)
+  await q("delete from worker_health where worker=$1", [w])
+})
