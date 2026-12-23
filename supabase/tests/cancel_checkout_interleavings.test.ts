@@ -27,24 +27,31 @@ Deno.test("cancel-registration cancels BEFORE it tries to refund", async () => {
   )
 })
 
-Deno.test("checkout never restores a cancelled booking before the paid/refunding gate", async () => {
+// The re-quote is one transaction in prepare_payment_order; create-payment no
+// longer mutates the row itself.
+async function prepareBody() {
+  const sql = await read("../migrations/202612230040_checkout_expiry_lifecycle.sql")
+  const at = sql.indexOf("CREATE OR REPLACE FUNCTION public.prepare_payment_order")
+  return sql.slice(at, sql.indexOf("$function$\n;", at))
+}
+
+Deno.test("checkout never reuses a row before the paid/refunding gate", async () => {
   const src = await read("../functions/create-payment/index.ts")
   const gateAt = src.indexOf("paymentNonRequotableReason(")
-  const restoreAt = src.indexOf("restoreRegistrationIfCancelled(supabase")
-  assert(gateAt >= 0 && restoreAt >= 0)
-  assert(
-    gateAt < restoreAt,
-    "restore must run only after the row is proven re-quotable (else money is in flight)",
-  )
+  const reserveAt = src.indexOf('rpc("reserve_ticket_capacity"')
+  assert(gateAt >= 0 && gateAt < reserveAt)
+  const body = await prepareBody()
+  const refundGate = body.indexOf("'refund_in_progress'")
+  const reuse = body.indexOf("status = 'pending'")
+  assert(refundGate >= 0 && refundGate < reuse)
 })
 
-Deno.test("re-quote archives and clears stale refund fields before persisting the new order", async () => {
-  const src = await read("../functions/create-payment/index.ts")
-  const clearAt = src.indexOf("clearRefundFieldsForRequote(supabase")
-  // The re-quote update that demotes the row to 'pending'.
-  const requoteAt = src.indexOf("razorpay_order_id: order.id,")
-  assert(clearAt >= 0 && requoteAt >= 0)
-  assert(clearAt < requoteAt, "stale refund/capture fields cleared before the new sale owns the row")
+Deno.test("re-quote archives and clears stale refund fields in the same transaction", async () => {
+  const body = await prepareBody()
+  const archiveAt = body.indexOf("'payment_reused_after_refund'")
+  const clearAt = body.indexOf("refund_amount_due = NULL")
+  assert(archiveAt >= 0 && archiveAt < clearAt)
+  assert(body.includes("razorpay_payment_id = NULL"))
 })
 
 Deno.test("confirm_payment refuses to resurrect a cancelled registration (SQL guard shipped)", async () => {

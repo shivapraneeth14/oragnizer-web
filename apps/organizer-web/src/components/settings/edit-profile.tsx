@@ -4,6 +4,9 @@ import { useProfile } from "../../hooks/use-profile"
 import { useOptionalAccess } from "../../access-context"
 import { uploadToCloudinary, cloudinaryImageUrl, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
 
+// The database enforces the same rule when the name is saved.
+const USERNAME_RULE = /^[A-Za-z0-9_.]{3,30}$/
+
 export default function EditProfile() {
   const { user, session } = useAuth()
   const access = useOptionalAccess()
@@ -11,6 +14,7 @@ export default function EditProfile() {
   const { profile, community, saving, error, success, updateProfile, updateBanner, updateCommunityAvatar, updateCommunity, clearMessages } = useProfile()
 
   const [firstName, setFirstName] = useState("")
+  const [uploadError, setUploadError] = useState("")
   const [lastName, setLastName] = useState("")
   const [username, setUsername] = useState("")
   const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null)
@@ -62,12 +66,18 @@ export default function EditProfile() {
     const u = username.trim()
     if (u.length < 1) { setUsernameAvailable(null); setCheckingUsername(false); return }
     if (u === profile?.username) { setUsernameAvailable(null); setCheckingUsername(false); return }
+    if (!USERNAME_RULE.test(u)) { setUsernameAvailable(false); setCheckingUsername(false); return }
     setCheckingUsername(true)
     usernameTimer.current = setTimeout(async () => {
       const { supabaseFetch } = await import("../../supabase-fetch")
-      const res = await supabaseFetch("/functions/v1/check-username", session?.access_token, { username: u })
-      const d = await res.json()
-      setUsernameAvailable(d.available === true)
+      try {
+        const res = await supabaseFetch("/functions/v1/check-username", session?.access_token, { username: u })
+        const d = await res.json()
+        // Unknown is not "taken": saving still enforces both rules.
+        setUsernameAvailable(res.ok ? d.available === true : null)
+      } catch {
+        setUsernameAvailable(null)
+      }
       setCheckingUsername(false)
     }, 500)
     return () => { if (usernameTimer.current) clearTimeout(usernameTimer.current) }
@@ -82,8 +92,8 @@ export default function EditProfile() {
     commNameTimer.current = setTimeout(async () => {
       const { supabaseFetchNoAuth } = await import("../../supabase-fetch")
       const res = await supabaseFetchNoAuth("/functions/v1/check-community-name", { name: n, community_id: community?.id })
-      const d = await res.json()
-      setCommNameAvailable(d.available === true)
+      const d = await res.json().catch(() => null)
+      setCommNameAvailable(res.ok && d ? d.available === true : null)
       setCheckingCommName(false)
     }, 500)
     return () => { if (commNameTimer.current) clearTimeout(commNameTimer.current) }
@@ -98,8 +108,8 @@ export default function EditProfile() {
     commEmailTimer.current = setTimeout(async () => {
       const { supabaseFetchNoAuth } = await import("../../supabase-fetch")
       const res = await supabaseFetchNoAuth("/functions/v1/check-community-email", { email: e, community_id: community?.id })
-      const d = await res.json()
-      setCommEmailAvailable(d.available === true)
+      const d = await res.json().catch(() => null)
+      setCommEmailAvailable(res.ok && d ? d.available === true : null)
       setCheckingCommEmail(false)
     }, 500)
     return () => { if (commEmailTimer.current) clearTimeout(commEmailTimer.current) }
@@ -116,11 +126,12 @@ export default function EditProfile() {
     const file = e.target.files?.[0]
     if (!file) return
     setUploading(true)
+    setUploadError("")
     try {
       const url = await uploadToCloudinary(file, { folder: CLOUDINARY_FOLDERS.COMMUNITY_LOGOS, communityId: activeCommunityId })
       await updateCommunityAvatar(url)
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "The upload failed. Please try again.")
     }
     setUploading(false)
     e.target.value = ""
@@ -130,11 +141,12 @@ export default function EditProfile() {
     const file = e.target.files?.[0]
     if (!file) return
     setUploadingBanner(true)
+    setUploadError("")
     try {
       const url = await uploadToCloudinary(file, { folder: CLOUDINARY_FOLDERS.COMMUNITY_BANNERS, communityId: activeCommunityId })
       await updateBanner(url)
-    } catch {
-      /* ignore */
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "The upload failed. Please try again.")
     }
     setUploadingBanner(false)
     e.target.value = ""
@@ -142,12 +154,14 @@ export default function EditProfile() {
 
   const handleSave = async () => {
     if (community && !commDesc.trim()) return
-    await updateProfile({
+    // Stop at the first failure, so its message is not replaced by a later success.
+    const saved = await updateProfile({
       first_name: firstName.trim() || null,
       last_name: lastName.trim() || null,
-      username: username.trim() || null,
+      // An unchanged older name is left alone; the rule applies when it is changed.
+      ...(username.trim() !== (profile?.username ?? "") ? { username: username.trim() || null } : {}),
     })
-    if (community) {
+    if (saved && community) {
       await updateCommunity({
         name: commName.trim(),
         description: commDesc.trim(),
@@ -166,6 +180,9 @@ export default function EditProfile() {
       <h3 className="font-display text-[22px] font-bold tracking-[-0.045em] text-cluvo-primary">Edit Profile</h3>
       <p className="mt-1 text-sm text-neutral-500">Update your personal info and community details.</p>
 
+      {uploadError && (
+        <div role="alert" className="mt-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-600">{uploadError}</div>
+      )}
       {error && (
         <div className="mt-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-600">{error}</div>
       )}
@@ -281,7 +298,7 @@ export default function EditProfile() {
             </span>
           </div>
           {usernameAvailable === false && (
-            <p id="profile-username-error" className="mt-0.5 text-xs text-red-500">This username is taken</p>
+            <p id="profile-username-error" className="mt-0.5 text-xs text-red-500">{USERNAME_RULE.test(username.trim()) ? "This username is taken" : "Use 3 to 30 letters, numbers, dots or underscores."}</p>
           )}
         </div>
         <div className="mt-4">

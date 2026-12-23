@@ -15,6 +15,9 @@ export interface EventSettlementMeta {
   settled: number
   pending: number
   remainingBalance: number
+  /** True once the event has officially ended. Payouts (WAL-7) unlock only after
+   *  the event ends AND obligations clear; the server is the authority, this is a UI cue. */
+  eventEnded?: boolean
   settlementStatus?: string
 }
 
@@ -42,7 +45,7 @@ interface Props {
   defaultAmountRupees?: string | null
 }
 
-type PayoutScope = "specific_event" | "entire_wallet"
+type PayoutScope = "specific_event" | "entire_wallet" | "combined_events"
 type ChannelTab = "bank" | "upi" | "other"
 
 const BANK_METHODS = [
@@ -81,6 +84,8 @@ export default function ManualPayoutModal({
   const [channel, setChannel] = useState<ChannelTab>("bank")
   const [selectedEventId, setSelectedEventId] = useState<string>("")
   const [rupees, setRupees] = useState<string>("")
+  // Combined multi-event allocations: eventId -> rupees string (presence = selected).
+  const [comboRows, setComboRows] = useState<Record<string, string>>({})
 
   // Bank fields
   const [bankMethod, setBankMethod] = useState<string>("IMPS")
@@ -120,6 +125,7 @@ export default function ManualPayoutModal({
       setInstrumentRef("")
       setIssuingBank("")
       setAdminNotes("")
+      setComboRows({})
       setError(null)
       setServerEventAvailable(null)
 
@@ -151,6 +157,17 @@ export default function ManualPayoutModal({
     setScope(newScope)
     setError(null)
     setServerEventAvailable(null)
+    if (newScope === "combined_events") {
+      // Pre-select every event that has a remaining due, pre-filled to its due.
+      const rows: Record<string, string> = {}
+      for (const s of eventSummaries) {
+        // Only auto-select events that have ended (WAL-7); server enforces the rest.
+        if (s.remainingBalance > 0 && s.eventEnded !== false) rows[s.id] = (s.remainingBalance / 100).toFixed(2)
+      }
+      setComboRows(rows)
+      return
+    }
+    setComboRows({})
     if (newScope === "entire_wallet") {
       setRupees(community && community.wallet_balance > 0 ? (community.wallet_balance / 100).toFixed(2) : "")
     } else {
@@ -184,11 +201,32 @@ export default function ManualPayoutModal({
       ? serverEventAvailable.amount
       : activeEventSummary?.remainingBalance ?? 0
   const isEventScope = scope === "specific_event"
+  const isCombinedScope = scope === "combined_events"
   const isEventBalanceUnavailable = isEventScope && (!selectedEventId || !activeEventSummary)
+  const isEventNotEnded = isEventScope && activeEventSummary != null && activeEventSummary.eventEnded === false
   const isEventBalanceZero = isEventScope && activeEventSummary != null && activeEventRemaining <= 0
   const isOverEventBalance = isEventScope && activeEventSummary != null && parsedAmountPaise > activeEventRemaining
-  const isEventAmountInvalid = isEventScope && (isEventBalanceUnavailable || isEventBalanceZero || isOverEventBalance)
-  const isSubmitDisabled = submitting || isEventAmountInvalid
+  const isEventAmountInvalid =
+    isEventScope && (isEventBalanceUnavailable || isEventNotEnded || isEventBalanceZero || isOverEventBalance)
+
+  // Combined allocations derived state.
+  const comboAllocations = Object.entries(comboRows)
+    .map(([eventId, r]) => ({ eventId, paise: Math.round((parseFloat(r) || 0) * 100) }))
+    .filter((a) => a.paise > 0)
+  const comboTotalPaise = comboAllocations.reduce((sum, a) => sum + a.paise, 0)
+  const comboOverEventIds = comboAllocations
+    .filter((a) => {
+      const s = eventSummaries.find((e) => e.id === a.eventId)
+      return s != null && a.paise > s.remainingBalance
+    })
+    .map((a) => a.eventId)
+  const isCombinedInvalid =
+    isCombinedScope &&
+    (comboAllocations.length === 0 ||
+      comboOverEventIds.length > 0 ||
+      comboTotalPaise > community.wallet_balance)
+
+  const isSubmitDisabled = submitting || isEventAmountInvalid || isCombinedInvalid
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -211,7 +249,25 @@ export default function ManualPayoutModal({
       }
     }
 
-    if (parsedAmountPaise <= 0) {
+    if (isCombinedScope) {
+      if (comboAllocations.length === 0) {
+        setError("Select at least one event and enter an amount greater than ₹0.")
+        return
+      }
+      if (comboOverEventIds.length > 0) {
+        const names = comboOverEventIds
+          .map((id) => eventSummaries.find((e) => e.id === id)?.title || "an event")
+          .join(", ")
+        setError(`One or more allocations exceed the event's remaining due: ${names}.`)
+        return
+      }
+      if (comboTotalPaise > community.wallet_balance) {
+        setError(
+          `Combined total (${formatCurrency(comboTotalPaise)}) exceeds available wallet balance (${formatCurrency(community.wallet_balance)}).`
+        )
+        return
+      }
+    } else if (parsedAmountPaise <= 0) {
       setError("Please enter a valid payout amount greater than ₹0.")
       return
     }
@@ -259,14 +315,22 @@ export default function ManualPayoutModal({
     setSubmitting(true)
 
     try {
-      const { data, error: rpcErr } = await supabase.rpc("admin_record_manual_payout", {
-        p_community_id: community.id,
-        p_amount: parsedAmountPaise,
-        p_utr: finalRef,
-        p_payment_method: finalMethod,
-        p_event_id: targetEventId,
-        p_admin_notes: combinedNotes || null,
-      })
+      const { data, error: rpcErr } = isCombinedScope
+        ? await supabase.rpc("admin_record_combined_payout", {
+            p_community_id: community.id,
+            p_allocations: comboAllocations.map((a) => ({ event_id: a.eventId, amount: a.paise })),
+            p_utr: finalRef,
+            p_payment_method: finalMethod,
+            p_admin_notes: combinedNotes || null,
+          })
+        : await supabase.rpc("admin_record_manual_payout", {
+            p_community_id: community.id,
+            p_amount: parsedAmountPaise,
+            p_utr: finalRef,
+            p_payment_method: finalMethod,
+            p_event_id: targetEventId,
+            p_admin_notes: combinedNotes || null,
+          })
 
       if (rpcErr) {
         throw new Error(rpcErr.message)
@@ -288,10 +352,12 @@ export default function ManualPayoutModal({
       }
 
       // Dispatch payout email notification to organizer asynchronously
-      if (data.payout_id) {
+      if (data.payout_id || data.transfer_id) {
         supabase.functions
           .invoke("notify-payout", {
-            body: { payout_id: data.payout_id },
+            body: data.transfer_id
+              ? { transfer_id: data.transfer_id }
+              : { payout_id: data.payout_id },
           })
           .catch((err) => {
             console.warn("Async email notification error:", err)
@@ -374,7 +440,7 @@ export default function ManualPayoutModal({
               <label className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1.5">
                 Settlement Scope
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => handleScopeChange("specific_event")}
@@ -385,10 +451,27 @@ export default function ManualPayoutModal({
                   }`}
                 >
                   <span className={`text-xs font-bold ${scope === "specific_event" ? "text-cluvo-primary" : "text-neutral-800"}`}>
-                    🎯 Settle Specific Event
+                    🎯 Specific Event
                   </span>
                   <span className="text-[11px] text-neutral-500 mt-0.5">
-                    Link payout to one event's remaining due
+                    One event's remaining due
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleScopeChange("combined_events")}
+                  className={`flex flex-col items-start p-3 rounded-xl border text-left transition-all ${
+                    scope === "combined_events"
+                      ? "border-cluvo-primary bg-cluvo-primary/5 ring-1 ring-cluvo-primary"
+                      : "border-neutral-200 hover:border-neutral-300 bg-white"
+                  }`}
+                >
+                  <span className={`text-xs font-bold ${scope === "combined_events" ? "text-cluvo-primary" : "text-neutral-800"}`}>
+                    🧾 Combined Events
+                  </span>
+                  <span className="text-[11px] text-neutral-500 mt-0.5">
+                    One transfer, many events
                   </span>
                 </button>
 
@@ -402,10 +485,10 @@ export default function ManualPayoutModal({
                   }`}
                 >
                   <span className={`text-xs font-bold ${scope === "entire_wallet" ? "text-cluvo-primary" : "text-neutral-800"}`}>
-                    🏦 Settle Entire Wallet
+                    🏦 Entire Wallet
                   </span>
                   <span className="text-[11px] text-neutral-500 mt-0.5">
-                    Clear all due balances across all events
+                    Clear all event dues
                   </span>
                 </button>
               </div>
@@ -493,6 +576,97 @@ export default function ManualPayoutModal({
                   </div>
                 )}
               </div>
+            ) : scope === "combined_events" ? (
+              /* Combined multi-event allocation builder (one transfer, one UTR) */
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 text-xs space-y-2">
+                <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
+                  <span className="font-bold text-neutral-800">
+                    Event-wise Allocations (one bank transfer)
+                  </span>
+                  <span className="font-bold text-cluvo-primary">
+                    Total: {formatCurrency(comboTotalPaise)}
+                  </span>
+                </div>
+                {eventSummaries.length === 0 ? (
+                  <p className="text-neutral-500 text-[11px]">
+                    No events with available balance to combine.
+                  </p>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto divide-y divide-neutral-200/60 pr-1">
+                    {eventSummaries.map((s) => {
+                      const selected = s.id in comboRows
+                      const rowPaise = Math.round((parseFloat(comboRows[s.id] || "") || 0) * 100)
+                      const over = selected && rowPaise > s.remainingBalance
+                      const notEnded = s.eventEnded === false
+                      const disabled = (s.remainingBalance <= 0 || notEnded) && !selected
+                      return (
+                        <div key={s.id} className="py-2 flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            disabled={disabled}
+                            onChange={(e) => {
+                              setError(null)
+                              setComboRows((prev) => {
+                                const next = { ...prev }
+                                if (e.target.checked) {
+                                  next[s.id] = s.remainingBalance > 0 ? (s.remainingBalance / 100).toFixed(2) : ""
+                                } else {
+                                  delete next[s.id]
+                                }
+                                return next
+                              })
+                            }}
+                            className="h-3.5 w-3.5 shrink-0 accent-cluvo-primary disabled:opacity-40"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span className="block truncate font-medium text-neutral-800">{s.title}</span>
+                            <span className="text-[10px] text-neutral-400">
+                              {notEnded ? "Payout unlocks after the event ends" : `Due: ${formatCurrency(s.remainingBalance)}`}
+                            </span>
+                          </div>
+                          <div className="relative w-28 shrink-0">
+                            <span className="absolute inset-y-0 left-0 pl-2 flex items-center pointer-events-none text-neutral-400 text-[11px]">
+                              ₹
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              max={s.remainingBalance > 0 ? (s.remainingBalance / 100).toFixed(2) : undefined}
+                              value={comboRows[s.id] ?? ""}
+                              disabled={!selected}
+                              onChange={(ev) => {
+                                setError(null)
+                                const v = ev.target.value
+                                setComboRows((prev) => ({ ...prev, [s.id]: v }))
+                              }}
+                              placeholder="0.00"
+                              className={`w-full rounded-lg border pl-5 pr-2 py-1.5 text-[11px] font-semibold text-neutral-900 focus:outline-none disabled:bg-neutral-100 disabled:text-neutral-400 ${
+                                over ? "border-red-400 focus:border-red-500" : "border-neutral-300 focus:border-cluvo-primary"
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+                {comboOverEventIds.length > 0 && (
+                  <p role="alert" className="text-[11px] text-red-600 font-medium">
+                    One or more amounts exceed the event's remaining due.
+                  </p>
+                )}
+                {comboTotalPaise > community.wallet_balance && (
+                  <p role="alert" className="text-[11px] text-red-600 font-medium">
+                    Combined total exceeds available wallet balance ({formatCurrency(community.wallet_balance)}).
+                  </p>
+                )}
+                <p className="text-[11px] text-neutral-500 pt-1 border-t border-neutral-200">
+                  All selected events are paid by a single bank transfer sharing one UTR. The organizer
+                  confirms or disputes the whole transfer at once.
+                </p>
+              </div>
             ) : (
               /* Entire Community Wallet Breakdown Notice */
               <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 text-xs space-y-2">
@@ -529,7 +703,8 @@ export default function ManualPayoutModal({
               </div>
             )}
 
-            {/* 3. Amount Field */}
+            {/* 3. Amount Field (single-event / entire-wallet only; combined uses per-event amounts) */}
+            {!isCombinedScope && (
             <div>
               <label className="block text-xs font-semibold text-neutral-700 mb-1">
                 Payout Amount (₹) <span className="text-red-500">*</span>
@@ -559,7 +734,12 @@ export default function ManualPayoutModal({
                   Event financial details are unavailable. Select an event to load its remaining due.
                 </p>
               )}
-              {isEventBalanceZero && activeEventSummary && (
+              {isEventNotEnded && activeEventSummary && (
+                <p role="alert" className="text-[11px] text-red-600 font-medium mt-1">
+                  Payout unlocks after {activeEventSummary.title} officially ends and its refunds/chargebacks clear.
+                </p>
+              )}
+              {isEventBalanceZero && !isEventNotEnded && activeEventSummary && (
                 <p role="alert" className="text-[11px] text-red-600 font-medium mt-1">
                   No unsettled amount is available for {activeEventSummary.title}.
                 </p>
@@ -575,6 +755,7 @@ export default function ManualPayoutModal({
                 </p>
               )}
             </div>
+            )}
 
             {/* 4. Payment Channel Tabs */}
             <div>

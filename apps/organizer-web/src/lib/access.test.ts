@@ -47,7 +47,8 @@ describe("access permissions model", () => {
   it("exposes all permission groups and marks sensitive ones", () => {
     const allIds = PERMISSION_GROUPS.flatMap((g) => g.permissions.map((p) => p.id))
     expect(allIds).toContain("check_in.scan")
-    expect(allIds).toContain("payout.manage")
+    // Confirming a payout is the owner's alone, so it cannot be granted.
+    expect(allIds).not.toContain("payout.manage")
     expect(allIds).not.toContain("refunds.manage")
     expect(SENSITIVE_PERMISSIONS.has("payout.view")).toBe(true)
     expect(SENSITIVE_PERMISSIONS.has("community.edit")).toBe(true)

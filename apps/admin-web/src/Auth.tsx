@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react"
 import { useNavigate } from "react-router-dom"
 import { supabase } from "./supabase"
+import { loadMfaState, verifyLoginCode, recoverWithCode } from "./lib/mfa"
 import type { Session, User } from "@supabase/supabase-js"
 
 interface AuthState {
@@ -11,6 +12,11 @@ interface AuthState {
   error: string | null
   success: string | null
   isRecovery: boolean
+  // MFA
+  mfaReady: boolean // the MFA snapshot has been loaded for this session
+  mfaRequired: boolean // has a verified factor but the live session is still aal1
+  mfaEnforced: boolean
+  hasFactor: boolean
 }
 
 type Action =
@@ -20,6 +26,7 @@ type Action =
   | { type: "SET_SUCCESS"; success: string | null }
   | { type: "SET_RECOVERY"; isRecovery: boolean }
   | { type: "SET_ADMIN"; isAdmin: boolean }
+  | { type: "SET_MFA"; mfaRequired: boolean; mfaEnforced: boolean; hasFactor: boolean }
   | { type: "CLEAR_MESSAGES" }
 
 function reducer(state: AuthState, action: Action): AuthState {
@@ -36,6 +43,14 @@ function reducer(state: AuthState, action: Action): AuthState {
       return { ...state, isRecovery: action.isRecovery }
     case "SET_ADMIN":
       return { ...state, isAdmin: action.isAdmin }
+    case "SET_MFA":
+      return {
+        ...state,
+        mfaReady: true,
+        mfaRequired: action.mfaRequired,
+        mfaEnforced: action.mfaEnforced,
+        hasFactor: action.hasFactor,
+      }
     case "CLEAR_MESSAGES":
       return { ...state, error: null, success: null }
     default:
@@ -51,6 +66,10 @@ const initialState: AuthState = {
   error: null,
   success: null,
   isRecovery: false,
+  mfaReady: false,
+  mfaRequired: false,
+  mfaEnforced: false,
+  hasFactor: false,
 }
 
 interface AuthContextValue extends AuthState {
@@ -59,6 +78,9 @@ interface AuthContextValue extends AuthState {
   signOut: () => Promise<void>
   sendResetLink: (email: string) => Promise<void>
   resetPassword: (password: string) => Promise<void>
+  refreshMfa: () => Promise<void>
+  verifyTotp: (code: string) => Promise<boolean>
+  recoverLogin: (code: string) => Promise<boolean>
   clearMessages: () => void
 }
 
@@ -73,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (session) {
         dispatch({ type: "SET_USER", user: session.user, session })
         await checkAdmin(session.user.id)
+        await refreshMfa()
       }
       dispatch({ type: "SET_LOADING", loading: false })
     }).catch(() => {
@@ -88,11 +111,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return
         }
         if (session) {
-          checkAdmin(session.user.id).then(() => {
-            dispatch({ type: "SET_LOADING", loading: false })
-          })
+          checkAdmin(session.user.id)
+            .then(() => refreshMfa())
+            .then(() => {
+              dispatch({ type: "SET_LOADING", loading: false })
+            })
         } else {
           dispatch({ type: "SET_ADMIN", isAdmin: false })
+          dispatch({ type: "SET_MFA", mfaRequired: false, mfaEnforced: false, hasFactor: false })
           dispatch({ type: "SET_LOADING", loading: false })
         }
       } catch (_) {
@@ -105,10 +131,56 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function checkAdmin(_userId: string) {
     try {
-      const { data } = await supabase.rpc("is_admin_user")
+      // "Is this the admin account?" — not whether the second factor is done.
+      const { data, error } = await supabase.rpc("is_admin_account")
       dispatch({ type: "SET_ADMIN", isAdmin: data === true })
+      // AUTH-19: a session that is confirmed not to be an admin does not stay
+      // signed in here. A failed lookup is not a confirmation.
+      if (!error && data === false) {
+        await supabase.auth.signOut({ scope: "local" })
+        dispatch({ type: "SET_ERROR", error: "Access denied. This portal is for administrators only." })
+      }
     } catch (_) {
       dispatch({ type: "SET_ADMIN", isAdmin: false })
+    }
+  }
+
+  async function refreshMfa() {
+    try {
+      const s = await loadMfaState()
+      dispatch({
+        type: "SET_MFA",
+        mfaRequired: s.hasVerifiedFactor && s.currentLevel === "aal1",
+        mfaEnforced: s.enforced,
+        hasFactor: s.hasVerifiedFactor,
+      })
+    } catch (_) {
+      dispatch({ type: "SET_MFA", mfaRequired: false, mfaEnforced: false, hasFactor: false })
+    }
+  }
+
+  const verifyTotp = async (code: string): Promise<boolean> => {
+    dispatch({ type: "CLEAR_MESSAGES" })
+    try {
+      await verifyLoginCode(code)
+      await refreshMfa()
+      return true
+    } catch (err) {
+      dispatch({ type: "SET_ERROR", error: err instanceof Error ? err.message : "Invalid code." })
+      return false
+    }
+  }
+
+  const recoverLogin = async (code: string): Promise<boolean> => {
+    dispatch({ type: "CLEAR_MESSAGES" })
+    try {
+      await recoverWithCode(code)
+      await refreshMfa()
+      dispatch({ type: "SET_SUCCESS", success: "Authenticator reset. Set up a new one now." })
+      return true
+    } catch (err) {
+      dispatch({ type: "SET_ERROR", error: err instanceof Error ? err.message : "Recovery failed." })
+      return false
     }
   }
 
@@ -134,7 +206,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return
     }
     if (data.session) {
-      const { data: isAdmin } = await supabase.rpc("is_admin_user")
+      const { data: isAdmin } = await supabase.rpc("is_admin_account")
       if (isAdmin !== true) {
         await supabase.auth.signOut()
         dispatch({ type: "SET_ADMIN", isAdmin: false })
@@ -142,6 +214,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return
       }
       dispatch({ type: "SET_ADMIN", isAdmin: true })
+      // Compute MFA state so the UI can decide between a step-up challenge,
+      // forced enrollment (when enforced), or straight to the dashboard.
+      await refreshMfa()
     }
     } catch (_) {
       dispatch({ type: "SET_LOADING", loading: false })
@@ -227,7 +302,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearMessages = () => dispatch({ type: "CLEAR_MESSAGES" })
 
   return (
-    <AuthContext.Provider value={{ ...state, signIn, signInWithGoogle, signOut, sendResetLink, resetPassword, clearMessages }}>
+    <AuthContext.Provider value={{ ...state, signIn, signInWithGoogle, signOut, sendResetLink, resetPassword, refreshMfa, verifyTotp, recoverLogin, clearMessages }}>
       {children}
     </AuthContext.Provider>
   )

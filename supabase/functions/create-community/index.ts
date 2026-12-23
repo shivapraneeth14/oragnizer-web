@@ -1,6 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { isDeletionPending, deletionPendingResponse } from "../_shared/deletion.ts"
 import { sendChigzoEmail } from "../_shared/send-email.ts"
@@ -161,27 +161,11 @@ Deno.serve(async (req) => {
       }
     }
 
-    const { data: existingCommunity } = await supabase
-      .from("communities")
-      .select("id")
-      .eq("name", community_name.trim())
-      .is("deleted_at", null)
-      .maybeSingle()
-
-    if (existingCommunity) {
-      return new Response(JSON.stringify({ error: "This community name is already taken. Try another." }), {
-        status: 409, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    const { data: pendingName } = await supabase
-      .from("community_applications")
-      .select("id")
-      .ilike("community_name", community_name.trim())
-      .eq("status", "pending")
-      .maybeSingle()
-
-    if (pendingName) {
+    const { data: nameFree, error: nameError } = await supabase.rpc("community_name_available", {
+      p_name: community_name, p_user_id: user.id,
+    })
+    if (nameError) throw nameError
+    if (!nameFree) {
       return new Response(JSON.stringify({ error: "This community name is already taken. Try another." }), {
         status: 409, headers: { "Content-Type": "application/json", ...corsHeaders },
       })

@@ -1,11 +1,12 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { checkPolicyAcknowledgement, hasConsentRecord, TRANSACTION_POLICY_VERSION } from "../_shared/consent.ts"
 import { paymentNonRequotableReason } from "../_shared/payments.ts"
 import { attemptRefund, customerOwedAmount } from "../_shared/refunds.ts"
 import { isDeletionPending, deletionPendingResponse } from "../_shared/deletion.ts"
+import { checkOpenOrders } from "../_shared/checkout-settlement.ts"
 import {
   RazorpayClientError,
   RazorpayTimeoutError,
@@ -91,53 +92,12 @@ async function lookupOrderByReceipt(receipt: string): Promise<any | null> {
   }
 }
 
-async function confirmPaidOrder(
-  paymentId: string,
-  orderId: string,
-): Promise<{ state: "confirmed" | "refund_required" | "awaiting" | "error"; reason?: string }> {
-  try {
-    const order = await razorpayGet(`orders/${orderId}`)
-    if (order.status !== "paid" || Number(order.amount_paid ?? 0) <= 0) {
-      return { state: "awaiting" }
-    }
-    const payBody = await razorpayGet(`orders/${orderId}/payments`)
-    const captured = payBody?.items?.find((p: any) => p.status === "captured")
-    if (!captured) return { state: "awaiting" }
-
-    const { data: confirmResult, error: confirmErr } = await supabase.rpc("confirm_payment_order", {
-      p_payment_id: paymentId,
-      p_razorpay_order_id: orderId,
-      p_expected_amount: captured.amount,
-      p_expected_currency: captured.currency || "INR",
-      p_razorpay_payment_id: captured.id,
-    })
-    if (confirmErr) throw confirmErr
-    if (confirmResult?.error) {
-      console.error("confirm_payment_order error:", confirmResult)
-      return { state: "error" }
-    }
-    if (confirmResult?.action === "refund_required") {
-      return { state: "refund_required", reason: confirmResult.reason || "payment_not_fulfillable" }
-    }
-    return { state: "confirmed" }
-  } catch (err) {
-    console.error(`confirmPaidOrder failed for payment ${paymentId}:`, err)
-    return { state: "error" }
-  }
-}
-
-async function releaseUnusedCapacity(registrationId: string) {
-  const { data: active } = await supabase
-    .from("payment_orders")
-    .select("id")
-    .eq("registration_id", registrationId)
-    .in("local_status", ["creating", "active", "provider_uncertain"])
-    .gt("expires_at", new Date().toISOString())
-    .limit(1)
-    .maybeSingle()
-  if (active) return
-  const { error } = await supabase.rpc("release_ticket_capacity", { p_registration_id: registrationId })
-  if (error) console.error("release_ticket_capacity failed:", error)
+// Give the seat back when checkout could not start. The RPC refuses while any
+// other order of this checkout is still live, so a double click cannot release
+// the seat the first click is paying for.
+async function abandonCheckout(registrationId: string) {
+  const { error } = await supabase.rpc("abandon_unstarted_checkout", { p_registration_id: registrationId })
+  if (error) console.error("abandon_unstarted_checkout failed:", error)
 }
 
 Deno.serve(async (req) => {
@@ -172,7 +132,7 @@ Deno.serve(async (req) => {
 
     const { data: event, error: eventErr } = await supabase
       .from("events")
-      .select("id, price, status, deleted_at, capacity, booked_count, title, community_id, start_date, communities!inner(commission_percent)")
+      .select("id, price, status, deleted_at, capacity, booked_count, title, community_id, start_date, end_date, communities!inner(commission_percent)")
       .eq("id", eventId)
       .maybeSingle()
     if (eventErr) throw eventErr
@@ -181,7 +141,8 @@ Deno.serve(async (req) => {
     if (event.status === "cancelled" || event.status === "cancelling") return json({ error: "This event has been cancelled." }, 410)
     if (event.status === "completed") return json({ error: "This event has already ended." }, 410)
     if (event.status !== "published") return json({ error: "This event is not open for booking." }, 410)
-    if (event.start_date && new Date(event.start_date).getTime() < Date.now()) return json({ error: "This event has already started." }, 410)
+    // PAY-19: bookable until the official end, including while the event is live.
+    if (new Date(event.end_date ?? event.start_date).getTime() < Date.now()) return json({ error: "This event has already ended." }, 410)
     if (Number(event.price) <= 0) return json({ error: "Free events do not use online payment or coupons." }, 400)
 
     const cfg = await getPricingConfig(supabase)
@@ -204,9 +165,27 @@ Deno.serve(async (req) => {
       .from("registrations").select("id, status").eq("event_id", eventId).eq("user_id", user.id).maybeSingle()
 
     const existingPaymentSelect = "id, razorpay_order_id, razorpay_payment_id, status, refund_status, refund_claim_state, refund_amount_due, refund_reason, refund_attempt_count, platform_fee, created_at, attempt_count, amount, active_payment_order_id, refund_clawback_state, refund_wallet_debited_attempt, razorpay_refund_id, refunded_amount"
-    const { data: existingPayment } = existing
-      ? await supabase.from("payments").select(existingPaymentSelect).eq("registration_id", existing.id).maybeSingle()
-      : { data: null }
+    const loadPayment = async () => existing
+      ? (await supabase.from("payments").select(existingPaymentSelect).eq("registration_id", existing.id).maybeSingle()).data
+      : null
+    let existingPayment = await loadPayment()
+
+    // PAY-13: before another order can be offered, settle what Razorpay knows
+    // about the earlier ones. prepare_payment_order enforces that this happened.
+    if (existingPayment && existingPayment.status !== "success") {
+      const outcome = await checkOpenOrders(supabase, existingPayment.id)
+      if (outcome?.state === "confirmed" || outcome?.state === "already_confirmed") {
+        return json({ exists: true, payment_status: "confirmed", registration_id: existing!.id }, 200)
+      }
+      if (outcome?.state === "refund") {
+        return json({
+          error: "Your earlier payment was received, but that booking can no longer be completed. A full refund is being processed. You can book again once it completes.",
+          code: "refund_in_progress",
+          registration_id: existing!.id,
+        }, 409)
+      }
+      if (outcome) existingPayment = await loadPayment()
+    }
 
     if (existingPayment) {
       let blockReason = paymentNonRequotableReason(existingPayment)
@@ -305,7 +284,7 @@ Deno.serve(async (req) => {
     }
     if (!holdResult?.ok) {
       const errCode = holdResult?.error || "capacity_unavailable"
-      const status = errCode === "event_not_found" ? 404 : ["event_deleted", "event_cancelled", "event_started", "event_unavailable"].includes(errCode) ? 410 : 409
+      const status = errCode === "event_not_found" ? 404 : ["event_deleted", "event_cancelled", "event_ended", "event_unavailable"].includes(errCode) ? 410 : errCode === "account_suspended" ? 403 : 409
       return json({ error: holdResult?.message || "All tickets are currently reserved in checkout. Please try again shortly.", code: errCode }, status)
     }
     const registrationId: string = holdResult.registration_id
@@ -377,68 +356,50 @@ Deno.serve(async (req) => {
       })
       if (prepareErr) throw prepareErr
       if (prepared?.error) {
-        await releaseUnusedCapacity(registrationId)
-        const status = prepared.code === "already_paid" ? 409 : 400
+        await abandonCheckout(registrationId)
+        const conflict = ["already_paid", "refund_in_progress", "checkout_expired", "previous_order_unresolved", "previous_order_check_required"]
+        const status = conflict.includes(prepared.code) ? 409 : 400
         return json({ error: prepared.error, code: prepared.code || "checkout_failed" }, status)
       }
 
-      let order = prepared.order
-      // A recovered quote may already have a provider order.
-      if (order.razorpay_order_id) {
-        const paid = await confirmPaidOrder(paymentId, order.razorpay_order_id)
-        if (paid.state === "confirmed") {
-          return json({ exists: true, payment_status: "confirmed", registration_id: registrationId }, 200)
-        }
-        if (paid.state === "refund_required") {
-          return json({
-            error: "Payment was received, but this booking can no longer be fulfilled. A full refund will be processed.",
-            code: "refund_required",
-            registration_id: registrationId,
-          }, 409)
-        }
-        if (paid.state === "awaiting") {
-          return json({ ...quote, registration_id: registrationId, payment_order_id: order.id, razorpay_order_id: order.razorpay_order_id }, 200)
-        }
-        return json({ error: "We could not verify the existing payment order with Razorpay. Please wait a moment and try again.", code: "provider_unavailable" }, 503)
+      const order = prepared.order
+      const payable = (razorpayOrderId: string) => json({
+        ...quote,
+        registration_id: registrationId,
+        payment_order_id: order.id,
+        razorpay_order_id: razorpayOrderId,
+        // Clients close the payment window at this time (PAY-6/7).
+        expires_at: order.expires_at,
+      }, 200)
+      const expired = () => json({ error: "This checkout session has expired. Please start checkout again to get the current price.", code: "checkout_expired" }, 409)
+      // Attach a provider order; null when it must not be handed to the customer.
+      const attach = async (razorpayOrderId: string): Promise<string | null> => {
+        const { data: attached, error: attachErr } = await supabase.rpc("attach_payment_order_id", {
+          p_order_id: order.id,
+          p_razorpay_order_id: razorpayOrderId,
+        })
+        if (attachErr) throw attachErr
+        if (attached?.error) throw new Error(attached.error)
+        return attached?.expired ? null : attached.order.razorpay_order_id
       }
+      // The same live quote, already checked against Razorpay above.
+      if (order.razorpay_order_id) return payable(order.razorpay_order_id)
 
-      const orderExpired = new Date(order.expires_at).getTime() <= Date.now()
-      if (orderExpired) {
-        return json({ error: "This checkout session has expired. Please start checkout again to get the current price.", code: "checkout_expired" }, 409)
-      }
+      if (new Date(order.expires_at).getTime() <= Date.now()) return expired()
 
       try {
         const created = await createProviderOrder(order, paymentId, registrationId)
         if (!created?.id) throw new Error("Razorpay returned an invalid order response.")
 
-        const { data: attached, error: attachErr } = await supabase.rpc("attach_payment_order_id", {
-          p_order_id: order.id,
-          p_razorpay_order_id: created.id,
-        })
-        if (attachErr) throw attachErr
-        if (attached?.error) throw new Error(attached.error)
-        if (attached?.expired) {
-          return json({ error: "This checkout session expired before the payment order was ready. Please start checkout again.", code: "checkout_expired" }, 409)
-        }
-        return json({
-          ...quote,
-          registration_id: registrationId,
-          payment_order_id: order.id,
-          razorpay_order_id: created.id,
-        }, 200)
+        const usable = await attach(created.id)
+        return usable ? payable(usable) : expired()
       } catch (providerErr: any) {
         if (providerErr instanceof RazorpayClientError) {
           // Duplicate receipt: recover the order created by the earlier request.
           const existingOrder = await lookupOrderByReceipt(order.receipt)
           if (existingOrder?.id) {
-            const { data: attached } = await supabase.rpc("attach_payment_order_id", {
-              p_order_id: order.id,
-              p_razorpay_order_id: existingOrder.id,
-            })
-            if (attached?.order?.expires_at && new Date(attached.order.expires_at).getTime() <= Date.now()) {
-              return json({ error: "This checkout session has expired. Please start checkout again.", code: "checkout_expired" }, 409)
-            }
-            return json({ ...quote, registration_id: registrationId, payment_order_id: order.id, razorpay_order_id: existingOrder.id }, 200)
+            const usable = await attach(existingOrder.id)
+            return usable ? payable(usable) : expired()
           }
           await supabase.rpc("fail_payment_order", { p_order_id: order.id, p_reason: "provider_rejected" })
           return json({
@@ -451,8 +412,8 @@ Deno.serve(async (req) => {
           await supabase.rpc("mark_payment_order_uncertain", { p_order_id: order.id })
           const recovered = await lookupOrderByReceipt(order.receipt)
           if (recovered?.id) {
-            await supabase.rpc("attach_payment_order_id", { p_order_id: order.id, p_razorpay_order_id: recovered.id })
-            return json({ ...quote, registration_id: registrationId, payment_order_id: order.id, razorpay_order_id: recovered.id }, 200)
+            const usable = await attach(recovered.id)
+            return usable ? payable(usable) : expired()
           }
           return json({
             error: "We could not confirm whether Razorpay received the payment request. Please wait a moment and try again. If you complete a payment, it will be verified automatically.",
@@ -463,7 +424,7 @@ Deno.serve(async (req) => {
       }
     } catch (err) {
       console.error("create-payment inner failure:", err)
-      await releaseUnusedCapacity(registrationId)
+      await abandonCheckout(registrationId)
       return json({ error: "We could not start checkout right now. Your card has not been charged. Please try again." }, 500)
     }
   } catch (err) {

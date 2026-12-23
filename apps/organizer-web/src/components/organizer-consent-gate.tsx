@@ -1,3 +1,4 @@
+import { CONSENT_VERSION } from "../legal/consent-version"
 import { useState } from "react"
 import { supabase } from "../supabase"
 import { useAuth } from "../auth-context"
@@ -34,9 +35,9 @@ export default function OrganizerConsentGate({ onBack }: Props) {
         return
       }
       const { supabaseFetch } = await import("../supabase-fetch")
-      const res = await supabaseFetch("/functions/v1/record-consent", token, { source: "web" })
+      const res = await supabaseFetch("/functions/v1/record-consent", token, { source: "web", consent_version: CONSENT_VERSION })
       if (!res.ok) {
-        setSubmitError("Could not record your agreement. Check your connection and try again.")
+        setSubmitError("Could not record your agreement. Refresh the page and try again.")
         return
       }
       window.location.href = takePostLoginPath()

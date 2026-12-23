@@ -24,13 +24,15 @@ export interface CouponRow {
   first_reserved_at: string | null
   created_at: string
   updated_at: string
-  scopes?: Array<{ scope_type: string; community_id: string | null; event_id: string | null }>
+  scopes?: Array<{ scope_type: string; community_id: string | null; event_id: string | null; community_name?: string | null; event_title?: string | null; event_deleted?: boolean }>
   usage?: { reserved: number; redeemed: number; refunded: number; released: number }
 }
 
 export interface CouponOptionCommunity {
   id: string
   name: string
+  /** False when this person may only manage coupons for some of its events. */
+  whole_community?: boolean
 }
 
 export interface CouponOptionEvent {

@@ -1,6 +1,6 @@
 import { optionalEnv, requiredEnv } from "./env.ts"
 import { getCorsHeaders } from "./cors.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -32,14 +32,9 @@ export interface RateLimitConfig {
 }
 
 const DEFAULTS: Record<string, RateLimitConfig> = {
-  register: { maxRequests: 5, windowSeconds: 300, action: "register" },
-  "check-account": { maxRequests: 30, windowSeconds: 60, action: "check_account" },
   "check-account-email": { maxRequests: 10, windowSeconds: 300, action: "check_account_email" },
   "check-username": { maxRequests: 30, windowSeconds: 60, action: "check_username" },
   "check-community-name": { maxRequests: 30, windowSeconds: 60, action: "check_community_name" },
-  login: { maxRequests: 10, windowSeconds: 300, action: "login" },
-  "login-email": { maxRequests: 10, windowSeconds: 300, action: "login_email" },
-  "complete-google-profile": { maxRequests: 10, windowSeconds: 300, action: "complete_google_profile" },
   "check-organizer": { maxRequests: 60, windowSeconds: 60, action: "check_organizer" },
   "create-payment": { maxRequests: 10, windowSeconds: 300, action: "create_payment" },
   "quote-payment": { maxRequests: 60, windowSeconds: 60, action: "quote_payment" },
@@ -49,7 +44,6 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   "seed-admin": { maxRequests: 3, windowSeconds: 3600, action: "seed_admin" },
   "admin-delete-user": { maxRequests: 10, windowSeconds: 300, action: "admin_delete_user" },
   "admin-undelete-user": { maxRequests: 10, windowSeconds: 300, action: "admin_undelete_user" },
-  "admin-list-profiles": { maxRequests: 60, windowSeconds: 60, action: "admin_list_profiles" },
   "organizer-contacts": { maxRequests: 60, windowSeconds: 60, action: "organizer_contacts" },
   "delete-account": { maxRequests: 5, windowSeconds: 300, action: "delete_account" },
   "verify-payment-webhook": { maxRequests: 600, windowSeconds: 60, action: "verify_payment_webhook" },
@@ -58,16 +52,11 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   "check-community-email": { maxRequests: 30, windowSeconds: 60, action: "check_community_email" },
   "create-beneficiary": { maxRequests: 5, windowSeconds: 600, action: "create_beneficiary" },
   "check-in": { maxRequests: 100, windowSeconds: 60, action: "check_in" },
-  "forgot-password": { maxRequests: 10, windowSeconds: 300, action: "forgot_password" },
   "forgot-password-email": { maxRequests: 5, windowSeconds: 900, action: "forgot_password_email" },
-  "verify-otp": { maxRequests: 10, windowSeconds: 300, action: "verify_otp" },
-  "change-password": { maxRequests: 10, windowSeconds: 300, action: "change_password" },
   "cancel-event": { maxRequests: 5, windowSeconds: 300, action: "cancel_event" },
   "issue-refund": { maxRequests: 10, windowSeconds: 300, action: "issue_refund" },
-  "request-refund-upi": { maxRequests: 20, windowSeconds: 300, action: "request_refund_upi" },
   "remove-beneficiary": { maxRequests: 10, windowSeconds: 600, action: "remove_beneficiary" },
   "switch-active-beneficiary": { maxRequests: 10, windowSeconds: 600, action: "switch_active_beneficiary" },
-  "get-wallet-statement": { maxRequests: 30, windowSeconds: 60, action: "get_wallet_statement" },
   "delete-media": { maxRequests: 20, windowSeconds: 300, action: "delete_media" },
   "create-upload-signature": { maxRequests: 30, windowSeconds: 60, action: "create_upload_signature" },
   // Explicit defaults for every action used across edge functions. Unknown
@@ -81,7 +70,7 @@ const DEFAULTS: Record<string, RateLimitConfig> = {
   "admin-cancel-community-deletion": { maxRequests: 20, windowSeconds: 300, action: "admin_cancel_community_deletion" },
   "admin-delete-community": { maxRequests: 10, windowSeconds: 300, action: "admin_delete_community" },
   "admin-retry-refund": { maxRequests: 20, windowSeconds: 300, action: "admin_retry_refund" },
-  "cancel-community-deletion": { maxRequests: 10, windowSeconds: 300, action: "cancel_community_deletion" },
+  "admin-mfa-recover": { maxRequests: 10, windowSeconds: 900, action: "admin_mfa_recover" },
   "check-in-data": { maxRequests: 120, windowSeconds: 60, action: "check_in_data" },
   "get-organizer-activity": { maxRequests: 60, windowSeconds: 60, action: "get_organizer_activity" },
   "organizer-access": { maxRequests: 30, windowSeconds: 60, action: "organizer_access" },

@@ -1,3 +1,4 @@
+import { CONSENT_VERSION } from "../legal/consent-version"
 import { useState, useCallback } from "react"
 import { supabase } from "../supabase"
 import CommunityDetailsForm, { initialCommunityData, missingCommunityFields, type CommunityData } from "./community-details-form"
@@ -56,9 +57,9 @@ export default function NewUserFlow({ onBack, initialData, onSubmitted }: Props)
       const { supabaseFetch } = await import("../supabase-fetch")
 
       // Record consent server-side before submitting the community. Idempotent.
-      const consentRes = await supabaseFetch("/functions/v1/record-consent", token, { source: "web" })
+      const consentRes = await supabaseFetch("/functions/v1/record-consent", token, { source: "web", consent_version: CONSENT_VERSION })
       if (!consentRes.ok) {
-        setSubmitError("Could not record your agreement. Check your connection and try again.")
+        setSubmitError("Could not record your agreement. Refresh the page and try again.")
         return
       }
 

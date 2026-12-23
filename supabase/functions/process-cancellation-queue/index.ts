@@ -1,6 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { attemptRefund, refundAmountForPayment } from "../_shared/refunds.ts"
 import {
   razorpayGet,
@@ -9,6 +9,8 @@ import {
 } from "../_shared/razorpay.ts"
 import { calculateTaskBackoff, type RefundTask } from "../_shared/cancellation.ts"
 import { safeEqual } from "../_shared/crypto.ts"
+import { recordAlert } from "../_shared/alerts.ts"
+import { recordWorkerRun, workerAuthorized } from "../_shared/http.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -46,15 +48,14 @@ Deno.serve(async (req) => {
 
   try {
     // 1. Verify caller secret
-    const incomingWorkerSecret = req.headers.get("x-worker-secret")
     const authHeader = req.headers.get("Authorization")
     const isServiceAuth =
       authHeader !== null && safeEqual(authHeader, `Bearer ${supabaseServiceKey}`)
-    const isSecretAuth =
-      !!RECONCILE_SECRET && incomingWorkerSecret !== null &&
-      safeEqual(incomingWorkerSecret, RECONCILE_SECRET)
+    // CANCELLATION_WORKER_SECRET lets this worker have its own secret; until it
+    // is set the shared one keeps working.
+    const secret = optionalEnv("CANCELLATION_WORKER_SECRET") ?? RECONCILE_SECRET
 
-    if (!isServiceAuth && !isSecretAuth) {
+    if (!isServiceAuth && !(await workerAuthorized("process-cancellation-queue", req.headers.get("x-worker-secret"), secret))) {
       return new Response(JSON.stringify({ error: "Unauthorized worker request" }), {
         status: 401,
         headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -70,8 +71,6 @@ Deno.serve(async (req) => {
     let totalFailed = 0
     let totalUncertain = 0
 
-    const touchedJobIds = new Set<string>()
-
     // Bounded batch loop
     while (Date.now() - startTime < MAX_EXECUTION_TIME_MS) {
       // Claim up to 20 tasks
@@ -82,8 +81,7 @@ Deno.serve(async (req) => {
       })
 
       if (claimErr) {
-        console.error("Error claiming refund tasks:", claimErr)
-        break
+        throw new Error(`Claiming refund tasks failed: ${claimErr.message}`)
       }
 
       const batch = (tasks || []) as RefundTask[]
@@ -93,8 +91,6 @@ Deno.serve(async (req) => {
       }
 
       for (const task of batch) {
-        touchedJobIds.add(task.job_id)
-
         // Time budget check
         if (Date.now() - startTime >= MAX_EXECUTION_TIME_MS) {
           // Time expired; yield task back by setting lease_expires_at to now
@@ -371,10 +367,19 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Advance progress for all touched jobs
-    for (const jobId of touchedJobIds) {
-      await supabase.rpc("update_cancellation_job_progress", { p_job_id: jobId })
+    // Every unfinished job is advanced on every run, not only the ones touched
+    // now, so one missed step can never leave an event stuck in "cancelling".
+    const { data: progress, error: progressErr } = await supabase.rpc("advance_cancellation_jobs")
+    if (progressErr) throw new Error(`Advancing cancellations failed: ${progressErr.message}`)
+    if (progress.failed.length > 0) {
+      await recordAlert(supabase, {
+        severity: "critical",
+        category: "ops",
+        title: "Event cancellation progress failed",
+        details: { failed: progress.failed },
+      })
     }
+    await recordWorkerRun("process-cancellation-queue")
 
     return new Response(JSON.stringify({
       success: true,
@@ -390,7 +395,8 @@ Deno.serve(async (req) => {
 
   } catch (err: any) {
     console.error("Cancellation queue worker error:", err)
-    return new Response(JSON.stringify({ error: err.message || "Worker failure" }), {
+    await recordWorkerRun("process-cancellation-queue", err)
+    return new Response(JSON.stringify({ error: "Worker failure" }), {
       status: 500,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     })

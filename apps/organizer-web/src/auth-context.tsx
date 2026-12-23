@@ -150,10 +150,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // already-issued access token valid until it expires, so a suspended
   // organizer sitting on a page would stay signed in. Poll the account row
   // (RLS limits it to self) while the tab is visible and on refocus, then
-  // clear the session as soon as an admin sets profiles.deleted_at.
+  // clear the session as soon as an admin sets profiles.suspended_at
+  // (true suspension) or the legacy soft-delete profiles.deleted_at.
   useEffect(() => {
     if (!state.user) return
-    const userId = state.user.id
     let inFlight = false
 
     const tick = async () => {
@@ -161,13 +161,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState === "hidden") return
       inFlight = true
       try {
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("deleted_at")
-          .eq("id", userId)
-          .maybeSingle()
+        const { data, error } = await supabase.rpc("get_my_account_status")
         if (error) return
-        if (data?.deleted_at) await blockSession(SUSPENDED_MESSAGE)
+        const status = data as { suspended?: boolean; deleted?: boolean } | null
+        if (status?.deleted || status?.suspended) await blockSession(SUSPENDED_MESSAGE)
       } catch {
         // Transient network failure — keep the session.
       } finally {

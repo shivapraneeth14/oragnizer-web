@@ -103,6 +103,24 @@ describe("FinancialsPage (Admin Financial Observability & Control)", () => {
     })
   })
 
+  it("masks the beneficiary account number and reveals it only on demand (WAL-17)", async () => {
+    const user = userEvent.setup()
+    render(<FinancialsPage />)
+
+    await waitFor(() => {
+      expect(screen.getByText(/Admin Audit Community/i)).toBeInTheDocument()
+    })
+
+    // Masked by default: last 4 only, full number not in the DOM.
+    expect(await screen.findByText(/••••••1012/)).toBeInTheDocument()
+    expect(screen.queryByText(/987654321012/)).not.toBeInTheDocument()
+
+    // Reveal is an explicit, audited action.
+    await user.click(screen.getByRole("button", { name: /Reveal full number/i }))
+
+    expect(await screen.findByText(/987654321012/)).toBeInTheDocument()
+  })
+
   it("does not count cancelled payouts into payoutsPending (VER-MS-003)", async () => {
     server.use(
       http.post(`${BASE_URL}/rest/v1/rpc/get_admin_financial_statement`, () => {
@@ -219,9 +237,6 @@ describe("FinancialsPage (Admin Financial Observability & Control)", () => {
             },
           },
         ])
-      }),
-      http.get(`${BASE_URL}/rest/v1/refund_workflows`, () => {
-        return HttpResponse.json([])
       }),
     )
 

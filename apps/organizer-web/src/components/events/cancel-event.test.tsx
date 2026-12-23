@@ -42,46 +42,45 @@ describe("CancelEvent (Cancellation & Refund Processing Guard)", () => {
     vi.clearAllMocks()
   })
 
-  it("calculates eligible attendee refund totals before confirming cancellation", async () => {
-    render(
-      <CancelEventConfirmDialog
-        event={sampleEvent}
-        onClose={mockOnClose}
-        onCancelled={mockOnCancelled}
-      />
-    )
+  const show = (event = sampleEvent) =>
+    render(<CancelEventConfirmDialog event={event} onClose={mockOnClose} onCancelled={mockOnCancelled} />)
 
-    // Check dialog heading
-    expect(screen.getByText(/Cancel Event/i)).toBeInTheDocument()
-
-    // Wait for registration payment query to calculate refund total
-    await waitFor(() => {
-      expect(screen.getByText(/will be refunded to 1 attendee/i)).toBeInTheDocument()
-    })
+  it("sends a request with the reason and explains that Chigzo decides", async () => {
+    const user = userEvent.setup()
+    let sent: unknown
+    server.use(http.post(`${BASE_URL}/functions/v1/cancel-event`, async ({ request }) => {
+      sent = await request.json()
+      return HttpResponse.json({ success: true, status: "pending_approval", request_id: "r1" }, { status: 202 })
+    }))
+    show()
+    expect(await screen.findByText(/unused ticket would be cancelled/i)).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/Reason/), "Venue flooded")
+    await user.click(screen.getByRole("button", { name: "Send request" }))
+    expect(await screen.findByRole("status")).toHaveTextContent(/sales are paused/i)
+    expect(sent).toEqual({ event_id: "event_mock_123", reason: "Venue flooded" })
+    expect(mockOnCancelled).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Done" }))
+    expect(mockOnCancelled).toHaveBeenCalledTimes(1)
   })
 
-  it("triggers cancel-event edge function and transitions to progress modal", async () => {
+  it("shows why a request was refused", async () => {
     const user = userEvent.setup()
+    server.use(http.post(`${BASE_URL}/functions/v1/cancel-event`, () =>
+      HttpResponse.json({ error: "This event has ended and can no longer be cancelled" }, { status: 400 })))
+    show()
+    await user.click(screen.getByRole("button", { name: "Send request" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("has ended")
+  })
 
-    render(
-      <CancelEventConfirmDialog
-        event={sampleEvent}
-        onClose={mockOnClose}
-        onCancelled={mockOnCancelled}
-      />
-    )
-
-    await waitFor(() => {
-      expect(screen.getByText(/will be refunded to 1 attendee/i)).toBeInTheDocument()
-    })
-
-    const confirmBtn = screen.getByRole("button", { name: /Confirm Cancellation/i })
-    await user.click(confirmBtn)
-
-    // Progress modal should open and display the progress
-    await waitFor(() => {
-      expect(screen.getByText(/Cancelling Event/i)).toBeInTheDocument()
-    })
+  it("deletes a draft and reports when nothing was deleted", async () => {
+    const user = userEvent.setup()
+    server.use(http.delete(`${BASE_URL}/rest/v1/events`, () => HttpResponse.json([])))
+    show({ ...sampleEvent, status: "draft" })
+    await user.click(screen.getByRole("button", { name: "Delete draft" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only the community owner")
+    server.use(http.delete(`${BASE_URL}/rest/v1/events`, () => HttpResponse.json([{ id: sampleEvent.id }])))
+    await user.click(screen.getByRole("button", { name: "Delete draft" }))
+    await waitFor(() => expect(mockOnCancelled).toHaveBeenCalledTimes(1))
   })
 
   it("CancellationProgressModal tracks progress and completes cancellation workflow", async () => {

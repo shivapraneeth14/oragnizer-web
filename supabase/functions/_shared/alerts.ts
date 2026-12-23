@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2"
+import type { SupabaseClient } from "jsr:@supabase/supabase-js@2.112.2"
 
 // Best-effort alert recording for background jobs.
 //

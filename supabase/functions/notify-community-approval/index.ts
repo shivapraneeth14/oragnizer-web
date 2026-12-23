@@ -1,6 +1,7 @@
+import { adminMfaRequiredResponse, adminMfaSatisfied } from "../_shared/admin-mfa.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { sendChigzoEmail } from "../_shared/send-email.ts"
 import { logError } from "../_shared/logger.ts"
 
@@ -52,6 +53,7 @@ Deno.serve(async (req) => {
     if (!callerProfile?.is_admin) {
       return jsonResponse({ error: "Forbidden: Platform administrator privileges required" }, 403)
     }
+    if (!(await adminMfaSatisfied(supabase, req))) return adminMfaRequiredResponse(req)
 
     const body = await req.json().catch(() => ({}))
     const { application_id, action, reason } = body
@@ -123,7 +125,7 @@ The Chigzo Team`
     }
   } catch (err: any) {
     logError("notify-community-approval handler error:", err)
-    return jsonResponse({ error: err?.message || "Internal server error" }, 500)
+    return jsonResponse({ error: "Internal server error" }, 500)
   }
 })
 

@@ -1,5 +1,5 @@
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { logError } from "../_shared/logger.ts"
@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
     const communityId = typeof body?.community_id === "string" ? body.community_id : ""
     const grantId = typeof body?.grant_id === "string" ? body.grant_id : ""
     if (!communityId || !grantId) return json(req, { error: "community_id and grant_id are required." }, 400)
-    if (!(await canManageAccess(supabase, user.id, communityId))) {
+    if (!(await canManageAccess(supabase, user.id, communityId, req))) {
       return json(req, { error: "Only the community owner can manage access." }, 403)
     }
 

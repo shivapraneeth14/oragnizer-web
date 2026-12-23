@@ -116,6 +116,11 @@ export const handlers = [
     ])
   }),
 
+  http.post(`${BASE_URL}/rest/v1/rpc/get_payout_transfers`, () => {
+    // Option B transfer view; default to no combined transfers in tests.
+    return HttpResponse.json([])
+  }),
+
   http.post(`${BASE_URL}/rest/v1/rpc/get_organizer_financial_statement`, () => {
     return HttpResponse.json([
       {
@@ -224,6 +229,10 @@ export const handlers = [
     ])
   }),
 
+  http.post(`${BASE_URL}/rest/v1/rpc/get_my_account_status`, () => HttpResponse.json({ suspended: false, deleted: false })),
+
+  http.head(`${BASE_URL}/rest/v1/event_attendees`, () => new HttpResponse(null, { headers: { "Content-Range": "0-0/1" } })),
+
   http.get(`${BASE_URL}/rest/v1/registrations`, () => {
     return HttpResponse.json([
       {
@@ -297,7 +306,7 @@ export const handlers = [
   }),
 
   http.post(`${BASE_URL}/functions/v1/access-list`, () => {
-    return HttpResponse.json({ owner_id: "test-user-id", grants: [], legacy_team: [] })
+    return HttpResponse.json({ owner_id: "test-user-id", grants: [] })
   }),
 
   http.post(`${BASE_URL}/functions/v1/access-lookup`, async ({ request }) => {
@@ -330,8 +339,8 @@ export const handlers = [
 
   http.post(`${BASE_URL}/functions/v1/check-in-data`, async ({ request }) => {
     const body = (await request.json()) as { action?: string }
-    if (body.action === "records") return HttpResponse.json({ records: [] })
-    if (body.action === "lookup") return HttpResponse.json({ results: [] })
+    if (body.action === "records") return HttpResponse.json({ rows: [], total: 0, checked_in: 0, matches: 0 })
+    if (body.action === "lookup") return HttpResponse.json({ rows: [], total: 0, checked_in: 0, matches: 0 })
     return HttpResponse.json({
       events: [
         {

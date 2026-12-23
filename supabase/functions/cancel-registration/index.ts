@@ -1,6 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund } from "../_shared/refunds.ts"
 import { checkPolicyAcknowledgement, TRANSACTION_POLICY_VERSION } from "../_shared/consent.ts"
@@ -54,7 +54,11 @@ Deno.serve(async (req) => {
       .limit(1)
       .maybeSingle()
 
-    if (findError || !registration) return new Response(JSON.stringify({ error: "No active registration found" }), { status: 404, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    if (findError) {
+      console.error("cancel-registration lookup failed:", findError)
+      return new Response(JSON.stringify({ error: "We could not load your booking. Please try again." }), { status: 503, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    }
+    if (!registration) return new Response(JSON.stringify({ error: "No active registration found" }), { status: 404, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     const { data: eventInfo, error: eventError } = await supabase
       .from("events")
@@ -70,7 +74,7 @@ Deno.serve(async (req) => {
     // retry of an already-cancelled registration must still be allowed so the
     // customer's outstanding refund can be recovered.
     if (!isAlreadyCancelled) {
-      if (eventInfo.status === "cancelled") return new Response(JSON.stringify({ error: "Event has been cancelled" }), { status: 410, headers: { "Content-Type": "application/json", ...corsHeaders } })
+      if (["cancelled", "cancelling"].includes(eventInfo.status)) return new Response(JSON.stringify({ error: "Event has been cancelled" }), { status: 410, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
       // Policy: customer self-cancellation (with refund) closes 24h before start.
       const startDate = new Date(eventInfo.start_date).getTime()
@@ -85,14 +89,19 @@ Deno.serve(async (req) => {
 
     // The split (fee vs ticket) was persisted when the order was created —
     // read it; never re-derive money from commission_percent.
-    const payment = await supabase
+    const { data: payment, error: paymentError } = await supabase
       .from("payments")
       .select("id, status, razorpay_payment_id, amount, platform_fee, organizer_share, refund_status, refund_claim_state, refund_amount_due, refund_attempt_count")
       .eq("registration_id", registration.id)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle()
-      .then((r) => r.data)
+    // Without this a failed lookup would look like a free ticket and cancel a
+    // paid booking with no refund.
+    if (paymentError) {
+      console.error("cancel-registration payment lookup failed:", paymentError)
+      return new Response(JSON.stringify({ error: "We could not check your payment. Your ticket is unchanged. Please try again." }), { status: 503, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    }
 
     if (!isAlreadyCancelled && registration.status === "pending") {
       // A pending booking is only cancellable when the money was actually
@@ -227,6 +236,13 @@ Deno.serve(async (req) => {
       0,
     )
 
+    if (cancelClaim?.settled_zero === true) {
+      return new Response(JSON.stringify({
+        success: true,
+        refund: { initiated: false, reason: "nothing_to_refund", amount: 0, fee_kept: fee, status: "processed", decremented_capacity: cancelClaim.decremented_capacity === true },
+      }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    }
+
     const failedAttempt = payment.refund_status === "failed" || payment.refund_claim_state === "failed"
 
     // Already settled or already in flight at the provider: report the state.
@@ -239,7 +255,7 @@ Deno.serve(async (req) => {
           fee_kept: fee,
           refund_id: cancelClaim.razorpay_refund_id ?? payment.razorpay_payment_id,
           status: cancelClaim.refund_status,
-          decremented_capacity: false,
+          decremented_capacity: cancelClaim.decremented_capacity === true,
         },
       }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
     }
@@ -288,7 +304,7 @@ Deno.serve(async (req) => {
             details: {
               fee_amount: fee,
               reason: "customer_cancellation",
-              note: `Customer self-cancelled — ₹${(fee / 100).toFixed(0)} platform fee kept, ₹${(refundAmount / 100).toFixed(0)} refunded`,
+              note: `Customer self-cancelled — ₹${(fee / 100).toFixed(2)} platform fee kept, ₹${(refundAmount / 100).toFixed(2)} refunded`,
             },
           })
         }
@@ -297,7 +313,7 @@ Deno.serve(async (req) => {
           user_id: user.id,
           type: "refund_initiated",
           title: "Refund Initiated",
-          body: `Refund of ₹${(refundAmount / 100).toFixed(0)} for "${eventInfo.title}" has been initiated. ₹${(fee / 100).toFixed(0)} booking fee is not refundable.`,
+          body: `Refund of ₹${(refundAmount / 100).toFixed(2)} for "${eventInfo.title}" has been initiated. ₹${(fee / 100).toFixed(2)} booking fee is not refundable.`,
           payload: {
             event_id: eventInfo.id,
             payment_id: payment.id,

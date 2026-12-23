@@ -1,6 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
@@ -35,35 +35,10 @@ Deno.serve(async (req) => {
       })
     }
 
-    let query = supabase
-      .from("communities")
-      .select("id")
-      .eq("name", name.trim())
-      .is("deleted_at", null)
+    const { data, error } = await supabase.rpc("community_name_available", { p_name: name, p_community_id: community_id ?? null })
+    if (error) throw error
 
-    if (community_id) {
-      query = query.neq("id", community_id)
-    }
-
-    const { data: commData, error: commError } = await query.maybeSingle()
-    if (commError) throw commError
-
-    if (commData) {
-      return new Response(JSON.stringify({ available: false }), {
-        status: 200,
-        headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    // Also check pending applications
-    const { data: pendingApp } = await supabase
-      .from("community_applications")
-      .select("id")
-      .ilike("community_name", name.trim())
-      .eq("status", "pending")
-      .maybeSingle()
-
-    return new Response(JSON.stringify({ available: !pendingApp }), {
+    return new Response(JSON.stringify({ available: data }), {
       status: 200,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     })

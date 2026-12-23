@@ -1,9 +1,10 @@
-export type EventDisplayStatus = "draft" | "published" | "cancelling" | "cancelled" | "closed"
+export type EventDisplayStatus = "draft" | "published" | "cancellation_pending" | "cancelling" | "cancelled" | "closed"
 
 export interface EventLike {
   status?: string | null
   start_date?: string | null
   end_date?: string | null
+  cancellation_requested_at?: string | null
 }
 
 /**
@@ -48,9 +49,11 @@ export function canEditEvent(event: EventLike, now: Date = new Date()): boolean 
 }
 
 /**
- * Closed and cancelled events cannot be cancelled.
+ * Closed and cancelled events cannot be cancelled, nor can an event whose
+ * cancellation is already waiting for approval.
  */
 export function canCancelEvent(event: EventLike, now: Date = new Date()): boolean {
+  if (event.cancellation_requested_at) return false
   if (event.status === "cancelled") return false
   if (event.status === "cancelling") return false
   if (isEventClosed(event, now)) return false
@@ -65,6 +68,7 @@ export function getEventDisplayStatus(event: EventLike, now: Date = new Date()):
   if (event.status === "cancelling") return "cancelling"
   if (isEventClosed(event, now)) return "closed"
   if (event.status === "draft") return "draft"
+  if (event.cancellation_requested_at) return "cancellation_pending"
   return "published"
 }
 
@@ -72,6 +76,8 @@ export function getEventStatusLabel(status: EventDisplayStatus): string {
   switch (status) {
     case "closed":
       return "Closed"
+    case "cancellation_pending":
+      return "Cancellation requested"
     case "cancelling":
       return "Cancelling"
     case "cancelled":
@@ -86,6 +92,7 @@ export function getEventStatusLabel(status: EventDisplayStatus): string {
 export const eventStatusColors: Record<EventDisplayStatus, string> = {
   draft: "bg-neutral-100 text-neutral-600",
   published: "bg-green-100 text-green-700",
+  cancellation_pending: "bg-amber-100 text-amber-800",
   cancelling: "bg-amber-100 text-amber-800",
   cancelled: "bg-red-100 text-red-600",
   closed: "bg-neutral-100 text-neutral-600 border border-neutral-200",

@@ -1,0 +1,192 @@
+// CPN-1..16, REF-1/8, TIX-04/08, DB-02/07 on a real Postgres: exact paise for
+// every coupon type, zero refunds, limits, authority and terminal states.
+import { assert, assertEquals } from "jsr:@std/assert"
+import { as, denied, one, q, side, t, user, world } from "./_db.ts"
+
+type W = Awaited<ReturnType<typeof world>>
+const admin = async () => { const a = await user("Admin"); await side("update profiles set is_admin=true where id=$1", [a]); return a }
+const save = async (actor: string, kind: string, p: Record<string, unknown>, scopes: unknown[], id: string | null = null) =>
+  (await one("select save_coupon($1,$2,$3,$4,$5) r", [actor, id, kind, JSON.stringify(p), JSON.stringify(scopes)])).r
+const code = () => `C${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+const comm = (w: W) => [{ scope_type: "community", community_id: w.c, event_id: null }]
+const wallet = async (w: W) => (await one("select wallet_balance b from communities where id=$1", [w.c])).b
+const status = async (actor: string, id: string, kind: string, s: string) => (await one("select set_coupon_status($1,$2,$3,$4) r", [actor, id, kind, s])).r
+
+async function order(w: W, e: string, uid: string, cp?: { id: string; code: string }, discount = 0) {
+  const hold = (await one("select reserve_ticket_capacity($1,$2,600) r", [e, uid])).r
+  assert(hold.ok, JSON.stringify(hold))
+  const pay = (await one(`insert into payments(registration_id,amount,status) values ($1,106000,'pending')
+    on conflict (registration_id) do update set registration_id=excluded.registration_id returning id`, [hold.registration_id])).id
+  const r = (await one("select prepare_payment_order($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '1 hour') r",
+    [pay, hold.registration_id, uid, e, w.c, cp?.id ?? null, cp?.code ?? null, discount, crypto.randomUUID().slice(0, 30)])).r
+  return { r, pay, reg: hold.registration_id as string }
+}
+async function capture(o: { pay: string; r: any }) {
+  const po = await one("select id, amount from payment_orders where payment_id=$1 order by created_at desc limit 1", [o.pay])
+  const rz = `order_${crypto.randomUUID()}`
+  await q("update payment_orders set razorpay_order_id=$2, local_status='active' where id=$1", [po.id, rz])
+  await q("update payments set razorpay_order_id=$2 where id=$1", [o.pay, rz])
+  const r = (await one("select confirm_payment_order($1,$2,$3,'INR',$4) r", [o.pay, rz, po.amount, `pay_${crypto.randomUUID()}`])).r
+  return { ...r, amount: po.amount }
+}
+const cancel = async (pay: string, u: string) => (await one("select customer_cancel_registration_and_claim_refund($1,$2) r", [pay, u])).r
+const zeroSum = async (pay: string) => assertEquals((await q(`select group_id from financial_journal where sale_id in (select id from payment_sales where payment_id=$1)
+  group by group_id having sum(amount)<>0`, [pay])).length, 0)
+
+// base 1000.00, fee 60.00 — the table in final_ruels.md §CPN
+for (const [name, kind, type, value, disc, pays, earns, promo] of [
+  ["no coupon", null, null, 0, 0, 106000, 100000, 0],
+  ["organizer flat 100", "organizer", "flat", 10000, 10000, 96000, 90000, 0],
+  ["organizer 10%", "organizer", "percentage", 10, 10000, 96000, 90000, 0],
+  ["organizer 100%", "organizer", "percentage", 100, 100000, 6000, 0, 0],
+  ["platform flat 100", "admin", "flat", 10000, 10000, 96000, 100000, 10000],
+  ["platform 10%", "admin", "percentage", 10, 10000, 96000, 100000, 10000],
+  ["platform 100%", "admin", "percentage", 100, 100000, 6000, 100000, 100000],
+] as const) {
+  t(`matrix ${name}: sale and customer cancellation to the paisa`, async () => {
+    const w = await world(); const e = await w.ev("published", 100000); const u = await user()
+    let cp
+    if (kind) {
+      const s = await save(kind === "admin" ? await admin() : w.owner, kind, { code: code(), discount_type: type, discount_value: value }, comm(w))
+      assert(s.ok, JSON.stringify(s)); cp = s.coupon
+    }
+    const o = await order(w, e, u, cp, disc); assert(!o.r.error, JSON.stringify(o.r))
+    const c = await capture(o); assertEquals([c.action, c.amount], ["confirmed", pays])
+    assertEquals(await wallet(w), earns)
+    const s = await one("select * from payment_sales where payment_id=$1", [o.pay])
+    assertEquals([s.gross_amount, s.ticket_amount, s.platform_fee, s.discount_amount, s.platform_coupon_cost], [pays, earns, 6000, disc, promo])
+    await zeroSum(o.pay)
+    const r = await cancel(o.pay, u); const due = 100000 - disc
+    assertEquals([r.ok, r.amount, r.settled_zero], [true, due, due === 0])
+    if (due > 0) {
+      assertEquals(await wallet(w), earns, "nothing leaves the wallet before the provider refund is processed")
+      const done = (await one("select complete_payment_refund($1,true,$2,'processed',$3,'x',false) r", [o.pay, `rfnd_${crypto.randomUUID()}`, due])).r
+      assert(!done.error, JSON.stringify(done))
+    }
+    assertEquals(await wallet(w), 0)
+    await zeroSum(o.pay)
+    const p = await one("select status, refund_status, refund_claim_state, refunded_amount from payments where id=$1", [o.pay])
+    assertEquals(p, { status: "refunded", refund_status: "processed", refund_claim_state: "issued", refunded_amount: due })
+    const h = await q("select refund_status, refund_amount, organizer_clawed, platform_coupon_cost_reversed, fee_kept from payment_refund_history where payment_id=$1", [o.pay])
+    assertEquals(h, [{ refund_status: "processed", refund_amount: due, organizer_clawed: earns, platform_coupon_cost_reversed: promo, fee_kept: 6000 }])
+    assertEquals((await cancel(o.pay, u)).already_cancelled, true)
+    assertEquals(await wallet(w), 0, "a repeated cancel changes nothing")
+  })
+}
+
+t("a zero settlement can never close a refund that is really owed", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const u = await user()
+  const o = await order(w, e, u); await capture(o); await cancel(o.pay, u)
+  assert((await one("select settle_payment_refund($1,null,'processed',0) r", [o.pay])).r.error)
+  assertEquals((await one("select refund_status from payment_refund_history where payment_id=$1", [o.pay])).refund_status, "requested")
+  assertEquals(await wallet(w), 100000)
+})
+
+t("percentages round down to the paisa and large prices do not overflow", async () => {
+  const w = await world(); const u = await user()
+  const cp = (await save(w.owner, "organizer", { code: code(), discount_type: "percentage", discount_value: 33 }, comm(w))).coupon
+  const e = await w.ev("published", 9999); const o = await order(w, e, u, cp, 3299)
+  assertEquals((await one("select discount_amount d, customer_ticket_amount c, platform_fee f from payment_orders where payment_id=$1", [o.pay])), { d: 3299, c: 6700, f: 600 })
+  const big = await w.ev("published", 1000000000); const b = await order(w, big, await user(), cp, 330000000)
+  assert(!b.r.error, JSON.stringify(b.r)); assertEquals((await capture(b)).action, "confirmed")
+  assertEquals(await wallet(w), 670000000)
+  await denied(w.ev("published", 1000000001), "events_price_technical_max")
+})
+
+t("a tampered or stale discount is refused", async () => {
+  const w = await world(); const e = await w.ev("published", 100000)
+  const cp = (await save(w.owner, "organizer", { code: code(), discount_type: "flat", discount_value: 10000 }, comm(w))).coupon
+  assert((await order(w, e, await user(), cp, 90000)).r.error)
+  await denied(as(await user(), "select prepare_payment_order(null,null,null,null,null,null,null,0::bigint,null,now())"), "permission denied")
+})
+
+t("cancelling closes exactly 24 hours before the start, in the database", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const u = await user(); const o = await order(w, e, u); await capture(o)
+  await side("update events set start_date=now()+interval '24 hours' where id=$1", [e])
+  assertEquals((await cancel(o.pay, u)).error, "cancellation_closed")
+  assertEquals((await one("select status from registrations where id=$1", [o.reg])).status, "confirmed")
+  await side("update events set start_date=now()+interval '24 hours 5 seconds' where id=$1", [e])
+  assertEquals((await cancel(o.pay, u)).ok, true)
+})
+
+t("rebooked for free after a refund: the new ticket cancels, the old refund is not repeated", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const u = await user(); const o = await order(w, e, u); await capture(o)
+  await cancel(o.pay, u); await one("select complete_payment_refund($1,true,$2,'processed',100000,'x',false) r", [o.pay, `rfnd_${crypto.randomUUID()}`])
+  await side("update events set price=0 where id=$1", [e])
+  assertEquals((await one("select register_free_event($1,$2) r", [e, u])).r.ok, true)
+  const r = await cancel(o.pay, u); assertEquals([r.ok, r.already_refunded, r.decremented_capacity], [true, true, true])
+  assertEquals(await one("select r.status, e.booked_count n from registrations r join events e on e.id=r.event_id where r.id=$1", [o.reg]), { status: "cancelled", n: 0 })
+  assertEquals((await one("select count(*)::int n from payment_refund_history where payment_id=$1", [o.pay])).n, 1)
+  assertEquals(await wallet(w), 0)
+})
+
+t("money arriving after a free ticket was issued is refunded in full, not a second seat", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const u = await user(); const o = await order(w, e, u)
+  await side("update events set price=0 where id=$1", [e])
+  assertEquals((await one("select register_free_event($1,$2) r", [e, u])).r.ok, true)
+  const c = await capture(o); assertEquals(c.action, "refund_required")
+  assertEquals((await one("select refund_amount_due d from payments where id=$1", [o.pay])).d, 106000)
+  assertEquals(await one("select r.status, e.booked_count n from registrations r join events e on e.id=r.event_id where r.id=$1", [o.reg]), { status: "confirmed", n: 1 })
+  assertEquals(await wallet(w), 0)
+})
+
+t("limits: ten buyers race for one use; a re-quote does not count itself", async () => {
+  const w = await world(); const e = await w.ev("published", 100000)
+  const cp = (await save(w.owner, "organizer", { code: code(), discount_type: "flat", discount_value: 10000, max_uses: 1, max_uses_per_user: 1 }, comm(w))).coupon
+  const people = await Promise.all(Array.from({ length: 10 }, () => user()))
+  const all = await Promise.all(people.map((u) => order(w, e, u, cp, 10000)))
+  const won = all.findIndex((x) => !x.r.error); assertEquals(all.filter((x) => !x.r.error).length, 1)
+  const again = await order(w, e, people[won], cp, 10000); assert(!again.r.error, JSON.stringify(again.r))
+  assertEquals((await one("select count(*)::int n from coupon_redemptions where coupon_id=$1 and status='reserved'", [cp.id])).n, 1)
+})
+
+t("editing: bad input names the field; a limit already reached can be kept but not lowered", async () => {
+  const w = await world(); const e = await w.ev("published", 100000)
+  for (const [k, v] of [["discount_value", "abc"], ["discount_value", "99999999999999"], ["max_uses", "-1"], ["max_uses", "1.5"]]) {
+    assertEquals((await save(w.owner, "organizer", { code: code(), discount_type: "flat", discount_value: 100, [k]: v }, comm(w))).field, k)
+  }
+  assertEquals((await save(w.owner, "organizer", { code: code(), discount_type: "percentage", discount_value: 101 }, comm(w))).code, "invalid_percentage")
+  const p = { code: code(), discount_type: "flat", discount_value: 10000, max_uses: 5, max_uses_per_user: 2 }
+  const cp = (await save(w.owner, "organizer", p, comm(w))).coupon
+  for (let i = 0; i < 3; i++) await capture(await order(w, e, await user(), cp, 10000))
+  await side("update coupon_redemptions set user_id=null where coupon_id=$1", [cp.id])   // three deleted accounts
+  assert((await save(w.owner, "organizer", { ...p, description: "New text" }, comm(w), cp.id)).ok)
+  assert((await save(w.owner, "organizer", { ...p, max_uses: 2 }, comm(w), cp.id)).error)
+  const row = await one("select details from audit_log where target_id=$1 and action like 'coupon%' order by created_at desc limit 1", [cp.id])
+  assertEquals(row.details.changes.description, { from: null, to: "New text" })
+})
+
+t("authority: event staff see and manage only their event's coupons; admin can stop but not edit an organizer's", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const e2 = await w.ev("published", 100000); const s = await user("Staff"); const a = await admin()
+  await w.grant(s, ["coupons.manage"], e)
+  const scope = (id: string) => [{ scope_type: "event", community_id: w.c, event_id: id }]
+  const p = () => ({ code: code(), discount_type: "flat", discount_value: 1000 })
+  const mine = await save(s, "organizer", p(), scope(e)); assert(mine.ok, JSON.stringify(mine))
+  assertEquals((await save(s, "organizer", p(), scope(e2))).code, "forbidden_scope")
+  assertEquals((await save(s, "organizer", p(), comm(w))).code, "forbidden_scope")
+  const whole = (await save(w.owner, "organizer", p(), comm(w))).coupon
+  const list = async (u: string, k: string) => (await one("select list_managed_coupons($1,$2) r", [u, k])).r.map((c: any) => c.id)
+  assertEquals(await list(s, "organizer"), [mine.coupon.id])
+  assertEquals((await list(w.owner, "organizer")).length, 2)
+  assertEquals(await list(await user(), "organizer"), []); assertEquals(await list(w.owner, "admin").then((x) => x.length), 2)
+  const opt = (await one("select coupon_scope_options($1,'organizer') r", [s])).r
+  assertEquals([opt.events.map((x: any) => x.id), opt.communities[0].whole_community], [[e], false])
+  assertEquals((await status(s, whole.id, "organizer", "paused")).code, "forbidden")
+  assertEquals((await save(a, "admin", { ...p(), code: whole.code, discount_value: 9000 }, comm(w), whole.id)).code, "forbidden_scope")
+  assert((await status(a, whole.id, "admin", "paused")).ok)
+  assertEquals((await one("select count(*)::int n from notifications where user_id=$1 and type='coupon_disabled'", [w.owner])).n, 1)
+  assertEquals((await status(a, whole.id, "admin", "active")).code, "forbidden")
+  // Archive races with resume: archived is final whichever runs first.
+  await Promise.all([status(w.owner, whole.id, "organizer", "archived"), status(w.owner, whole.id, "organizer", "active")])
+  assertEquals((await one("select status from coupons where id=$1", [whole.id])).status, "archived")
+  assertEquals((await status(w.owner, whole.id, "organizer", "active")).code, "archived_terminal")
+  assert((await one("select count(*)::int n from organizer_activity where target_id=$1", [whole.id])).n >= 3)
+  await denied(as(w.owner, "select set_coupon_status($1,$2,'organizer','active')", [w.owner, whole.id]), "permission denied")
+})
+
+t("finished money states cannot be reopened, even by the service role", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const o = await order(w, e, await user()); await capture(o)
+  await denied(q("update payments set status='pending' where id=$1", [o.pay]), "cannot change")
+  await denied(q("update payment_orders set local_status='active' where payment_id=$1", [o.pay]), "cannot change")
+  await denied(q("update payment_sales set ticket_amount=ticket_amount+1 where payment_id=$1", [o.pay]))
+})

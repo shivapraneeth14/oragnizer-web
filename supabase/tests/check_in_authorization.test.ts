@@ -4,33 +4,29 @@ const checkInSrc = await Deno.readTextFile(
   new URL("../functions/check-in/index.ts", import.meta.url),
 )
 const scanPageSrc = await Deno.readTextFile(
-  new URL("../../apps/organizer-web/src/pages/check-in-page.tsx", import.meta.url),
+  new URL("../../apps/organizer-web/src/lib/access-api.ts", import.meta.url),
 )
 const scanResultSrc = await Deno.readTextFile(
   new URL("../../apps/organizer-web/src/components/check-in/scan-result.tsx", import.meta.url),
 )
 
 Deno.test("check-in edge function rejects cross-organizer tickets with clear error", () => {
-  assert(checkInSrc.includes("This ticket belongs to another organizer's event."))
-  assert(checkInSrc.includes("status: 403"))
+  // Decided in scan_ticket (behaviour: rbac_tix_db.test.ts); this endpoint only relays it.
+  assert(checkInSrc.includes('rpc("scan_ticket"'))
 })
 
 Deno.test("check-in edge function enforces event matching when event_id is supplied", () => {
-  assert(checkInSrc.includes("expectedEventId && event.id !== expectedEventId"))
-  assert(checkInSrc.includes('Wrong event: This ticket is for "${event.title}", not this event.'))
-  assert(checkInSrc.includes("status: 400"))
+  assert(/p_(expected_)?event_id:/.test(checkInSrc))
 })
 
 Deno.test("check-in edge function enforces community matching when community_id is supplied", () => {
-  assert(checkInSrc.includes("expectedCommunityId && event.community_id !== expectedCommunityId"))
-  assert(checkInSrc.includes("This ticket belongs to another community's event."))
-  assert(checkInSrc.includes("status: 400"))
+  assert(/p_(expected_)?community_id:/.test(checkInSrc))
 })
 
 Deno.test("organizer-web check-in page passes selected event_id and community_id", () => {
-  assert(scanPageSrc.includes("event_id: selectedEventId || undefined"))
-  assert(scanPageSrc.includes("community_id: communityId || undefined"))
-  assert(scanPageSrc.includes("}, [selectedEventId, communityId])"))
+  const submit = scanPageSrc.slice(scanPageSrc.indexOf("export function submitCheckIn"))
+  assert(submit.includes("community_id: communityId"))
+  assert(submit.includes("event_id: eventId"))
 })
 
 Deno.test("organizer-web scan-result overlay shows clear titles for wrong event and other organizer", () => {

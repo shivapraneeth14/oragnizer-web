@@ -1,131 +1,36 @@
-import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
-import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
+import { isUuid, json, serveUser, service } from "../_shared/http.ts"
 import { logError } from "../_shared/logger.ts"
-import { getCorsHeaders } from "../_shared/cors.ts"
 
-const supabaseUrl = requiredEnv("SUPABASE_URL")
-const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
-const supabase = createClient(supabaseUrl, supabaseServiceKey)
+// Cancels a scheduled deletion. It never lifts a suspension (AUTH-12): that is
+// admin_restore_user. Accounts closed by the old suspend mode are reopened here.
+serveUser("admin-undelete-user", { admin: true }, async ({ req, user, body }) => {
+  if (!isUuid(body.user_id)) return json(req, 400, { error: "user_id is required." })
+  const target = body.user_id
+  const { data: profile, error: readError } = await service
+    .from("profiles").select("deleted_at, deletion_grace_started_at").eq("id", target).maybeSingle()
+  if (readError) throw readError
+  if (!profile) return json(req, 404, { error: "User not found." })
 
-// Admin-only restore for suspended or deletion-scheduled users. Suspended
-// users have profiles.deleted_at + a GoTrue ban; grace users have
-// profiles.deletion_grace_started_at and no ban. Restoring clears both modes
-// and writes an audit entry (never the email).
-Deno.serve(async (req) => {
-  const corsHeaders = getCorsHeaders(req)
-  if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders })
+  if (profile.deletion_grace_started_at) {
+    const { data, error } = await service.rpc("cancel_account_deletion", { p_user_id: target, p_actor_id: user.id })
+    if (error) throw error
+    if (data.error === "purging") return json(req, 409, { error: "This account is being purged and can no longer be restored." })
+    return json(req, 200, { success: true, mode: "grace" })
   }
+  if (!profile.deleted_at) return json(req, 400, { error: "User is not deleted." })
 
-  if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
-      status: 405, headers: { "Content-Type": "application/json", ...corsHeaders },
-    })
+  // The sign-in ban goes first: if it fails nothing else has changed, so the
+  // admin sees the account still closed and can try again.
+  const { error: banError } = await service.auth.admin.updateUserById(target, { ban_duration: "none" })
+  if (banError) {
+    logError("admin-undelete-user unban", banError)
+    return json(req, 502, { error: "The sign-in block could not be lifted, so nothing was changed. Please try again." })
   }
-
-  try {
-    const authHeader = req.headers.get("Authorization")
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return new Response(JSON.stringify({ error: "Unauthorized." }), {
-        status: 401, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    const token = authHeader.slice(7)
-    const { data: { user }, error: userError } = await supabase.auth.getUser(token)
-    if (userError || !user) {
-      return new Response(JSON.stringify({ error: "Invalid session." }), {
-        status: 401, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("is_admin")
-      .eq("id", user.id)
-      .single()
-    if (!profile?.is_admin) {
-      return new Response(JSON.stringify({ error: "Access denied." }), {
-        status: 403, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    const rl = await checkRateLimit(user.id, "admin-undelete-user")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
-
-    const { user_id } = await req.json()
-    if (!user_id) {
-      return new Response(JSON.stringify({ error: "user_id is required." }), {
-        status: 400, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    const { data: profileData } = await supabase
-      .from("profiles")
-      .select("id, deleted_at, deletion_grace_started_at, deletion_purging_at")
-      .eq("id", user_id)
-      .single()
-
-    if (!profileData) {
-      return new Response(JSON.stringify({ error: "User not found." }), {
-        status: 404, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-    if (profileData.deletion_purging_at) {
-      return new Response(JSON.stringify({
-        error: "This account is currently being purged and can no longer be restored.",
-      }), {
-        status: 409, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    const isSuspended = Boolean(profileData.deleted_at)
-    const isGrace = !isSuspended && Boolean(profileData.deletion_grace_started_at)
-    if (!isSuspended && !isGrace) {
-      return new Response(JSON.stringify({ error: "User is not deleted." }), {
-        status: 400, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    const { error: updateErr } = await supabase
-      .from("profiles")
-      .update({
-        deleted_at: null,
-        deletion_grace_started_at: null,
-        deletion_purging_at: null,
-      })
-      .eq("id", user_id)
-    if (updateErr) throw updateErr
-
-    // Suspended users are banned at the auth layer; grace users are not.
-    // Lifting the ban is harmless when no ban exists.
-    if (isSuspended) {
-      const { error: banErr } = await supabase.auth.admin.updateUserById(user_id, {
-        ban_duration: "none",
-      })
-      if (banErr) logError("admin-undelete-user unban", banErr)
-    }
-
-    const { error: auditErr } = await supabase.from("audit_log").insert({
-      actor_id: user.id,
-      action: isGrace ? "deletion_cancelled_by_admin" : "user_restored",
-      target_type: "user",
-      target_id: user_id,
-      details: { mode: isGrace ? "grace" : "suspend" },
-    })
-    if (auditErr) throw auditErr
-
-    return new Response(JSON.stringify({
-      success: true,
-      mode: isGrace ? "grace" : "suspend",
-    }), {
-      status: 200, headers: { "Content-Type": "application/json", ...corsHeaders },
-    })
-  } catch (err) {
-    logError("admin-undelete-user", err)
-    return new Response(JSON.stringify({ error: "Something went wrong." }), {
-      status: 500, headers: { "Content-Type": "application/json", ...corsHeaders },
-    })
-  }
+  const { error } = await service.from("profiles").update({ deleted_at: null }).eq("id", target)
+  if (error) throw error
+  const { error: auditError } = await service.from("audit_log").insert({
+    actor_id: user.id, action: "user_restored", target_type: "user", target_id: target, details: { mode: "suspend" },
+  })
+  if (auditError) throw auditError
+  return json(req, 200, { success: true, mode: "suspend" })
 })

@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import EventForm from "./event-form"
 import type { EventFormData } from "../../hooks/use-events"
+import { composeDescription, parseDescription } from "../../hooks/use-events"
 
 const { mockUploadImage, mockUploadVideo } = vi.hoisted(() => ({
   mockUploadImage: vi.fn(),
@@ -103,7 +104,7 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
     const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
     const initial: EventFormData = {
-      title: "Cricket Final", description: "", image_url: "", video_url: "",
+      title: "Cricket Final", description: "Final match of the season", image_url: "", video_url: "",
       category: "Sports & Fitness", start_date: futureStart, end_date: futureEnd,
       location: "", latitude: "", longitude: "",
       capacity: "50", price: "250", status: "published",
@@ -135,7 +136,7 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
     const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
     const initial: EventFormData = {
-      title: "Cricket Final", description: "", image_url: "", video_url: "",
+      title: "Cricket Final", description: "Final match of the season", image_url: "", video_url: "",
       category: "Sports & Fitness", start_date: futureStart, end_date: futureEnd,
       location: "", latitude: "", longitude: "",
       capacity: "50", price: "250", status: "published",
@@ -194,6 +195,15 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     expect(screen.getByText("Save changes")).toBeInTheDocument()
   })
 
+  it("keeps description text that does not use the form's headings", () => {
+    expect(parseDescription("Plain text only").about).toBe("Plain text only")
+    const mixed = parseDescription("Intro line\n## Schedule\n6 pm start\n## Parking\nBehind the hall")
+    expect(mixed.schedule).toBe("6 pm start")
+    expect(composeDescription(mixed)).toContain("Intro line")
+    expect(composeDescription(mixed)).toContain("Parking\nBehind the hall")
+    expect(parseDescription(composeDescription(mixed))).toEqual(mixed)
+  })
+
   it("prevents saving when title is empty or required fields are missing", async () => {
     const user = userEvent.setup()
 
@@ -213,7 +223,7 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
 
     const initialWithLocation: EventFormData = {
       title: "",
-      description: "",
+      description: "A hands-on workshop",
       start_date: futureStart,
       end_date: futureEnd,
       location: "MG Road, Bangalore",

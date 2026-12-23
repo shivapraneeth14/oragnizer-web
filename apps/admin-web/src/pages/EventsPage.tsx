@@ -1,31 +1,54 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { supabase } from "../supabase"
-import type { Event, Community } from "shared"
+import type { Event } from "shared"
+
+const PAGE_SIZE = 100
+
+interface PendingRequest {
+  id: string
+  event_id: string
+  created_at: string
+  events: { title: string } | null
+}
 
 export default function EventsPage() {
   const [events, setEvents] = useState<(Event & { community_name?: string })[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [total, setTotal] = useState(0)
+  const [requests, setRequests] = useState<PendingRequest[]>([])
 
-  useEffect(() => {
-    supabase
+  const load = useCallback(async (offset: number) => {
+    setLoading(true)
+    const { data, error: err, count } = await supabase
       .from("events")
-      .select("*, communities!inner(name)")
+      .select("*, communities!inner(name)", { count: "exact" })
       .order("start_date", { ascending: false })
-      .then(({ data }) => {
-        if (data) {
-          setEvents(
-            data.map((e: any) => ({
-              ...e,
-              community_name: e.communities?.name,
-            }))
-          )
-        }
-        setLoading(false)
-      }, () => setLoading(false))
+      .order("id")
+      .range(offset, offset + PAGE_SIZE - 1)
+    setLoading(false)
+    if (err) return setError("Events could not be loaded. Please try again.")
+    setError(null)
+    setTotal(count ?? 0)
+    const rows = (data ?? []).map((e: any) => ({ ...e, community_name: e.communities?.name }))
+    setEvents((prev) => offset === 0 ? rows : [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))])
   }, [])
 
-  if (loading) {
+  useEffect(() => {
+    void load(0)
+    supabase
+      .from("event_cancellation_requests")
+      .select("id, event_id, created_at, events(title)")
+      .eq("status", "pending")
+      .order("created_at")
+      .then(({ data, error: err }) => {
+        if (err) setError("Pending cancellation requests could not be loaded. Please try again.")
+        else setRequests((data ?? []) as unknown as PendingRequest[])
+      })
+  }, [load])
+
+  if (loading && events.length === 0) {
     return (
       <div className="flex items-center justify-center py-20">
         <svg className="h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
@@ -41,7 +64,23 @@ export default function EventsPage() {
       <h3 className="text-xl font-semibold text-neutral-900">All Events</h3>
       <p className="mt-2 text-sm text-neutral-500">Browse all events across every community.</p>
 
-      {events.length === 0 ? (
+      {error && <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-600">{error}</p>}
+
+      {requests.length > 0 && (
+        <section aria-label="Cancellation requests" className="mt-6 rounded-xl border border-amber-300 bg-amber-50 p-4">
+          <h4 className="text-sm font-semibold text-neutral-900">Waiting for your decision ({requests.length})</h4>
+          <ul className="mt-2 space-y-1 text-sm">
+            {requests.map((r) => (
+              <li key={r.id} className="flex flex-wrap justify-between gap-2">
+                <Link to={`/events/${r.event_id}`} className="font-medium text-cluvo-primary hover:underline">{r.events?.title ?? "Event"}</Link>
+                <span className="text-xs text-neutral-500">Cancellation requested {new Date(r.created_at).toLocaleString()}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {events.length === 0 ? error ? null : (
         <div className="mt-8 rounded-xl border border-neutral-200 bg-white p-8 text-center">
           <p className="text-sm text-neutral-500">No events yet.</p>
         </div>
@@ -118,6 +157,14 @@ export default function EventsPage() {
               </tbody>
             </table>
           </div>
+          {events.length < total && (
+            <div className="mt-4 text-center text-xs text-neutral-500">
+              Showing {events.length} of {total}
+              <button type="button" disabled={loading} onClick={() => void load(events.length)} className="ml-3 rounded-lg border border-neutral-200 px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50">
+                {loading ? "Loading…" : "Load more"}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

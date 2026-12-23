@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2"
+import type { SupabaseClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { getCorsHeaders } from "./cors.ts"
 
 // Shared helpers for the 30-day grace-period deletion model.

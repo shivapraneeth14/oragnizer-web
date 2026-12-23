@@ -1,6 +1,7 @@
+import { adminMfaRequiredResponse, adminMfaSatisfied } from "../_shared/admin-mfa.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund, refundRetryPlan, RefundNotPossibleError } from "../_shared/refunds.ts"
 import { logError } from "../_shared/logger.ts"
@@ -59,6 +60,7 @@ Deno.serve(async (req) => {
         headers: { "Content-Type": "application/json", ...corsHeaders },
       })
     }
+    if (!(await adminMfaSatisfied(supabase, req))) return adminMfaRequiredResponse(req)
 
     const rl = await checkRateLimit(user.id, "admin-retry-refund")
     if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { supabase } from "../supabase"
+import ModerateReportModal from "../components/ModerateReportModal"
 
 interface ContentReport {
   id: string
@@ -12,6 +13,20 @@ interface ContentReport {
   status: "open" | "reviewed" | "dismissed" | "actioned"
   created_at: string
   reviewed_at: string | null
+  evidence: Record<string, unknown> | null
+  resolution_action: string | null
+}
+
+const OUTCOMES: Record<string, string> = {
+  dismiss: "Dismissed", warn: "Warning sent", remove_message: "Message removed",
+  restrict_discussion: "Blocked from discussions", resolved: "Handled",
+}
+
+/** What was reported, as it read at the time, even if it was changed since. */
+function Evidence({ report }: { report: ContentReport }) {
+  const e = report.evidence
+  const parts = [e?.title ?? e?.event_title, e?.text].filter((v): v is string => typeof v === "string" && v.trim() !== "")
+  return parts.length > 0 ? <blockquote className="mt-1 max-w-md border-l-2 border-neutral-300 pl-2 text-xs text-neutral-600">{parts.map((t, i) => <span key={i} className="line-clamp-3 block break-words">{t}</span>)}</blockquote> : null
 }
 
 type StatusFilter = "all" | ContentReport["status"]
@@ -36,7 +51,7 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
-  const [pendingId, setPendingId] = useState<string | null>(null)
+  const [reviewing, setReviewing] = useState<ContentReport | null>(null)
 
   const load = async () => {
     const { data, error: err } = await supabase
@@ -86,23 +101,15 @@ export default function ReportsPage() {
     return () => clearInterval(t)
   }, [])
 
-  const updateStatus = async (r: ContentReport, status: ContentReport["status"]) => {
-    setPendingId(r.id)
-    const { error: err } = await supabase
-      .from("content_reports")
-      .update({ status })
-      .eq("id", r.id)
-    setPendingId(null)
-    if (err) setError(err.message)
-    else await load()
-  }
-
   const label = (id: string | null) =>
     id ? names[id] || id.slice(0, 8) + "…" : "—"
 
   const filtered = reports.filter(
     (r) => statusFilter === "all" || r.status === statusFilter,
   )
+
+  const sameTarget = (r: ContentReport) =>
+    reports.filter((o) => o.status === "open" && o.target_type === r.target_type && o.target_id === r.target_id).length
 
   const openCount = reports.filter((r) => r.status === "open").length
 
@@ -162,6 +169,8 @@ export default function ReportsPage() {
                 </div>
                 <p className="mt-2 font-medium text-neutral-900">{r.reason}</p>
                 {r.details && <p className="mt-0.5 text-xs text-neutral-500">{r.details}</p>}
+                      <Evidence report={r} />
+                      {r.status === "open" && sameTarget(r) > 1 && <p className="mt-0.5 text-xs text-orange-600">{sameTarget(r)} open reports about this</p>}
                 <dl className="mt-3 space-y-1 text-xs text-neutral-500">
                   <div className="flex justify-between gap-3">
                     <dt>Reported user</dt>
@@ -178,25 +187,15 @@ export default function ReportsPage() {
                 </dl>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {r.status === "open" ? (
-                    <>
-                      <button
-                        onClick={() => updateStatus(r, "dismissed")}
-                        disabled={pendingId === r.id}
-                        className="flex-1 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100 disabled:opacity-50"
-                      >
-                        {pendingId === r.id ? "..." : "Dismiss"}
-                      </button>
-                      <button
-                        onClick={() => updateStatus(r, "actioned")}
-                        disabled={pendingId === r.id}
-                        className="flex-1 rounded-lg bg-cluvo-primary px-2.5 py-1.5 text-xs font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50"
-                      >
-                        {pendingId === r.id ? "..." : "Actioned"}
-                      </button>
-                    </>
+                    <button
+                      onClick={() => setReviewing(r)}
+                      className="rounded-lg bg-cluvo-primary px-2.5 py-1.5 text-xs font-medium text-white hover:bg-cluvo-primary-dark"
+                    >
+                      Review
+                    </button>
                   ) : (
                     <span className="text-xs text-neutral-400">
-                      {r.reviewed_at ? new Date(r.reviewed_at).toLocaleString() : "Handled"}
+                      {OUTCOMES[r.resolution_action ?? ""] ?? "Handled"}{r.reviewed_at ? ` · ${new Date(r.reviewed_at).toLocaleString()}` : ""}
                     </span>
                   )}
                 </div>
@@ -230,6 +229,8 @@ export default function ReportsPage() {
                       {r.details && (
                         <p className="mt-0.5 text-xs text-neutral-500">{r.details}</p>
                       )}
+                      <Evidence report={r} />
+                      {r.status === "open" && sameTarget(r) > 1 && <p className="mt-0.5 text-xs text-orange-600">{sameTarget(r)} open reports about this</p>}
                     </td>
                     <td className="px-4 py-3 text-neutral-600">{label(r.target_user_id)}</td>
                     <td className="px-4 py-3 text-neutral-600">{label(r.reporter_id)}</td>
@@ -241,25 +242,15 @@ export default function ReportsPage() {
                     <td className="px-4 py-3 text-neutral-600">{new Date(r.created_at).toLocaleString()}</td>
                     <td className="px-4 py-3">
                       {r.status === "open" ? (
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            onClick={() => updateStatus(r, "dismissed")}
-                            disabled={pendingId === r.id}
-                            className="rounded-lg border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-100 disabled:opacity-50"
-                          >
-                            {pendingId === r.id ? "..." : "Dismiss"}
-                          </button>
-                          <button
-                            onClick={() => updateStatus(r, "actioned")}
-                            disabled={pendingId === r.id}
-                            className="rounded-lg bg-cluvo-primary px-2.5 py-1 text-xs font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50"
-                          >
-                            {pendingId === r.id ? "..." : "Actioned"}
-                          </button>
-                        </div>
-                      ) : (
+                    <button
+                      onClick={() => setReviewing(r)}
+                      className="rounded-lg bg-cluvo-primary px-2.5 py-1.5 text-xs font-medium text-white hover:bg-cluvo-primary-dark"
+                    >
+                      Review
+                    </button>
+                  ) : (
                         <span className="text-xs text-neutral-400">
-                          {r.reviewed_at ? new Date(r.reviewed_at).toLocaleString() : "Handled"}
+                          {OUTCOMES[r.resolution_action ?? ""] ?? "Handled"}{r.reviewed_at ? ` · ${new Date(r.reviewed_at).toLocaleString()}` : ""}
                         </span>
                       )}
                     </td>
@@ -269,6 +260,9 @@ export default function ReportsPage() {
             </table>
           </div>
         </>
+      )}
+      {reviewing && (
+        <ModerateReportModal report={reviewing} onClose={() => setReviewing(null)} onDone={() => { setReviewing(null); void load() }} />
       )}
     </div>
   )

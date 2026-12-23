@@ -16,6 +16,7 @@ import AlertsPage from "./pages/AlertsPage"
 import ReportsPage from "./pages/ReportsPage"
 import FinancialsPage from "./pages/FinancialsPage"
 import CouponsPage from "./pages/CouponsPage"
+import SecurityPage from "./pages/SecurityPage"
 
 export default function App() {
   return (
@@ -38,6 +39,7 @@ export default function App() {
             <Route path="/financials" element={<FinancialsPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/security" element={<SecurityPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

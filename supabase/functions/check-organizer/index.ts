@@ -1,6 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { NOT_ORGANIZER_MESSAGE, SUSPENDED_MESSAGE } from "../_shared/organizer.ts"
 import { resolveAccessRelations } from "../_shared/authz.ts"

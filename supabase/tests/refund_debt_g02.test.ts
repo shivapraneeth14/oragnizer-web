@@ -118,9 +118,13 @@ Deno.test("confirm_payment records refund_reason on refund_required paths", () =
 const verifySrc = await Deno.readTextFile(
   new URL("../functions/verify-payment/index.ts", import.meta.url),
 )
-Deno.test("verify-payment issues refund on refund_required", () => {
-  assert(verifySrc.includes("processRefundLocally"))
-  assert(verifySrc.includes("refund_required"))
+Deno.test("verify-payment issues refund on refund_required", async () => {
+  assert(verifySrc.includes("checkOpenOrders"))
+  const shared = await Deno.readTextFile(
+    new URL("../functions/_shared/checkout-settlement.ts", import.meta.url),
+  )
+  assert(shared.includes('data?.action === "refund_required"'))
+  assert(shared.includes("deps.refundBooking("))
 })
 
 const reconcileSrc = await Deno.readTextFile(

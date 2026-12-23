@@ -120,11 +120,5 @@ jobs:
             --actual-ref "$SUPABASE_PROJECT_REF"
       - name: Link to validated project
         run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
-      - name: Dry-run migration plan (no apply)
-        run: supabase db push --include-all --linked --dry-run
-      - name: Push migrations
-        run: supabase db push --include-all --linked
-      - name: Deploy edge functions to validated project
-        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF"
-      - name: Delete obsolete edge functions safely
-        run: scripts/ci/delete-obsolete-functions.sh --project-ref "$SUPABASE_PROJECT_REF"
+      - name: Check, add, switch functions, remove, check
+        run: scripts/ci/release-supabase.sh --project-ref "$SUPABASE_PROJECT_REF"

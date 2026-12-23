@@ -54,7 +54,7 @@ export const handlers = [
   }),
 
   // Supabase RPCs
-  http.post(`${BASE_URL}/rest/v1/rpc/is_admin_user`, () => {
+  http.post(`${BASE_URL}/rest/v1/rpc/is_admin_account`, () => {
     return HttpResponse.json(true)
   }),
 
@@ -154,6 +154,11 @@ export const handlers = [
         wallet_balance: 100000,
       },
     ])
+  }),
+
+  http.post(`${BASE_URL}/rest/v1/rpc/get_payout_transfers`, () => {
+    // Option B transfer-level view; default to no combined transfers in tests.
+    return HttpResponse.json([])
   }),
 
   http.post(`${BASE_URL}/rest/v1/rpc/get_admin_financial_statement`, () => {
@@ -340,6 +345,7 @@ export const handlers = [
         community_id: "comm_mock_admin_1",
         title: "Admin Super Event",
         start_date: new Date(Date.now() + 86400000).toISOString(),
+        end_date: new Date(Date.now() + 90000000).toISOString(),
         price: 1000,
         status: "published",
       },
@@ -371,6 +377,31 @@ export const handlers = [
 
   http.get(`${BASE_URL}/rest/v1/payments`, () => {
     return HttpResponse.json([])
+  }),
+
+  http.post(`${BASE_URL}/rest/v1/rpc/admin_list_beneficiaries_masked`, () => {
+    return HttpResponse.json([
+      {
+        id: "ben-1",
+        account_holder: "Acme Tech Services",
+        acct_last4: "1012",
+        bank_ifsc: "HDFC0000123",
+        label: "Main Business Account",
+        is_active: true,
+      },
+    ])
+  }),
+
+  http.post(`${BASE_URL}/rest/v1/rpc/admin_reveal_beneficiary`, () => {
+    return HttpResponse.json({
+      ok: true,
+      id: "ben-1",
+      account_holder: "Acme Tech Services",
+      bank_account_number: "987654321012",
+      bank_ifsc: "HDFC0000123",
+      label: "Main Business Account",
+      is_active: true,
+    })
   }),
 
   http.get(`${BASE_URL}/rest/v1/community_beneficiaries`, () => {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { supabase } from "../../supabase"
 import { uploadToCloudinary, uploadVideoToCloudinary, cloudinaryImageUrl, videoPosterUrl, UPLOAD_CANCELLED, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
-import { useEvents } from "../../hooks/use-events"
+import { fetchAllRows } from "../../lib/fetch-all"
 import DropdownSelect from "../dropdown-select"
 import VideoPreviewModal from "./video-preview-modal"
 
@@ -39,7 +39,25 @@ export default function MediaSection({ communityId }: Props) {
   const [preview, setPreview] = useState<MediaItem | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const uploadAbortRef = useRef<AbortController | null>(null)
-  const { events } = useEvents(communityId)
+  const [events, setEvents] = useState<{ id: string; title: string }[]>([])
+  const [eventsError, setEventsError] = useState(false)
+
+  // Every event, not only the first page of the events list.
+  useEffect(() => {
+    if (!communityId) return
+    let active = true
+    setEventsError(false)
+    fetchAllRows<{ id: string; title: string }>((from, to) => supabase
+      .from("events")
+      .select("id, title")
+      .eq("community_id", communityId)
+      .is("deleted_at", null)
+      .order("start_date", { ascending: false })
+      .order("id")
+      .range(from, to))
+      .then((rows) => { if (active) setEvents(rows) }, () => { if (active) setEventsError(true) })
+    return () => { active = false }
+  }, [communityId])
   const selectedEvent = events.find((event) => event.id === selectedEventId)
 
   useEffect(() => () => uploadAbortRef.current?.abort(), [])
@@ -154,7 +172,12 @@ export default function MediaSection({ communityId }: Props) {
   const handleDelete = async (item: MediaItem) => {
     const confirmed = window.confirm("Delete this media?")
     if (!confirmed) return
-    await supabase.from("media").delete().eq("id", item.id)
+    setUploadError(null)
+    const { data, error } = await supabase.from("media").delete().eq("id", item.id).select("id")
+    if (error || !data?.length) {
+      setUploadError("This media could not be deleted. Please try again.")
+      return
+    }
     if (item.mediable_type === "community") {
       await fetchCommunityMedia()
     } else {
@@ -177,6 +200,9 @@ export default function MediaSection({ communityId }: Props) {
     <div>
       <h3 className="font-display text-[22px] font-bold tracking-[-0.045em] text-cluvo-primary">Media Gallery</h3>
       <p className="mt-2 text-sm text-neutral-500">Manage photos and videos for your community and events.</p>
+      {eventsError && (
+        <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">Your events could not be loaded. Refresh to try again.</div>
+      )}
       {uploadError && (
         <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{uploadError}</div>
       )}

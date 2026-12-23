@@ -52,7 +52,7 @@ const baseEvent: Event = {
 
 function mockRegistrations(price: number, payments: unknown) {
   server.use(
-    http.get(`${BASE_URL}/rest/v1/registrations`, () =>
+    http.get(`${BASE_URL}/rest/v1/event_attendees`, () =>
       HttpResponse.json([
         {
           id: "reg-1",
@@ -140,7 +140,7 @@ describe("EventDetail registrations", () => {
     const user = userEvent.setup()
     server.use(
       http.get(`${BASE_URL}/rest/v1/event_messages`, () => HttpResponse.json([])),
-      http.get(`${BASE_URL}/rest/v1/event_restricted_users`, () => HttpResponse.json([])),
+      http.get(`${BASE_URL}/rest/v1/discussion_bans`, () => HttpResponse.json([])),
     )
     renderDetail(mockRegistrations(0, null))
 

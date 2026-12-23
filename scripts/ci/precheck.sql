@@ -1,0 +1,14 @@
+-- Read-only. Names data that would make a pending migration stop (DEP-05).
+-- One row per problem; no rows means it is safe to deploy.
+select 'community name used twice' as problem, string_agg(id::text, ', ') as rows
+  from public.communities where deleted_at is null group by lower(regexp_replace(btrim(name), '\s+', ' ', 'g')) having count(*) > 1
+union all
+select 'username used twice', string_agg(id::text, ', ')
+  from public.profiles where username is not null group by lower(username) having count(*) > 1
+union all
+select 'live community without an owner', id::text from public.communities where owner_id is null and deleted_at is null
+union all
+select 'two payments for one provider payment', string_agg(id::text, ', ')
+  from public.payments where razorpay_payment_id is not null group by razorpay_payment_id having count(*) > 1
+union all
+select 'more than one administrator', string_agg(id::text, ', ') from public.profiles where is_admin having count(*) > 1;

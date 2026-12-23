@@ -15,7 +15,9 @@ fail() { echo "FAIL_CLOSED: $*" >&2; exit 1; }
 command -v supabase >/dev/null 2>&1 || fail "supabase CLI not available"
 command -v jq >/dev/null 2>&1 || fail "jq not available"
 
-OBSOLETE=(withdraw-wallet cashfree-webhook sync-payout-status create-booking create-payment-order geocode)
+OBSOLETE=(create-signed-upload request-refund-upi withdraw-wallet cashfree-webhook sync-payout-status create-booking create-payment-order geocode
+  login register verify-otp forgot-password change-password check-account
+  complete-google-profile check-ownership get-wallet-statement cancel-community-deletion admin-list-profiles)
 
 # Read-only listing must succeed and emit JSON array. No fallback/skip on listing failure.
 if ! LIST_JSON="$(supabase functions list --project-ref "$PROJECT_REF" --output json)"; then
@@ -29,6 +31,14 @@ fi
 if ! printf '%s' "$LIST_JSON" | jq -e 'all(.[]; (.name | type == "string") and (.name | length > 0))' >/dev/null; then
   fail "invalid schema from supabase functions list (missing name); refusing to delete"
 fi
+
+# A deployed function that is neither in this repository nor known to be obsolete
+# is running code nobody reviews. Name it and stop.
+FUNCTIONS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../supabase/functions" && pwd)"
+while read -r fn; do
+  [[ -d "$FUNCTIONS_DIR/$fn" ]] && continue
+  [[ " ${OBSOLETE[*]} " == *" $fn "* ]] || fail "deployed function '$fn' is not in this repository"
+done < <(printf '%s' "$LIST_JSON" | jq -r '.[].name')
 
 for fn in "${OBSOLETE[@]}"; do
   if printf '%s' "$LIST_JSON" | jq -e --arg fn "$fn" 'any(.[]; .name == $fn)' >/dev/null; then

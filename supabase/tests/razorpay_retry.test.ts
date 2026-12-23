@@ -11,6 +11,7 @@ import {
 } from "../functions/_shared/razorpay.ts"
 
 // Setup test credentials
+Deno.env.set("APP_ENV", "test")
 Deno.env.set("RAZORPAY_KEY_ID", "rzp_test_key_123")
 Deno.env.set("RAZORPAY_KEY_SECRET", "rzp_test_secret_456")
 

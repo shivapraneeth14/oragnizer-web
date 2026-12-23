@@ -29,17 +29,24 @@ admin in the other — admin changes made in TEST never touch PROD and vice vers
 
 | Environment | Admin accounts (email / password) | Notes |
 |---|---|---|
-| TEST (`ofvfasdgdwkehdcjugnf`) | `shivapraneeth01@gmail.com` / `<set via seed-admin — never store in docs>` | also admin in PROD? No — plain user there |
-| TEST (`ofvfasdgdwkehdcjugnf`) | `admin@cluvo-test.app` / `<set via seed-admin — never store in docs>` | exists only in TEST |
+| TEST (`ofvfasdgdwkehdcjugnf`) | `shivapraneeth01@gmail.com` / `<set via seed-admin — never store in docs>` | the only admin on TEST |
 | PROD (`vdxspyumkvwawmqwfkzr`) | `shivakandala43@gmail.com` / `<set via PROD seed-admin — never store in docs>` | admin only in PROD |
 
 - Logging in locally or via a preview build (pointed at TEST) requires a TEST admin account.
 - Logging in on the production deployment requires a PROD admin account.
 - To add/change admins in one environment, use the `seed-admin` edge function against that project only
   (`supabase secrets set ADMIN_EMAIL=... ADMIN_PASSWORD=... --project-ref <ref>` then invoke the function).
-  Note: `seed-admin` hardcodes `username: "admin"`, so it cannot create a second account while
-  `admin@cluvo-test.app` exists — create additional admins via the auth admin API with a unique username,
-  then set `profiles.is_admin = true`.
+  `seed-admin` creates the first administrator of an empty project and refuses once one exists.
+
+## Release requirements
+
+- Every project needs the edge secret `APP_ENV` (`test` or `production`). Payments stop if the Razorpay key
+  mode does not match it (`rzp_test_` / `rzp_live_`).
+- `CANCELLATION_WORKER_SECRET` is optional; set it (and the matching Vault value used by the
+  `invoke-cancellation-worker` job) to stop sharing `RECONCILE_SECRET` between two workers.
+- Hosted production builds of the web apps need `VITE_APP_ENV=production` / `NEXT_PUBLIC_APP_ENV=production`
+  and both project refs, otherwise the build fails and the live version stays.
+- `scripts/ci/release-supabase.sh` releases in the order check, add, switch functions, remove, check.
 
 ## Auth redirect allow-list (Supabase Auth) — PERMANENT rule
 

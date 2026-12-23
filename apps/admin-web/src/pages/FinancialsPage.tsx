@@ -21,6 +21,7 @@ interface EventItem {
   id: string
   title: string
   start_date: string
+  end_date: string | null
   price: number
   status: string
   community_id: string
@@ -29,7 +30,8 @@ interface EventItem {
 interface BeneficiaryItem {
   id: string
   account_holder: string
-  bank_account_number: string
+  /** Last 4 digits only — full number is revealed on demand via an audited, AAL2-gated RPC (WAL-17). */
+  acct_last4: string
   bank_ifsc: string
   label?: string
   is_active: boolean
@@ -132,6 +134,11 @@ export interface ReconciliationReport {
 
 type FilterType = "all" | "ticket_sale" | "refund" | "payout"
 
+/** What the customer got back. `money_out` is only the organizer's part. */
+function refundedToCustomer(tx: FinancialTransaction) {
+  return tx.transaction_type === "refund" ? tx.refund_amount ?? tx.money_out ?? 0 : 0
+}
+
 export default function FinancialsPage() {
   const [communities, setCommunities] = useState<CommunityItem[]>([])
   const [selectedCommunityId, setSelectedCommunityId] = useState<string>("")
@@ -139,8 +146,12 @@ export default function FinancialsPage() {
   const [events, setEvents] = useState<EventItem[]>([])
   const [selectedEventId, setSelectedEventId] = useState<string>("all")
   const [beneficiary, setBeneficiary] = useState<BeneficiaryItem | null>(null)
+  const [revealedAccount, setRevealedAccount] = useState<string | null>(null)
+  const [revealing, setRevealing] = useState(false)
+  const [revealError, setRevealError] = useState("")
 
   const [statement, setStatement] = useState<FinancialTransaction[]>([])
+  const [payoutTransfers, setPayoutTransfers] = useState<any[]>([])
   const [loadingCommunities, setLoadingCommunities] = useState<boolean>(true)
   const [loadingStatement, setLoadingStatement] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
@@ -176,19 +187,10 @@ export default function FinancialsPage() {
     registration_id: string
     registrations?: { id: string; user_id: string; event_id: string; events?: { title?: string } } | null
     customer_email?: string | null
-    workflow?: { status: string; upi_id: string | null; utr: string | null } | null
   }
   const [failedRefunds, setFailedRefunds] = useState<FailedRefundItem[]>([])
   const [showFailedRefundPanel, setShowFailedRefundPanel] = useState<boolean>(false)
   const [retryingRefundId, setRetryingRefundId] = useState<string | null>(null)
-  const [upiTarget, setUpiTarget] = useState<FailedRefundItem | null>(null)
-  const [upiValue, setUpiValue] = useState<string>("")
-  const [payTarget, setPayTarget] = useState<FailedRefundItem | null>(null)
-  const [payUtr, setPayUtr] = useState<string>("")
-  const [payNote, setPayNote] = useState<string>("")
-  const [settleBusy, setSettleBusy] = useState<boolean>(false)
-  const [revealedUpi, setRevealedUpi] = useState<Record<string, boolean>>({})
-  const [payUpiRevealed, setPayUpiRevealed] = useState<boolean>(false)
 
   // Financial Reconciliation Engine State (Stage 5 Milestone D)
   const [reconReport, setReconReport] = useState<ReconciliationReport | null>(null)
@@ -266,6 +268,7 @@ export default function FinancialsPage() {
     if (!selectedCommunityId) {
       setEvents([])
       setBeneficiary(null)
+      setRevealedAccount(null)
       return
     }
 
@@ -276,23 +279,20 @@ export default function FinancialsPage() {
         const [eventsRes, benRes, finRes] = await Promise.all([
           supabase
             .from("events")
-            .select("id, title, start_date, price, status, community_id")
+            .select("id, title, start_date, end_date, price, status, community_id")
             .eq("community_id", selectedCommunityId)
             .is("deleted_at", null)
             .order("start_date", { ascending: false }),
-          supabase
-            .from("community_beneficiaries")
-            .select("*")
-            .eq("community_id", selectedCommunityId)
-            .eq("is_active", true)
-            .maybeSingle(),
+          supabase.rpc("admin_list_beneficiaries_masked", { p_community_id: selectedCommunityId }),
           supabase.rpc("get_community_financials", { p_community_id: selectedCommunityId }),
         ])
 
         if (isMounted) {
           setEvents((eventsRes.data as EventItem[]) || [])
           setSelectedEventId("all")
-          setBeneficiary((benRes.data as BeneficiaryItem) || null)
+          const benRows = (benRes.data as BeneficiaryItem[]) || []
+          setBeneficiary(benRows.find((b) => b.is_active) || null)
+          setRevealedAccount(null)
 
           if (finRes.data?.[0]) {
             const bal = finRes.data[0].wallet_balance ?? 0
@@ -313,6 +313,30 @@ export default function FinancialsPage() {
     }
   }, [selectedCommunityId])
 
+  // Reveal the full bank account number — audited + AAL2-gated (WAL-17).
+  const handleRevealBeneficiary = useCallback(async () => {
+    if (!selectedCommunityId || !beneficiary) return
+    setRevealing(true)
+    setRevealError("")
+    try {
+      const { data, error } = await supabase.rpc("admin_reveal_beneficiary", {
+        p_community_id: selectedCommunityId,
+        p_beneficiary_id: beneficiary.id,
+      })
+      if (error) throw new Error(error.message)
+      if (!data || data.ok === false) {
+        setRevealError(data?.error === "beneficiary_not_found" ? "Beneficiary not found." : "Could not reveal the account number.")
+        return
+      }
+      setRevealedAccount(data.bank_account_number as string)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : ""
+      setRevealError(/mfa_required/i.test(msg) ? "Multi-factor step-up required. Re-authenticate with your authenticator and retry." : "Could not reveal the account number.")
+    } finally {
+      setRevealing(false)
+    }
+  }, [selectedCommunityId, beneficiary])
+
   // 3. Load Statement via RPC
   const loadStatement = useCallback(async () => {
     if (!selectedCommunityId) return
@@ -330,10 +354,23 @@ export default function FinancialsPage() {
       if (rpcErr) throw rpcErr
 
       setStatement((data as FinancialTransaction[]) || [])
+
+      // Option B: load transfer-level view so combined multi-event payouts can
+      // be shown as one row with an allocation breakdown. Non-fatal on failure.
+      const { data: trData, error: trErr } = await supabase.rpc("get_payout_transfers", {
+        p_community_id: selectedCommunityId,
+      })
+      if (trErr) {
+        console.warn("Failed to load payout transfers:", trErr)
+        setPayoutTransfers([])
+      } else {
+        setPayoutTransfers((trData as any[]) || [])
+      }
     } catch (err: any) {
       console.error("Error loading financial statement:", err)
       setError(err.message || "Failed to load financial statement.")
       setStatement([])
+      setPayoutTransfers([])
     } finally {
       setLoadingStatement(false)
     }
@@ -364,7 +401,7 @@ export default function FinancialsPage() {
     try {
       const { data, error } = await supabase
         .from("payments")
-        .select("id, amount, refunded_amount, refund_amount_due, refund_status, refund_settlement_type, refund_reason, refund_attempt_count, razorpay_payment_id, registration_id, registrations!inner(id, user_id, event_id, events!inner(title))")
+        .select("id, amount, refunded_amount, refund_amount_due, refund_status, refund_settlement_type, refund_reason, refund_attempt_count, razorpay_payment_id, registration_id, registrations:event_attendees!inner(id, user_id, event_id, events!inner(title))")
         .or("refund_status.eq.failed,refund_claim_state.eq.failed")
         .order("updated_at", { ascending: false })
         .limit(50)
@@ -379,28 +416,19 @@ export default function FinancialsPage() {
       const userIds = Array.from(
         new Set(rows.map((r) => r.registrations?.user_id).filter(Boolean))
       ) as string[]
-      const paymentIds = rows.map((r) => r.id)
 
-      const [{ data: profiles, error: profilesError }, { data: workflows, error: workflowsError }] = await Promise.all([
-        userIds.length
-          // profiles.email is revoked from authenticated/anon; read it through
-          // the admin-only RPC that enforces is_admin_user() server-side.
-          ? supabase.rpc("get_admin_profiles", {
-              p_include_deleted: true,
-              p_deleted_only: false,
-              p_scheduled_only: false,
-            })
-          : Promise.resolve({ data: [] as any[], error: null }),
-        paymentIds.length
-          ? supabase.from("refund_workflows").select("payment_id, status, upi_id, utr").in("payment_id", paymentIds)
-          : Promise.resolve({ data: [] as any[], error: null }),
-      ])
+      const { data: profiles, error: profilesError } = userIds.length
+        // profiles.email is revoked from authenticated/anon; read it through
+        // the admin-only RPC that enforces is_admin_user() server-side.
+        ? await supabase.rpc("get_admin_profiles", {
+            p_include_deleted: true,
+            p_deleted_only: false,
+            p_scheduled_only: false,
+          })
+        : { data: [] as any[], error: null }
 
       if (profilesError) {
         console.error("Error loading failed refund customer emails:", profilesError)
-      }
-      if (workflowsError) {
-        console.error("Error loading failed refund workflows:", workflowsError)
       }
 
       const wantedUserIds = new Set(userIds)
@@ -409,7 +437,6 @@ export default function FinancialsPage() {
           .filter((p: any) => wantedUserIds.has(p.id))
           .map((p: any) => [p.id, p.email])
       )
-      const wfByPayment = new Map((workflows || []).map((w: any) => [w.payment_id, w]))
 
       setFailedRefunds(
         rows.map((r) => ({
@@ -417,7 +444,6 @@ export default function FinancialsPage() {
           customer_email: r.registrations?.user_id
             ? (emailById.get(r.registrations.user_id) as string | undefined) ?? null
             : null,
-          workflow: (wfByPayment.get(r.id) as any) ?? null,
         }))
       )
     } catch (err) {
@@ -443,83 +469,6 @@ export default function FinancialsPage() {
       setRetryingRefundId(null)
     }
   }, [loadFailedRefunds, loadUnresolvedTasks, loadStatement])
-
-  const maskUpi = (upi: string) => {
-    const [name, handle] = upi.split("@")
-    if (!handle) return upi
-    return `${name.slice(0, 2)}${"•".repeat(Math.max(1, name.length - 2))}@${handle}`
-  }
-
-  const requestRefundUpi = useCallback(async (paymentId: string) => {
-    setRetryingRefundId(paymentId)
-    setError(null)
-    try {
-      const { data, error } = await supabase.functions.invoke("request-refund-upi", {
-        body: { payment_id: paymentId },
-      })
-      if (error) throw error
-      if (data?.error) throw new Error(data.message || data.error)
-      await loadFailedRefunds()
-    } catch (err: any) {
-      setError(err?.message || "Failed to send the UPI request email.")
-    } finally {
-      setRetryingRefundId(null)
-    }
-  }, [loadFailedRefunds])
-
-  const saveRefundUpi = useCallback(async () => {
-    if (!upiTarget) return
-    setSettleBusy(true)
-    setError(null)
-    try {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error("Admin session expired. Please log in again.")
-      const { data, error } = await supabase.rpc("record_refund_upi", {
-        p_payment_id: upiTarget.id,
-        p_admin_id: user.id,
-        p_upi_id: upiValue.trim(),
-      })
-      if (error) throw error
-      if (data?.error) throw new Error(data.error)
-      setUpiTarget(null)
-      setUpiValue("")
-      await loadFailedRefunds()
-    } catch (err: any) {
-      setError(err?.message || "Failed to save the UPI ID.")
-    } finally {
-      setSettleBusy(false)
-    }
-  }, [upiTarget, upiValue, loadFailedRefunds])
-
-  const markRefundPaid = useCallback(async () => {
-    if (!payTarget) return
-    setSettleBusy(true)
-    setError(null)
-    try {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error("Admin session expired. Please log in again.")
-      const { data, error } = await supabase.rpc("admin_manual_settle_payment", {
-        p_payment_id: payTarget.id,
-        p_admin_id: user.id,
-        p_evidence: {
-          settlement_method: "upi",
-          reference_number: payUtr.trim(),
-          notes: payNote.trim(),
-        },
-      })
-      if (error) throw error
-      if (data?.error) throw new Error(data.message || data.error)
-      setPayTarget(null)
-      setPayUtr("")
-      setPayNote("")
-      await Promise.all([loadFailedRefunds(), loadUnresolvedTasks()])
-      if (typeof loadStatement === "function") await loadStatement()
-    } catch (err: any) {
-      setError(err?.message || "Failed to record the manual settlement.")
-    } finally {
-      setSettleBusy(false)
-    }
-  }, [payTarget, payUtr, payNote, loadFailedRefunds, loadUnresolvedTasks, loadStatement])
 
   useEffect(() => {
     loadStatement()
@@ -549,10 +498,10 @@ export default function FinancialsPage() {
         promoCost += tx.platform_coupon_cost || 0
         organizerNet += tx.organizer_share || 0
       } else if (tx.transaction_type === "refund") {
-        refundsDeducted += tx.money_out || 0
+        refundsDeducted += refundedToCustomer(tx)
         promoReversed += tx.platform_coupon_cost_reversed || 0
         organizerNet -= tx.organizer_clawed ?? tx.money_out ?? 0
-        if (tx.status !== "processed") pendingRefunds += tx.money_out || 0
+        if (tx.status !== "processed") pendingRefunds += refundedToCustomer(tx)
       } else if (tx.transaction_type.startsWith("payout")) {
         if (tx.status === "success" || tx.status === "processed") {
           payoutsSettled += tx.wallet_debit_amount ?? tx.money_out ?? 0
@@ -620,7 +569,7 @@ export default function FinancialsPage() {
           promoCost += tx.platform_coupon_cost || 0
           organizerTotal += tx.organizer_share || 0
         } else if (tx.transaction_type === "refund") {
-          refunds += tx.money_out || 0
+          refunds += refundedToCustomer(tx)
           promoReversed += tx.platform_coupon_cost_reversed || 0
           organizerClawed += tx.organizer_clawed ?? tx.money_out ?? 0
         } else if (tx.transaction_type.startsWith("payout")) {
@@ -634,9 +583,10 @@ export default function FinancialsPage() {
         }
       }
 
-      const netOrganizerTotal = Math.max(0, organizerTotal - organizerClawed)
+      // Shown as it is: a negative figure is money the organizer owes back.
+      const netOrganizerTotal = organizerTotal - organizerClawed
       const platformNetRevenue = platformFee - promoCost + promoReversed
-      const remainingBalance = Math.max(0, netOrganizerTotal - settled - pending - disputed)
+      const remainingBalance = netOrganizerTotal - settled - pending - disputed
 
       let settlementStatus: "fully_settled" | "pending_confirmation" | "partially_settled" | "unsettled" | "no_sales" = "unsettled"
       if (gross === 0 && refunds === 0 && settled === 0) {
@@ -655,6 +605,7 @@ export default function FinancialsPage() {
         id: ev.id,
         title: ev.title,
         startDate: ev.start_date,
+        eventEnded: !!ev.end_date && new Date(ev.end_date).getTime() < Date.now(),
         price: ev.price,
         eventStatus: ev.status,
         gross,
@@ -690,11 +641,11 @@ export default function FinancialsPage() {
     const gross = kpis.grossRevenue
     const platformFee = kpis.platformFees
     const refunds = kpis.refundsDeducted
-    const netOrganizerTotal = Math.max(0, kpis.organizerNet)
+    const netOrganizerTotal = kpis.organizerNet
     const settled = kpis.payoutsSettled
     const pending = kpis.payoutsPending
     const disputed = kpis.payoutsDisputed
-    const remainingBalance = Math.max(0, netOrganizerTotal - settled - pending - disputed)
+    const remainingBalance = netOrganizerTotal - settled - pending - disputed
 
     let settlementStatus: "fully_settled" | "pending_confirmation" | "partially_settled" | "unsettled" | "no_sales" = "unsettled"
     if (gross === 0 && refunds === 0 && settled === 0) {
@@ -713,6 +664,7 @@ export default function FinancialsPage() {
       id: selectedEventItem.id,
       title: selectedEventItem.title,
       startDate: selectedEventItem.start_date,
+      eventEnded: !!selectedEventItem.end_date && new Date(selectedEventItem.end_date).getTime() < Date.now(),
       price: selectedEventItem.price,
       eventStatus: selectedEventItem.status,
       gross,
@@ -759,6 +711,55 @@ export default function FinancialsPage() {
       return true
     })
   }, [statement, filterType, searchQuery])
+
+  // Option B: map each payout allocation (payout_item id) to its parent
+  // transfer, and collapse combined multi-event transfers to a single row so
+  // the list is transfer-aware. Single-allocation transfers are unaffected.
+  const { transferByItemId, hiddenItemIds } = useMemo(() => {
+    const byItem = new Map<string, any>()
+    const hidden = new Set<string>()
+    for (const tr of payoutTransfers) {
+      const allocs: any[] = tr.allocations || []
+      allocs.forEach((a, idx) => {
+        if (a.payout_item_id) byItem.set(a.payout_item_id, tr)
+        // For combined transfers, keep only the first allocation row visible.
+        if (tr.is_combined && idx > 0 && a.payout_item_id) hidden.add(a.payout_item_id)
+      })
+    }
+    return { transferByItemId: byItem, hiddenItemIds: hidden }
+  }, [payoutTransfers])
+
+  const displayStatement = useMemo(() => {
+    return filteredStatement
+      .filter((tx) => !hiddenItemIds.has(tx.transaction_id))
+      .map((tx) => {
+        const tr = transferByItemId.get(tx.transaction_id)
+        if (!tr || !tr.is_combined) return tx
+        // Primary row of a combined transfer: show the whole-transfer totals and
+        // attach the allocation breakdown for the drawer.
+        const isSettled = tr.status === "success"
+        const isReserved = tr.status === "pending_confirmation" || tr.status === "disputed"
+        return {
+          ...tx,
+          description: `Combined payout · ${tr.allocation_count} events`,
+          event_title: null,
+          money_out: isSettled ? tr.total_amount : tr.status === "cancelled" ? 0 : tx.money_out,
+          wallet_debit_amount: isSettled ? tr.total_amount : 0,
+          reserved_amount: isReserved ? tr.total_amount : 0,
+          combined_transfer: {
+            transfer_id: tr.transfer_id,
+            is_combined: true,
+            status: tr.status,
+            utr: tr.utr,
+            total_amount: tr.total_amount,
+            allocation_count: tr.allocation_count,
+            returned_amount: tr.returned_amount,
+            replaces_transfer_id: tr.replaces_transfer_id,
+            allocations: tr.allocations || [],
+          },
+        } as FinancialTransaction
+      })
+  }, [filteredStatement, hiddenItemIds, transferByItemId])
 
   // Copy helper
   const copyText = (text: string, key: string) => {
@@ -812,6 +813,7 @@ export default function FinancialsPage() {
       "Platform Net Revenue (INR)",
       "Money In (INR)",
       "Money Out (INR)",
+      "Refunded to Customer (INR)",
       "Running Balance (INR)",
       "Refund Reason",
       "Admin Notes",
@@ -840,6 +842,7 @@ export default function FinancialsPage() {
       ((tx.platform_net_revenue ?? tx.platform_fee ?? 0) / 100).toFixed(2),
       (tx.money_in / 100).toFixed(2),
       (tx.money_out / 100).toFixed(2),
+      (refundedToCustomer(tx) / 100).toFixed(2),
       (tx.running_balance / 100).toFixed(2),
       csvCell(tx.refund_reason),
       csvCell(tx.admin_notes),
@@ -1070,16 +1073,12 @@ export default function FinancialsPage() {
                 </thead>
                 <tbody className="divide-y divide-neutral-100">
                   {failedRefunds.map((refund) => {
-                    const settled =
-                      refund.refund_settlement_type === "manual_offline" ||
-                      refund.workflow?.status === "settled"
-                    const wf = refund.workflow?.status
+                    // Refunds settle only through Razorpay (auto retry, or a
+                    // Dashboard refund adopted via reconciliation). Manual
+                    // UPI/bank settlement was retired (final_ruels #11 / C3).
+                    const settled = refund.refund_settlement_type === "manual_offline"
                     const chip = settled
                       ? { label: "Settled", cls: "bg-emerald-100 text-emerald-800" }
-                      : wf === "upi_received"
-                      ? { label: "UPI received", cls: "bg-emerald-50 text-emerald-700" }
-                      : wf === "upi_requested"
-                      ? { label: "UPI requested", cls: "bg-amber-100 text-amber-800" }
                       : { label: "Failed", cls: "bg-rose-100 text-rose-800" }
                     return (
                       <tr key={refund.id} className="hover:bg-neutral-50 transition-colors">
@@ -1099,67 +1098,21 @@ export default function FinancialsPage() {
                           <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${chip.cls}`}>
                             {chip.label}
                           </span>
-                          {refund.workflow?.upi_id && !settled && (
-                            <div className="mt-1 flex items-center justify-center gap-1 text-[10px] font-mono text-neutral-500">
-                              <span>
-                                {revealedUpi[refund.id]
-                                  ? refund.workflow.upi_id
-                                  : maskUpi(refund.workflow.upi_id)}
-                              </span>
-                              <button
-                                type="button"
-                                title="Reveal UPI"
-                                onClick={() =>
-                                  setRevealedUpi((m) => ({ ...m, [refund.id]: !m[refund.id] }))
-                                }
-                                className="text-neutral-400 hover:text-neutral-800"
-                              >
-                                {revealedUpi[refund.id] ? "🙈" : "👁"}
-                              </button>
-                            </div>
-                          )}
-                          {settled && refund.workflow?.utr && (
-                            <div className="mt-1 text-[10px] font-mono text-neutral-500">
-                              UTR {refund.workflow.utr}
-                            </div>
-                          )}
-                          {settled && !refund.workflow?.utr && (
-                            <div className="mt-1 text-[10px] text-neutral-500">Manual</div>
+                          {settled && (
+                            <div className="mt-1 text-[10px] text-neutral-500">Via Razorpay</div>
                           )}
                         </td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           {settled ? (
                             <span className="text-neutral-400">—</span>
-                          ) : wf === "upi_received" ? (
-                            <button
-                              onClick={() => { setPayTarget(refund); setPayUtr(""); setPayNote(""); setPayUpiRevealed(false) }}
-                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700 shadow-2xs"
-                            >
-                              Mark paid
-                            </button>
                           ) : (
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => retryFailedRefund(refund.id)}
-                                disabled={retryingRefundId === refund.id}
-                                className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-700 shadow-2xs disabled:opacity-50"
-                              >
-                                {retryingRefundId === refund.id ? "Working…" : "Retry with Razorpay"}
-                              </button>
-                              <button
-                                onClick={() => requestRefundUpi(refund.id)}
-                                disabled={retryingRefundId === refund.id}
-                                className="rounded-lg bg-neutral-800 px-2.5 py-1 text-xs font-bold text-white hover:bg-neutral-900 shadow-2xs disabled:opacity-50"
-                              >
-                                {wf === "upi_requested" ? "Resend UPI request" : "Request UPI"}
-                              </button>
-                              <button
-                                onClick={() => { setUpiTarget(refund); setUpiValue(refund.workflow?.upi_id ?? "") }}
-                                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
-                              >
-                                UPI received
-                              </button>
-                            </div>
+                            <button
+                              onClick={() => retryFailedRefund(refund.id)}
+                              disabled={retryingRefundId === refund.id}
+                              className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-700 shadow-2xs disabled:opacity-50"
+                            >
+                              {retryingRefundId === refund.id ? "Working…" : "Retry with Razorpay"}
+                            </button>
                           )}
                         </td>
                       </tr>
@@ -1663,8 +1616,21 @@ export default function FinancialsPage() {
                     {beneficiary.account_holder}
                   </p>
                   <p className="text-[11px] font-mono text-neutral-600 mt-0.5">
-                    A/C: {beneficiary.bank_account_number} • IFSC: {beneficiary.bank_ifsc}
+                    A/C: {revealedAccount ?? `••••••${beneficiary.acct_last4}`} • IFSC: {beneficiary.bank_ifsc}
                   </p>
+                  {!revealedAccount && (
+                    <button
+                      type="button"
+                      onClick={handleRevealBeneficiary}
+                      disabled={revealing}
+                      className="mt-1 text-[10px] font-medium text-cluvo-primary hover:underline disabled:opacity-50"
+                    >
+                      {revealing ? "Revealing…" : "Reveal full number"}
+                    </button>
+                  )}
+                  {revealError && (
+                    <p className="mt-0.5 text-[10px] text-red-600">{revealError}</p>
+                  )}
                 </div>
               ) : (
                 <p className="text-[11px] text-amber-700 mt-1">
@@ -1810,7 +1776,11 @@ export default function FinancialsPage() {
                 {formatCurrency(selectedEventSummary.remainingBalance)}
               </p>
               <p className="text-[10px] text-neutral-400 mt-0.5">
-                {selectedEventSummary.remainingBalance > 0 ? "Payable for this event" : "Fully settled"}
+                {selectedEventSummary.remainingBalance > 0
+                  ? "Payable for this event"
+                  : selectedEventSummary.remainingBalance < 0
+                    ? "Owed back by the organizer"
+                    : "Fully settled"}
               </p>
             </div>
           </div>
@@ -2041,7 +2011,7 @@ export default function FinancialsPage() {
           <div>
             <h4 className="text-sm font-bold text-neutral-900 flex items-center gap-2">
               <span>{selectedEventId === "all" ? "Consolidated Passbook Ledger" : `Event Passbook: ${selectedEventSummary?.title || "Selected Event"}`}</span>
-              <span className="text-xs font-normal text-neutral-500">({filteredStatement.length} entries)</span>
+              <span className="text-xs font-normal text-neutral-500">({displayStatement.length} entries)</span>
             </h4>
             <p className="text-[11px] text-neutral-500">
               {selectedEventId === "all"
@@ -2134,7 +2104,7 @@ export default function FinancialsPage() {
             </svg>
             <p className="mt-2 text-xs text-neutral-500">Retrieving passbook from ledger...</p>
           </div>
-        ) : filteredStatement.length === 0 ? (
+        ) : displayStatement.length === 0 ? (
           <div className="py-16 text-center">
             <svg className="mx-auto h-12 w-12 text-neutral-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -2180,11 +2150,12 @@ export default function FinancialsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 bg-white">
-                {filteredStatement.map((tx) => {
+                {displayStatement.map((tx) => {
                   const isCredit = tx.money_in > 0
                   const isRefund = tx.transaction_type === "refund"
                   const isPayout = tx.transaction_type.startsWith("payout")
-                  // Refund amounts live in money_out; wallet_debit_amount is a
+                  // For a refund, money_out is what left the organizer wallet;
+                  // wallet_debit_amount is a
                   // payout-settlement field and is 0 for refunds in the RPC.
                   const displayedMoneyOut = isRefund
                     ? tx.money_out
@@ -2233,6 +2204,11 @@ export default function FinancialsPage() {
                             {tx.replaces_payout_id && (
                               <span className="mt-0.5 inline-flex rounded-full bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 ring-1 ring-inset ring-indigo-600/20">
                                 Reissued
+                              </span>
+                            )}
+                            {tx.combined_transfer?.is_combined && (
+                              <span className="mt-0.5 ml-1 inline-flex rounded-full bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700 ring-1 ring-inset ring-blue-600/20">
+                                Combined · {tx.combined_transfer.allocation_count} events
                               </span>
                             )}
                           </div>
@@ -2407,7 +2383,12 @@ export default function FinancialsPage() {
         community={selectedCommunity}
         events={events}
         eventSummaries={eventBreakdownList}
-        beneficiary={beneficiary}
+        beneficiary={beneficiary ? {
+          account_holder: beneficiary.account_holder,
+          bank_account_number: revealedAccount ?? `••••••${beneficiary.acct_last4}`,
+          bank_ifsc: beneficiary.bank_ifsc,
+          label: beneficiary.label,
+        } : null}
         defaultEventId={payoutModalEventId}
         defaultAmountRupees={payoutModalAmount}
       />
@@ -2423,105 +2404,6 @@ export default function FinancialsPage() {
         }}
       />
 
-      {/* Record customer's UPI ID (failed refund) */}
-      {upiTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
-            <h3 className="text-base font-bold text-neutral-900">Record customer&apos;s UPI ID</h3>
-            <p className="mt-1 text-xs text-neutral-500">
-              {upiTarget.registrations?.events?.title} ·{" "}
-              {formatCurrency(Number(upiTarget.refund_amount_due ?? upiTarget.refunded_amount ?? upiTarget.amount))}
-            </p>
-            <label className="mt-4 block text-xs font-semibold text-neutral-700">UPI ID</label>
-            <input
-              value={upiValue}
-              onChange={(e) => setUpiValue(e.target.value)}
-              placeholder="name@okhdfc"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                onClick={() => { setUpiTarget(null); setUpiValue("") }}
-                className="rounded-lg px-3 py-2 text-sm text-neutral-600 hover:bg-neutral-100"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={saveRefundUpi}
-                disabled={settleBusy || upiValue.trim().length < 3}
-                className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {settleBusy ? "Saving…" : "Save UPI"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Mark failed refund as paid (manual UPI settlement) */}
-      {payTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
-            <h3 className="text-base font-bold text-neutral-900">Mark refund as paid</h3>
-            <p className="mt-1 text-xs text-neutral-500">
-              Pay{" "}
-              {formatCurrency(Number(payTarget.refund_amount_due ?? payTarget.refunded_amount ?? payTarget.amount))}{" "}
-              to{" "}
-              {payTarget.workflow?.upi_id ? (
-                <>
-                  <span className="font-mono">
-                    {payUpiRevealed ? payTarget.workflow.upi_id : maskUpi(payTarget.workflow.upi_id)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPayUpiRevealed((v) => !v)}
-                    title="Reveal UPI"
-                    className="ml-1 text-neutral-500 hover:text-neutral-800"
-                  >
-                    {payUpiRevealed ? "🙈" : "👁"}
-                  </button>
-                </>
-              ) : (
-                "the customer"
-              )}
-            </p>
-            <label className="mt-4 block text-xs font-semibold text-neutral-700">
-              UTR / reference (min 10 characters)
-            </label>
-            <input
-              value={payUtr}
-              onChange={(e) => setPayUtr(e.target.value)}
-              placeholder="512345678901"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
-            />
-            <label className="mt-3 block text-xs font-semibold text-neutral-700">
-              Notes / proof (min 20 characters)
-            </label>
-            <textarea
-              value={payNote}
-              onChange={(e) => setPayNote(e.target.value)}
-              rows={3}
-              placeholder="Paid via UPI on 13 Nov 2026…"
-              className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                onClick={() => { setPayTarget(null); setPayUtr(""); setPayNote("") }}
-                className="rounded-lg px-3 py-2 text-sm text-neutral-600 hover:bg-neutral-100"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={markRefundPaid}
-                disabled={settleBusy || payUtr.trim().length < 10 || payNote.trim().length < 20}
-                className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {settleBusy ? "Recording…" : "Confirm paid"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

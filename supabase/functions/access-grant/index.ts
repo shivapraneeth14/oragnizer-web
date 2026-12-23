@@ -1,5 +1,6 @@
+import { COMMUNITY_CLOSING_MESSAGE, isCommunityInClosureGrace } from "../_shared/deletion.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { logError } from "../_shared/logger.ts"
@@ -16,7 +17,7 @@ const supabase = createClient(requiredEnv("SUPABASE_URL"), requiredEnv("SUPABASE
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export async function validateGrantInput(
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
   body: Record<string, unknown>,
   communityId: string,
   excludeGrantId?: string,
@@ -40,11 +41,13 @@ export async function validateGrantInput(
   let expiresAt: string | null = null
   let eventEnd: string | null = null
   if (scope === "event" && eventId) {
-    const { data: event } = await supabase
+    const { data, error } = await supabase
       .from("events")
       .select("id, community_id, end_date, start_date, deleted_at")
       .eq("id", eventId)
       .maybeSingle()
+    if (error) return { error: "We could not check this event. Please try again." }
+    const event = data as { community_id: string; end_date: string | null; start_date: string | null; deleted_at: string | null } | null
     if (!event || event.deleted_at || event.community_id !== communityId) {
       return { error: "Event not found in this community." }
     }
@@ -96,7 +99,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null) as Record<string, unknown> | null
     const communityId = typeof body?.community_id === "string" ? body.community_id : ""
     if (!communityId) return json(req, { error: "community_id is required." }, 400)
-    if (!(await canManageAccess(supabase, user.id, communityId))) {
+    if (!(await canManageAccess(supabase, user.id, communityId, req))) {
       return json(req, { error: "Only the community owner can manage access." }, 403)
     }
 
@@ -108,6 +111,8 @@ Deno.serve(async (req) => {
       .maybeSingle()
     if (!community) return json(req, { error: "Community not found." }, 404)
 
+    if (await isCommunityInClosureGrace(supabase, communityId)) return json(req, { error: COMMUNITY_CLOSING_MESSAGE }, 409)
+
     const emailInput = typeof body?.email === "string" ? body.email.trim().toLowerCase() : ""
     if (emailInput && emailInput === (user.email ?? "").trim().toLowerCase()) {
       return json(req, { error: "You already manage this community." }, 400)
@@ -117,12 +122,12 @@ Deno.serve(async (req) => {
     if ("error" in validated) return json(req, { error: validated.error }, 400)
 
     const { data: targetProfile } = validated.userId
-      ? await supabase.from("profiles").select("id, deleted_at").eq("id", validated.userId).maybeSingle()
+      ? await supabase.from("profiles").select("id, deleted_at, suspended_at").eq("id", validated.userId).maybeSingle()
       : { data: null }
     if (targetProfile && targetProfile.id === community.owner_id) {
       return json(req, { error: "The community owner already has full access." }, 400)
     }
-    if (targetProfile && targetProfile.deleted_at) {
+    if (targetProfile && (targetProfile.deleted_at || targetProfile.suspended_at)) {
       return json(req, { error: "That account is suspended." }, 400)
     }
 

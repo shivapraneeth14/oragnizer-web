@@ -1,9 +1,10 @@
+import { adminMfaSatisfied } from "../_shared/admin-mfa.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { isCommunityInClosureGrace, COMMUNITY_CLOSING_MESSAGE } from "../_shared/deletion.ts"
-import { userHasCommunityPermission, logOrganizerActivity } from "../_shared/authz.ts"
+import { isCommunityOwner, userHasCommunityPermission, logOrganizerActivity } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -61,17 +62,11 @@ Deno.serve(async (req) => {
       .select("is_admin")
       .eq("id", user.id)
       .single()
-    const callerIsAdmin = Boolean(callerProfile?.is_admin)
+    const callerIsAdmin = Boolean(callerProfile?.is_admin) && await adminMfaSatisfied(supabase, req)
 
-    const { data: callerMembership } = await supabase
-      .from("community_members")
-      .select("role")
-      .eq("community_id", community_id)
-      .eq("user_id", user.id)
-      .maybeSingle()
-    const callerRole = callerMembership?.role?.toUpperCase() || null
+    const callerIsOwner = await isCommunityOwner(supabase, user.id, community_id)
 
-    const canModerate = callerIsAdmin || callerRole === "OWNER" || await userHasCommunityPermission(supabase, user.id, community_id, "members.manage")
+    const canModerate = callerIsAdmin || callerIsOwner || await userHasCommunityPermission(supabase, user.id, community_id, "members.manage")
     if (!canModerate) {
       return new Response(
         JSON.stringify({ error: "You do not have permission to remove members" }),
@@ -106,7 +101,7 @@ Deno.serve(async (req) => {
       })
     }
 
-    if (!callerIsAdmin && callerRole !== "OWNER" && (targetRole === "ORGANIZER" || targetRole === "MODERATOR")) {
+    if (!callerIsAdmin && !callerIsOwner && (targetRole === "ORGANIZER" || targetRole === "MODERATOR")) {
       return new Response(JSON.stringify({ error: "Only the community owner can remove team members" }), {
         status: 403, headers: { "Content-Type": "application/json", ...corsHeaders },
       })
@@ -158,7 +153,7 @@ Deno.serve(async (req) => {
       details: {
         community_id,
         role: target.role,
-        caller_role: callerIsAdmin ? "ADMIN" : callerRole,
+        caller_role: callerIsAdmin ? "ADMIN" : callerIsOwner ? "OWNER" : "STAFF",
       },
     })
 

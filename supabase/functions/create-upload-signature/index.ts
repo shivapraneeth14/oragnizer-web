@@ -1,4 +1,4 @@
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { requiredEnv } from "../_shared/env.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"

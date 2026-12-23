@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2"
+import type { SupabaseClient } from "jsr:@supabase/supabase-js@2.112.2"
 
 export const ACCESS_PERMISSIONS = [
   "events.view",
@@ -29,7 +29,11 @@ export const EVENT_SCOPED_PERMISSIONS = new Set<string>([
   "check_in.scan",
   "check_in.view",
   "discussions.moderate",
+  "coupons.manage",
 ])
+
+/** RBAC-10: confirming or disputing a payout belongs to the owner alone. */
+export const OWNER_ONLY_PERMISSIONS = new Set<string>(["payout.manage"])
 
 export const OWNER_ONLY_NOTE =
   "Ownership transfer, deleting the community, and bank/beneficiary details stay owner-only."
@@ -263,7 +267,9 @@ export async function resolveAccessRelations(
 
     for (const grant of communityGrants) {
       grantIds.push(grant.id)
-      const perms = (grant.permissions ?? []).filter((p): p is AccessPermission => ACCESS_PERMISSION_SET.has(p))
+      const perms = (grant.permissions ?? []).filter((p): p is AccessPermission =>
+        ACCESS_PERMISSION_SET.has(p) && !OWNER_ONLY_PERMISSIONS.has(p) &&
+        (!grant.event_id || EVENT_SCOPED_PERMISSIONS.has(p)))
       if (grant.event_id) {
         const event = eventMap.get(grant.event_id)
         if (!event) continue
@@ -334,7 +340,9 @@ export async function isCommunityOwner(
     .eq("owner_id", userId)
     .is("deleted_at", null)
     .maybeSingle()
-  return Boolean(data)
+  if (!data) return false
+  const { data: suspended, error } = await supabase.rpc("is_user_suspended", { p_user_id: userId })
+  return !error && suspended === false
 }
 
 export async function getEventCommunityId(
@@ -353,13 +361,14 @@ export async function getEventCommunityId(
 /**
  * Validates/normalizes a permission list:
  * - drops unknown/retired permissions (e.g. "refunds.manage")
+ * - drops owner-only permissions
  * - enforces that "discussions.moderate" requires "events.view"
  */
 export function sanitizePermissions(input: unknown): AccessPermission[] {
   if (!Array.isArray(input)) return []
   const unique = new Set<string>()
   for (const value of input) {
-    if (typeof value === "string" && ACCESS_PERMISSION_SET.has(value)) unique.add(value)
+    if (typeof value === "string" && ACCESS_PERMISSION_SET.has(value) && !OWNER_ONLY_PERMISSIONS.has(value)) unique.add(value)
   }
   if (unique.has("discussions.moderate")) unique.add("events.view")
   return ACCESS_PERMISSIONS.filter((p) => unique.has(p))

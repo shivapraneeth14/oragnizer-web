@@ -60,6 +60,76 @@ export interface OrganizerFinancialTransaction {
   confirmed_at?: string | null
   amount?: number
   running_balance?: number
+  /**
+   * Option B: present when this row represents a combined multi-event bank
+   * transfer. The organizer confirms or disputes the whole transfer at once.
+   */
+  combined_transfer?: {
+    transfer_id: string
+    is_combined: boolean
+    status: string
+    utr: string | null
+    total_amount: number
+    allocation_count: number
+    allocations: Array<{
+      payout_item_id: string
+      event_id: string | null
+      event_title: string | null
+      amount: number
+      status: string
+    }>
+  } | null
+}
+
+/**
+ * Collapse combined multi-event payouts into one row per transfer, carrying the
+ * whole-transfer total and an event-wise breakdown. Single-allocation transfers
+ * (every legacy and single-event payout) are returned unchanged. The surviving
+ * row uses the first allocation's id, so confirm/dispute act on the whole
+ * transfer (the backend resolves any allocation id to its parent).
+ */
+function collapseCombinedPayouts(
+  txs: OrganizerFinancialTransaction[],
+  transfers: any[]
+): OrganizerFinancialTransaction[] {
+  if (!transfers || transfers.length === 0) return txs
+  const byItem = new Map<string, any>()
+  const hidden = new Set<string>()
+  for (const tr of transfers) {
+    const allocs: any[] = tr.allocations || []
+    allocs.forEach((a, idx) => {
+      if (a.payout_item_id) byItem.set(a.payout_item_id, tr)
+      if (tr.is_combined && idx > 0 && a.payout_item_id) hidden.add(a.payout_item_id)
+    })
+  }
+  return txs
+    .filter((tx) => !hidden.has(tx.transaction_id))
+    .map((tx) => {
+      const tr = byItem.get(tx.transaction_id)
+      if (!tr || !tr.is_combined) return tx
+      const isSettled = tr.status === "success"
+      const isReserved = tr.status === "pending_confirmation" || tr.status === "disputed"
+      return {
+        ...tx,
+        description: `Combined payout · ${tr.allocation_count} events`,
+        event_id: null,
+        event_title: null,
+        gross_amount: tr.total_amount,
+        organizer_share: tr.total_amount,
+        money_out: tr.status === "cancelled" ? 0 : tr.total_amount,
+        wallet_debit_amount: isSettled ? tr.total_amount : 0,
+        reserved_amount: isReserved ? tr.total_amount : 0,
+        combined_transfer: {
+          transfer_id: tr.transfer_id,
+          is_combined: true,
+          status: tr.status,
+          utr: tr.utr,
+          total_amount: tr.total_amount,
+          allocation_count: tr.allocation_count,
+          allocations: tr.allocations || [],
+        },
+      }
+    })
 }
 
 interface EventItem {
@@ -178,7 +248,7 @@ export default function PayoutSection({ communityId }: Props) {
     setStatementError(null)
 
     try {
-      const [balanceRes, benRes, eventsRes, rpcTxRes] = await Promise.all([
+      const [balanceRes, benRes, eventsRes, rpcTxRes, trRes] = await Promise.all([
         supabase.rpc("get_community_financials", { p_community_id: communityId }),
         supabase
           .from("community_beneficiaries")
@@ -195,7 +265,11 @@ export default function PayoutSection({ communityId }: Props) {
           p_community_id: communityId,
           p_event_id: null,
         }),
+        // Option B: transfer-level view to collapse combined multi-event payouts.
+        supabase.rpc("get_payout_transfers", { p_community_id: communityId }),
       ])
+
+      const transfersData: any[] = trRes && !trRes.error && Array.isArray(trRes.data) ? trRes.data : []
 
       if (balanceRes.data?.[0]) {
         setWalletBalance(balanceRes.data[0].wallet_balance || 0)
@@ -215,7 +289,9 @@ export default function PayoutSection({ communityId }: Props) {
             "Financial statement could not be loaded. Your wallet balance is unaffected."
         )
       } else if (rpcTxRes.data && Array.isArray(rpcTxRes.data)) {
-        setTransactions(rpcTxRes.data as OrganizerFinancialTransaction[])
+        setTransactions(
+          collapseCombinedPayouts(rpcTxRes.data as OrganizerFinancialTransaction[], transfersData)
+        )
       } else {
         // Compatibility fallback for projects that predate the statement RPC.
         // This intentionally shows payouts only and is labelled in the UI.
@@ -253,7 +329,7 @@ export default function PayoutSection({ communityId }: Props) {
             payment_method: p.payment_method,
             confirmed_at: p.confirmed_at,
           }))
-          setTransactions(fallbackTx)
+          setTransactions(collapseCombinedPayouts(fallbackTx, transfersData))
         }
       }
     } catch (err: any) {
@@ -721,7 +797,9 @@ export default function PayoutSection({ communityId }: Props) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wide">
-                      Entire Wallet Settlement Initiated
+                      {payout.combined_transfer?.is_combined
+                        ? `Combined Settlement · ${payout.combined_transfer.allocation_count} Events`
+                        : "Entire Wallet Settlement Initiated"}
                     </span>
                     <div className="text-base font-extrabold text-neutral-900 mt-0.5">
                       {formatCurrency(payout.money_out || payout.gross_amount || 0)}
@@ -764,6 +842,29 @@ export default function PayoutSection({ communityId }: Props) {
                     <span className="font-medium text-neutral-700">{fmtDateTime(payout.created_at)}</span>
                   </div>
                 </div>
+
+                {payout.combined_transfer?.is_combined && (
+                  <div className="rounded-lg border border-amber-200 bg-white/70 p-2.5">
+                    <p className="text-[10px] font-bold text-amber-900 uppercase tracking-wide mb-1">
+                      This one transfer covers these events
+                    </p>
+                    <ul className="divide-y divide-amber-100">
+                      {payout.combined_transfer.allocations.map((a) => (
+                        <li key={a.payout_item_id} className="flex items-center justify-between py-1 text-[11px]">
+                          <span className="truncate max-w-[220px] text-neutral-800">
+                            {a.event_title || "Entire wallet"}
+                          </span>
+                          <span className="font-semibold text-neutral-900 shrink-0">
+                            {formatCurrency(a.amount)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[10px] text-neutral-500 mt-1.5">
+                      Accepting or disputing applies to the whole transfer.
+                    </p>
+                  </div>
+                )}
 
                 {payout.admin_notes && (
                   <p className="text-[11px] text-amber-900 bg-amber-100/60 rounded-md p-2">
@@ -1130,6 +1231,11 @@ export default function PayoutSection({ communityId }: Props) {
                                   Ref: {tx.reference_id}
                                 </div>
                               )}
+                              {tx.combined_transfer?.is_combined && (
+                                <span className="mt-0.5 inline-flex rounded-full bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700 ring-1 ring-inset ring-blue-600/20">
+                                  Combined · {tx.combined_transfer.allocation_count} events
+                                </span>
+                              )}
                             </>
                           )
                         })()}
@@ -1394,6 +1500,34 @@ export default function PayoutSection({ communityId }: Props) {
                   {formatCurrency(inspectedTx.money_in || inspectedTx.money_out || inspectedTx.gross_amount || 0)}
                 </span>
               </div>
+              {inspectedTx.combined_transfer?.is_combined && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 mt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-blue-900">
+                      Combined transfer · {inspectedTx.combined_transfer.allocation_count} events
+                    </span>
+                    <span className="text-[11px] font-bold text-blue-900">
+                      {formatCurrency(inspectedTx.combined_transfer.total_amount)}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-blue-800/80 mt-0.5">
+                    Paid as one bank transfer (UTR {inspectedTx.combined_transfer.utr || "—"}). Confirming or
+                    disputing applies to the whole transfer, covering every event below.
+                  </p>
+                  <ul className="mt-2 divide-y divide-blue-200/60">
+                    {inspectedTx.combined_transfer.allocations.map((a) => (
+                      <li key={a.payout_item_id} className="flex items-center justify-between py-1.5 text-[11px]">
+                        <span className="truncate max-w-[220px] text-neutral-800">
+                          {a.event_title || "Entire wallet"}
+                        </span>
+                        <span className="font-semibold text-neutral-900 shrink-0">
+                          {formatCurrency(a.amount)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {inspectedTx.transaction_type === "ticket_sale" && (
                 <>
                   <div className="flex justify-between py-1 border-b border-neutral-100">

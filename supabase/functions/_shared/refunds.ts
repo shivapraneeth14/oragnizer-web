@@ -262,6 +262,14 @@ export async function attemptRefund(
     return { status: "conflict" }
   }
 
+  // A 100% coupon leaves nothing to send back. The provider cannot refund zero,
+  // so the obligation (and the organizer/promo reversal) completes here. The
+  // database refuses this unless the recorded debt really is zero.
+  if (amount === 0) {
+    await settleRefund(supabase, payment.id, null, "processed", 0)
+    return { status: "issued", refund_id: null, refund_status: "processed", amount: 0, attempt: claim?.attempt }
+  }
+
   const completeIssued = async (refund: any, issuedAmount: number) => {
     const { data, error } = await supabase.rpc("complete_payment_refund", {
       p_payment_id: payment.id,

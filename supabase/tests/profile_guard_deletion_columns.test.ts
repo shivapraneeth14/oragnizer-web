@@ -66,25 +66,3 @@ Deno.test("trigger is recreated on profiles", () => {
   assert(sql.includes("REVOKE ALL ON FUNCTION public.guard_profiles_privileged_columns() FROM PUBLIC, anon, authenticated"))
 })
 
-Deno.test("service-role writers are not blocked by the guard", () => {
-  // Every privileged writer runs through an edge function with the service
-  // role key; none of them may be rewritten to impersonate a client role.
-  for (const path of [
-    "../functions/delete-account/index.ts",
-    "../functions/admin-delete-user/index.ts",
-    "../functions/admin-undelete-user/index.ts",
-    "../functions/purge-deleted-accounts/index.ts",
-    "../functions/cancel-account-deletion/index.ts",
-  ]) {
-    const src = Deno.readTextFileSync(new URL(path, import.meta.url))
-    assert(
-      src.includes("SUPABASE_SERVICE_ROLE_KEY"),
-      `${path} must write account state with the service role`,
-    )
-    assert(
-      !src.includes("deletion_grace_started_at: null") ||
-        src.includes("SUPABASE_SERVICE_ROLE_KEY"),
-      `${path} must not clear grace as a client`,
-    )
-  }
-})

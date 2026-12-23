@@ -26,10 +26,13 @@ Deno.test("checkout reserves through the unified payment-order transaction", asy
 
 Deno.test("capacity release does not wipe a newer active payment order", async () => {
   const ts = await Deno.readTextFile(new URL("index.ts", functionsDir))
-  assert(ts.includes("async function releaseUnusedCapacity"))
-  assert(ts.includes('.in("local_status", ["creating", "active", "provider_uncertain"])'))
-  assert(ts.includes('if (active) return'))
-  assert(ts.includes('rpc("release_ticket_capacity"'))
+  assert(ts.includes('rpc("abandon_unstarted_checkout"'))
+  assert(!ts.includes('rpc("release_ticket_capacity"'), "the unlocked release must not come back")
+  const sql = await Deno.readTextFile(new URL("../migrations/202612230040_checkout_expiry_lifecycle.sql", import.meta.url))
+  const at = sql.indexOf("FUNCTION public.abandon_unstarted_checkout")
+  const body = sql.slice(at, sql.indexOf("END $$;", at))
+  assert(body.includes("_lock_checkout"))
+  assert(body.includes("local_status IN ('creating', 'active', 'provider_uncertain')"))
 })
 
 Deno.test("reconcile expires local reservations and recovers uncertain orders", async () => {

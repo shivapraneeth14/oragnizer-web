@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2"
+import type { SupabaseClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { MIN_PAYABLE_AMOUNT_PAISE, platformFeeForTicket } from "./fees.ts"
 
 export interface PricingConfig {
@@ -75,7 +75,8 @@ export function calculateDiscount(
   if (coupon.max_discount_amount != null) {
     raw = Math.min(raw, Math.max(0, Number(coupon.max_discount_amount)))
   }
-  const maxSafe = Math.min(baseTicket - 1, baseTicket + platformFeeTotal - MIN_PAYABLE_AMOUNT_PAISE)
+  // Up to 100% of the ticket; only the provider's ₹1 minimum charge can cap it.
+  const maxSafe = Math.min(baseTicket, baseTicket + platformFeeTotal - MIN_PAYABLE_AMOUNT_PAISE)
   return Math.max(0, Math.min(raw, maxSafe))
 }
 

@@ -42,8 +42,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { id: "events.view", label: "View events", description: "See events and event details" },
       { id: "events.create", label: "Create events", description: "Create new events (drafts and published)" },
       { id: "events.edit", label: "Edit events", description: "Edit event details, pricing and capacity" },
-      { id: "events.cancel", label: "Cancel events", description: "Cancel events and trigger attendee refunds" },
-      { id: "discussions.moderate", label: "Moderate discussions", description: "Delete/edit messages and restrict users in event discussions", requires: "events.view", subGroup: "discussion" },
+      { id: "events.cancel", label: "Cancel events", description: "Request event cancellation. Chigzo approves it before tickets are refunded" },
+      { id: "discussions.moderate", label: "Moderate discussions", description: "Remove messages and restrict people in event discussions", requires: "events.view", subGroup: "discussion" },
     ],
   },
   {
@@ -74,7 +74,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     label: "Payouts",
     permissions: [
       { id: "payout.view", label: "View financials & statements", description: "See sales, refunds, payouts and balance", sensitive: true },
-      { id: "payout.manage", label: "Confirm/dispute manual payouts", description: "Confirm or dispute pending manual payouts", sensitive: true },
     ],
   },
   {
@@ -98,7 +97,7 @@ export const PERMISSION_META: Record<PermissionId, PermissionMeta> = Object.from
 ) as Record<PermissionId, PermissionMeta>
 
 export const SENSITIVE_PERMISSIONS = new Set<PermissionId>(
-  ACCESS_PERMISSIONS.filter((p) => PERMISSION_META[p].sensitive),
+  ACCESS_PERMISSIONS.filter((p) => PERMISSION_META[p]?.sensitive),
 )
 
 /**
@@ -123,6 +122,7 @@ export const EVENT_SCOPED_PERMISSIONS = new Set<PermissionId>([
   "check_in.scan",
   "check_in.view",
   "discussions.moderate",
+  "coupons.manage",
 ])
 
 export type PresetId = "event_scanner" | "check_in_manager" | "co_organizer" | "custom"
@@ -241,19 +241,6 @@ export interface AccessGrantListRow {
   last_active_at: string | null
 }
 
-export interface LegacyTeamRow {
-  user_id: string
-  role: string
-  joined_at: string
-  profile: {
-    id: string
-    first_name: string | null
-    last_name: string | null
-    username: string | null
-    avatar_url: string | null
-  } | null
-}
-
 export interface ActivityRow {
   id: string
   community_id: string
@@ -282,6 +269,8 @@ export const ACTIVITY_GROUPS: Array<{ id: string; label: string; actions: string
   { id: "media", label: "Media", actions: ["media.uploaded", "media.deleted"] },
   { id: "finance", label: "Payouts & refunds", actions: ["refund.issued", "payout.confirmed", "payout.disputed", "payout.cancelled"] },
   { id: "settings", label: "Community settings", actions: ["community.updated"] },
+  { id: "moderation", label: "Discussions", actions: ["discussion.message_removed", "discussion.user_restricted", "discussion.user_unrestricted"] },
+  { id: "coupons", label: "Coupons", actions: ["coupon.created", "coupon.updated", "coupon.paused", "coupon.resumed", "coupon.archived"] },
 ]
 
 export const ACTION_META: Record<string, { icon: string; label: string; group: string }> = {
@@ -303,6 +292,14 @@ export const ACTION_META: Record<string, { icon: string; label: string; group: s
   "payout.disputed": { icon: "💸", label: "Payout disputed", group: "finance" },
   "payout.cancelled": { icon: "💸", label: "Payout cancelled", group: "finance" },
   "community.updated": { icon: "⚙️", label: "Community updated", group: "settings" },
+  "discussion.message_removed": { icon: "💬", label: "Message removed", group: "moderation" },
+  "discussion.user_restricted": { icon: "💬", label: "Person restricted", group: "moderation" },
+  "discussion.user_unrestricted": { icon: "💬", label: "Restriction lifted", group: "moderation" },
+  "coupon.created": { icon: "🏷️", label: "Coupon created", group: "coupons" },
+  "coupon.updated": { icon: "🏷️", label: "Coupon edited", group: "coupons" },
+  "coupon.paused": { icon: "🏷️", label: "Coupon paused", group: "coupons" },
+  "coupon.resumed": { icon: "🏷️", label: "Coupon resumed", group: "coupons" },
+  "coupon.archived": { icon: "🏷️", label: "Coupon archived", group: "coupons" },
 }
 
 export const RETIRED_PERMISSION_LABELS: Record<string, string> = {
@@ -310,7 +307,7 @@ export const RETIRED_PERMISSION_LABELS: Record<string, string> = {
 }
 
 export const OWNER_ONLY_NOTE =
-  "Ownership transfer, deleting the community, and bank/beneficiary details are never shared."
+  "Ownership transfer, deleting the community, bank details, and confirming payouts are never shared."
 
 export type SectionId =
   | "dashboard"
@@ -369,7 +366,7 @@ export function relationCanSeeSection(relation: AccessRelation | null | undefine
     case "media":
       return relationHasAnyPermission(relation, "media.manage")
     case "payout":
-      return relationHasAnyPermission(relation, "payout.view") || relationHasAnyPermission(relation, "payout.manage")
+      return relationHasAnyPermission(relation, "payout.view")
     case "check-in":
       return relationHasAnyPermission(relation, "check_in.scan") || relationHasAnyPermission(relation, "check_in.view")
     case "settings":

@@ -14,6 +14,11 @@ let mockAuthState = {
   loading: false,
   isAdmin: true,
   signOut: vi.fn(),
+  // MFA gate (added with dashboard MFA): a ready, enrolled, non-challenged admin.
+  mfaReady: true,
+  mfaRequired: false,
+  mfaEnforced: false,
+  hasFactor: true,
 }
 
 vi.mock("../Auth", () => ({
@@ -29,6 +34,10 @@ describe("AdminLayout (Admin Portal Shell & Route Guard)", () => {
       loading: false,
       isAdmin: true,
       signOut: vi.fn(),
+      mfaReady: true,
+      mfaRequired: false,
+      mfaEnforced: false,
+      hasFactor: true,
     }
 
     // Default to desktop viewport (>= 1024px)

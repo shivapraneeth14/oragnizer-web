@@ -1,5 +1,5 @@
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { logError } from "../_shared/logger.ts"
@@ -27,7 +27,7 @@ Deno.serve(async (req) => {
     if (!communityId) return json(req, { error: "community_id is required." }, 400)
     if (!EMAIL_RE.test(email)) return json(req, { error: "Please enter a valid email address." }, 400)
 
-    if (!(await canManageAccess(supabase, user.id, communityId))) {
+    if (!(await canManageAccess(supabase, user.id, communityId, req))) {
       return json(req, { error: "Only the community owner can manage access." }, 403)
     }
 
@@ -51,11 +51,11 @@ Deno.serve(async (req) => {
 
     const { data: profile } = await supabase
       .from("profiles")
-      .select("id, first_name, last_name, username, avatar_url, deleted_at")
+      .select("id, first_name, last_name, username, avatar_url, deleted_at, suspended_at")
       .eq("id", userId)
       .maybeSingle()
 
-    if (!profile || profile.deleted_at) {
+    if (!profile || profile.deleted_at || profile.suspended_at) {
       return json(req, { found: false, is_owner: false })
     }
 

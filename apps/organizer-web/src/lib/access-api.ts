@@ -4,7 +4,6 @@ import type {
   AccessGrantListRow,
   AccessRelation,
   ActivityRow,
-  LegacyTeamRow,
 } from "./access"
 
 export class AccessApiError extends Error {
@@ -75,7 +74,6 @@ export async function lookupAccessEmail(communityId: string, email: string): Pro
 export interface AccessListResponse {
   owner_id: string
   grants: AccessGrantListRow[]
-  legacy_team: LegacyTeamRow[]
 }
 
 export async function listAccessGrants(communityId: string): Promise<AccessListResponse> {
@@ -146,54 +144,68 @@ export async function fetchCheckInEvents(communityId: string): Promise<CheckInEv
   return data.events ?? []
 }
 
-export interface CheckInRecordData {
+export interface CheckInAttendee {
   id: string
   attendee_name: string
+  username?: string
+  /** Present only for the community owner. */
+  email?: string
   event_title: string
-  checked_in_at: string
-  status: string
   event_id: string
-}
-
-export async function fetchCheckInRecords(communityId: string, eventId?: string | null): Promise<CheckInRecordData[]> {
-  const data = await post<{ records?: CheckInRecordData[] }>("/functions/v1/check-in-data", {
-    community_id: communityId,
-    event_id: eventId ?? undefined,
-    action: "records",
-  })
-  return data.records ?? []
-}
-
-export interface CheckInLookupResult {
-  id: string
-  user_id: string
   status: string
-  qr_code: string | null
-  profiles: {
-    first_name?: string | null
-    last_name?: string | null
-    username?: string | null
-    email?: string | null
-  } | null
-  events?: {
-    community_id?: string | null
-    status?: string | null
-    start_date?: string | null
-    end_date?: string | null
-    title?: string | null
-  } | null
+  checked_in_at?: string
 }
 
-export async function lookupCheckInAttendees(
+export interface CheckInPageResult {
+  rows: CheckInAttendee[]
+  /** Exact totals for the chosen event(s), independent of the page or filter. */
+  total: number
+  checked_in: number
+  /** Rows matching the filter across all pages. */
+  matches: number
+}
+
+async function fetchAttendees(body: Record<string, unknown>): Promise<CheckInPageResult> {
+  const data = await post<Partial<CheckInPageResult>>("/functions/v1/check-in-data", body)
+  return { rows: data.rows ?? [], total: data.total ?? 0, checked_in: data.checked_in ?? 0, matches: data.matches ?? 0 }
+}
+
+export function fetchCheckInRecords(
   communityId: string,
-  query: string,
-  eventId?: string | null,
-): Promise<CheckInLookupResult[]> {
-  const data = await post<{ results?: CheckInLookupResult[] }>("/functions/v1/check-in-data", {
+  options: { eventId?: string; query?: string; offset?: number; limit?: number } = {},
+): Promise<CheckInPageResult> {
+  return fetchAttendees({
     community_id: communityId,
-    event_id: eventId ?? undefined,
-    action: "lookup",
-    query,
+    action: "records",
+    event_id: options.eventId,
+    query: options.query,
+    offset: options.offset ?? 0,
+    limit: options.limit ?? 50,
   })
-  return data.results ?? []
+}
+
+export function lookupCheckInAttendees(communityId: string, query: string, eventId?: string): Promise<CheckInPageResult> {
+  return fetchAttendees({ community_id: communityId, action: "lookup", event_id: eventId, query })
+}
+
+export interface CheckInResponse {
+  success: boolean
+  code: string
+  message: string
+  attendee_name?: string | null
+  event_title?: string | null
+  already_checked_in?: boolean
+}
+
+/** Checks in by scanned code, or by booking id when chosen from the list. */
+export function submitCheckIn(
+  communityId: string,
+  ticket: { qrCode: string } | { registrationId: string },
+  eventId?: string,
+): Promise<CheckInResponse> {
+  return post<CheckInResponse>("/functions/v1/check-in", {
+    community_id: communityId,
+    event_id: eventId,
+    ...("qrCode" in ticket ? { qr_code: ticket.qrCode } : { registration_id: ticket.registrationId }),
+  })
 }

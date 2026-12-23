@@ -1,6 +1,7 @@
+import { adminMfaRequiredResponse, adminMfaSatisfied } from "../_shared/admin-mfa.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund, refundAmountForPayment } from "../_shared/refunds.ts"
 import { logError } from "../_shared/logger.ts"
@@ -13,6 +14,7 @@ const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
 // Manual single-booking refunds are platform-admin only. Community owners,
 // legacy team members, and delegated access grants must not issue them.
+// For a confirmed booking the ticket price is refunded and the platform fee is kept.
 // Refund issuance is claim-guarded by _shared/refunds.attemptRefund so two
 // concurrent requests cannot refund the same payment twice; the loser gets a
 // clean 409.
@@ -44,6 +46,7 @@ Deno.serve(async (req) => {
         headers: { "Content-Type": "application/json", ...corsHeaders },
       })
     }
+    if (!(await adminMfaSatisfied(supabase, req))) return adminMfaRequiredResponse(req)
 
     const { payment_id } = await req.json()
     if (!payment_id) return new Response(JSON.stringify({ error: "Payment ID required" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })

@@ -73,4 +73,63 @@ describe("ReissuePayoutModal", () => {
     ).toBeInTheDocument()
     expect(mockOnSuccess).not.toHaveBeenCalled()
   })
+
+  it("enforces genuine structured evidence, not a padded text field", async () => {
+    const user = userEvent.setup()
+    render(
+      <ReissuePayoutModal
+        isOpen={true}
+        transaction={sampleTx}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+      />
+    )
+
+    await user.type(screen.getByPlaceholderText("e.g. 426818293541"), "UTR-NEW-999999")
+    await user.type(
+      screen.getByPlaceholderText(/Explain why the original transfer failed/i),
+      "Bank confirmed the transfer bounced."
+    )
+
+    // No evidence type selected yet.
+    await user.click(screen.getByRole("button", { name: "Reissue Payout" }))
+    expect(
+      await screen.findByText(/Select the kind of external proof you reviewed/i)
+    ).toBeInTheDocument()
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /Kind of proof reviewed/i }),
+      "bank_return_memo"
+    )
+    // Reference too short.
+    await user.type(screen.getByPlaceholderText(/UTR trace id/i), "xx")
+    await user.click(screen.getByRole("button", { name: "Reissue Payout" }))
+    expect(await screen.findByText(/Enter the external reference of the proof/i)).toBeInTheDocument()
+
+    const refInput = screen.getByPlaceholderText(/UTR trace id/i)
+    await user.clear(refInput)
+    await user.type(refInput, "RMEMO-8891")
+
+    // Placeholder / too-few-words description is rejected.
+    await user.type(screen.getByPlaceholderText(/HDFC/i), "returned returned returned")
+    await user.click(screen.getByRole("button", { name: "Reissue Payout" }))
+    expect(
+      await screen.findByText(/Describe the evidence in your own words/i)
+    ).toBeInTheDocument()
+
+    const descInput = screen.getByPlaceholderText(/HDFC/i)
+    await user.clear(descInput)
+    await user.type(
+      descInput,
+      "HDFC return memo RMEMO-8891 shows the IMPS was returned on 2026-12-20."
+    )
+
+    // Still not attested.
+    await user.click(screen.getByRole("button", { name: "Reissue Payout" }))
+    expect(
+      await screen.findByText(/must attest that you have personally reviewed external proof/i)
+    ).toBeInTheDocument()
+
+    expect(mockOnSuccess).not.toHaveBeenCalled()
+  })
 })

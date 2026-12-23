@@ -19,6 +19,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+command -v rg >/dev/null 2>&1 || { echo "[FAIL] ripgrep (rg) is not installed, so nothing was checked" >&2; exit 1; }
+
 FAILURES=0
 
 check() {
@@ -26,7 +28,14 @@ check() {
   local pattern="$2"
   shift 2
   local matches
-  matches="$(rg -n --no-heading "$pattern" "$@" 2>/dev/null || true)"
+  local status=0
+  matches="$(rg -n --no-heading "$pattern" "$@")" || status=$?
+  # 0 = found, 1 = nothing found, anything else = the search itself failed.
+  if [[ "$status" -gt 1 ]]; then
+    echo "[FAIL] $label: the search could not run"
+    FAILURES=$((FAILURES + 1))
+    return
+  fi
   if [[ -n "$matches" ]]; then
     echo "[FAIL] $label"
     echo "$matches"

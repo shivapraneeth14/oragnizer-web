@@ -34,7 +34,7 @@ export default function EventForm({ initial, communityId, eventId, saving, error
   const [videoProcessing, setVideoProcessing] = useState(false)
   const [videoError, setVideoError] = useState<string | null>(null)
   const [locating, setLocating] = useState(false)
-  const [errors, setErrors] = useState<{ start?: string; end?: string; location?: string; category?: string }>({})
+  const [errors, setErrors] = useState<{ start?: string; end?: string; location?: string; category?: string; description?: string }>({})
   const [descFields, setDescFields] = useState<DescriptionFields>(() =>
     initial?.description ? parseDescription(initial.description) : emptyDescriptionFields
   )
@@ -205,6 +205,11 @@ export default function EventForm({ initial, communityId, eventId, saving, error
     }
     if (!form.latitude || !form.longitude) {
       errs.location = "Drop a pin on the map for the event location"
+    }
+    // TIX-3: a published event needs a description and a venue; a draft may wait.
+    if (form.status === "published") {
+      if (!composeDescription(descFields).trim()) errs.description = "Add a description before publishing"
+      if (!errs.location && !form.location.trim()) errs.location = "Venue address is required"
     }
     if (!form.start_date) {
       errs.start = "Start date is required"
@@ -453,6 +458,7 @@ export default function EventForm({ initial, communityId, eventId, saving, error
                 className="chigzo-input resize-none"
               />
             </div>
+            {errors.description && <p role="alert" className="mt-1 text-xs text-red-500">{errors.description}</p>}
           </div>
 
           {/* Start / End Date */}

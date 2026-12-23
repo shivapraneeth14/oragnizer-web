@@ -1,106 +1,13 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
-import { razorpayGet } from "../_shared/razorpay.ts"
+import { checkOpenOrders } from "../_shared/checkout-settlement.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-
-// Adopt a captured Razorpay order into a confirmed booking. Guarded by
-// confirm_payment (terminal-state + event/capacity checks).
-import { attemptRefund, refundRetryPlan } from "../_shared/refunds.ts"
-
-async function processRefundLocally(paymentId: string, amount: number, reason: string) {
-  const { data: payment } = await supabase
-    .from("payments")
-    .select("id, razorpay_payment_id, refund_attempt_count, registration_id, amount, platform_fee, organizer_share, refund_amount_due, refund_reason")
-    .eq("id", paymentId)
-    .single()
-  if (!payment) return
-  const { amount: retryAmount, reason: retryReason } = refundRetryPlan({ ...payment, amount, refund_amount_due: payment.refund_amount_due ?? amount, refund_reason: payment.refund_reason ?? reason })
-  await attemptRefund(supabase, payment, retryAmount, retryReason)
-}
-
-async function confirmCapturedOrder(paymentId: string, orderId: string): Promise<string> {
-  const order = await razorpayGet(`orders/${orderId}`)
-  if (order.status !== "paid" || (order.amount_paid || 0) <= 0) return "awaiting"
-
-  const payBody = await razorpayGet(`orders/${orderId}/payments`)
-  const captured = payBody?.items?.find((p: any) => p.status === "captured")
-  if (!captured) return "awaiting"
-
-  // If payment was already refunded at provider, do not confirm
-  if (captured.amount_refunded && captured.amount_refunded > 0) {
-    return "refund_pending"
-  }
-
-  // Load payment row for amount/currency security assertion (PAY-SEC-004)
-  const { data: paymentRow } = await supabase
-    .from("payments")
-    .select("amount, currency")
-    .eq("id", paymentId)
-    .single()
-
-  if (paymentRow) {
-    if (captured.amount !== paymentRow.amount || (captured.currency && captured.currency !== (paymentRow.currency || "INR"))) {
-      await supabase.from("admin_alerts").insert({
-        severity: "critical",
-        alert_key: `direct_verify_mismatch_${paymentId}`,
-        message: `Direct verification mismatch for payment ${paymentId}: expected ₹${paymentRow.amount/100} ${paymentRow.currency}, got ₹${captured.amount/100} ${captured.currency}`
-      })
-      await supabase.from("payments").update({
-        status: "failed",
-        failure_reason: "capture_amount_mismatch",
-        refund_reason: "capture_amount_mismatch",
-        refund_amount_due: captured.amount,
-      }).eq("id", paymentId)
-      try {
-        await processRefundLocally(paymentId, captured.amount, "capture_amount_mismatch")
-      } catch (err) {
-        console.error("capture mismatch refund failed:", err)
-      }
-      return "refund_pending"
-    }
-  }
-
-  const { data: confirmResult, error: confirmErr } = await supabase
-    .rpc("confirm_payment_order", {
-      p_payment_id: paymentId,
-      p_razorpay_order_id: orderId,
-      p_expected_amount: captured.amount,
-      p_expected_currency: captured.currency || "INR",
-      p_razorpay_payment_id: captured.id,
-    })
-  if (confirmErr) throw confirmErr
-  if (confirmResult?.error) return "needs_repair"
-  if (confirmResult?.action === "refund_required") {
-    const reason = confirmResult?.reason || "capacity_full"
-    try {
-      // Ensure the full refund (including fee/GST) actually starts even if the
-      // webhook is delayed. The refund claim persists the locked amount.
-      const { data: paymentRow } = await supabase
-        .from("payments")
-        .select("amount, refund_amount_due")
-        .eq("id", paymentId)
-        .single()
-      await processRefundLocally(
-        paymentId,
-        Number(paymentRow?.refund_amount_due ?? paymentRow?.amount ?? captured.amount ?? order.amount_paid),
-        reason,
-      )
-    } catch (err) {
-      console.error(`verify-payment refund failed for ${paymentId}:`, err)
-    }
-    return "refund_pending"
-  }
-  if (confirmResult?.action === "skipped") {
-    return "confirmed"
-  }
-  return "confirmed"
-}
 
 Deno.serve(async (req) => {
   const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
@@ -134,7 +41,7 @@ Deno.serve(async (req) => {
 
     const { data: payment } = await supabase
       .from("payments")
-      .select("id, status, refund_status, razorpay_order_id, razorpay_payment_id, created_at")
+      .select("id, status, refund_status, refund_reason, refund_amount_due, razorpay_payment_id")
       .eq("registration_id", registration.id)
       .is("deleted_at", null)
       .maybeSingle()
@@ -189,22 +96,40 @@ Deno.serve(async (req) => {
       }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
     }
 
-    // In-flight order: ask Razorpay whether the money actually landed (this is
-    // the client-side cache for the webhook that may not have delivered).
-    if (payment.status === "pending" && payment.razorpay_order_id) {
-      const orderAge = Date.now() - new Date(payment.created_at).getTime()
-      if (orderAge < 24 * 60 * 60 * 1000) {
-        try {
-          const state = await confirmCapturedOrder(payment.id, payment.razorpay_order_id)
-          return new Response(JSON.stringify({ state, registration_id: registration.id, payment_status: state === "confirmed" ? "success" : payment.status }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
-        } catch (err) {
-          console.error(`verify-payment Razorpay check failed for ${payment.id}:`, err)
-          // Surface a distinct state instead of silently reporting "awaiting":
-          // the client should know the check itself failed (provider down/network)
-          // so it can retry with a clear message rather than looking "stuck".
-          return new Response(JSON.stringify({ state: "provider_error", registration_id: registration.id, payment_status: payment.status }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
-        }
-      }
+    // Ask Razorpay about every order that could still collect money, including
+    // expired and replaced ones: the webhook may not have been delivered.
+    const reply = (extra: Record<string, unknown>) =>
+      new Response(JSON.stringify({ registration_id: registration.id, payment_status: payment.status, ...extra }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    const refunding = { state: "refunded", refund_status: payment.refund_status ?? null, rebookable: false }
+
+    if (payment.status === "failed" && (payment.refund_reason || Number(payment.refund_amount_due ?? 0) > 0)
+        && payment.refund_status !== "processed") {
+      return reply(refunding)
+    }
+
+    let outcome
+    try {
+      outcome = await checkOpenOrders(supabase, payment.id)
+    } catch (err) {
+      console.error(`verify-payment Razorpay check failed for ${payment.id}:`, err)
+      return reply({ state: "provider_error" })
+    }
+    switch (outcome?.state) {
+      case "confirmed":
+      case "already_confirmed":
+        return reply({ state: "confirmed", payment_status: "success" })
+      case "refund":
+        return reply(refunding)
+      case "unreachable":
+        return reply({ state: "provider_error" })
+      case "manual":
+        return reply({ state: "needs_repair" })
+    }
+
+    const { data: latest } = await supabase.from("payments").select("status").eq("id", payment.id).maybeSingle()
+    if (latest?.status === "failed") {
+      // Closed without payment: the customer may start again.
+      return reply({ state: "none", reason: "checkout_expired", payment_status: "failed", rebookable: true })
     }
 
     return new Response(JSON.stringify({ state: "awaiting", registration_id: registration.id, payment_status: payment.status }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })

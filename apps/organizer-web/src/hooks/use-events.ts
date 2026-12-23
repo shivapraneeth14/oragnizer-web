@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import { supabase } from "../supabase"
-import { canEditEvent, canCancelEvent, isEventClosed } from "../lib/event-lifecycle"
+import { canEditEvent, isEventClosed } from "../lib/event-lifecycle"
 import { buildEventQueryFilters, type EventFilters } from "../lib/event-filters"
 import type { Event } from "shared"
 
@@ -50,14 +50,25 @@ export function parseDescription(description: string): DescriptionFields {
     'additional info': 'notes',
   }
   const sections = description.split(/\n(?=## )/)
+  const unknown: string[] = []
   for (const section of sections) {
     const match = section.match(/^## (.+?)\n([\s\S]*)$/)
     if (match) {
       const title = match[1].toLowerCase().trim()
       const content = match[2].trim()
       const key = sectionMap[title]
-      if (key) fields[key] = content
+      if (key) fields[key] = fields[key] ? `${fields[key]}\n\n${content}` : content
+      else unknown.push(`${match[1].trim()}\n${content}`)
+    } else if (section.trim()) {
+      unknown.push(section.replace(/^## /, "").trim())
     }
+  }
+  // Text written elsewhere has no headings we know. Saving replaces the whole
+  // description, so anything not shown here would be deleted.
+  if (unknown.length) {
+    const rest = unknown.join("\n\n")
+    if (!fields.about) fields.about = rest
+    else fields.notes = [fields.notes, rest].filter(Boolean).join("\n\n")
   }
   return fields
 }
@@ -118,7 +129,7 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
     ? `${filters.preset}|${filters.search}|${filters.from}|${filters.to}`
     : ""
 
-  const fetch = useCallback(async (append = false) => {
+  const fetch = useCallback(async (append = false, keepLoaded = false) => {
     if (!communityId) {
       setEvents([])
       setTotal(0)
@@ -127,9 +138,12 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
       setLoadingMore(false)
       return
     }
-    if (append) { setLoadingMore(true) } else { setLoading(true); pageRef.current = 0 }
+    // A live change reloads every page already on screen, so nobody is thrown
+    // back to the first page while reading.
+    const pages = keepLoaded ? Math.max(1, pageRef.current) : 1
+    if (append) { setLoadingMore(true) } else { if (!keepLoaded) setLoading(true); pageRef.current = 0 }
     const from = pageRef.current * PAGE_SIZE
-    const to = from + PAGE_SIZE - 1
+    const to = from + pages * PAGE_SIZE - 1
     const queryFilters = buildEventQueryFilters(filtersRef.current)
 
     let query = supabase
@@ -150,9 +164,9 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
       const items = data as Event[]
       setEvents(append ? (prev) => [...prev, ...items] : items)
       const loaded = from + items.length
-      setHasMore(count != null ? loaded < count : items.length >= PAGE_SIZE)
+      setHasMore(count != null ? loaded < count : items.length >= pages * PAGE_SIZE)
       setTotal(count ?? loaded)
-      pageRef.current += 1
+      pageRef.current += pages
     }
     setLoading(false)
     setLoadingMore(false)
@@ -167,7 +181,7 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
     if (!communityId) return
     const channel = supabase
       .channel(`events-live-${communityId}-${crypto.randomUUID().slice(0, 8)}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "events", filter: `community_id=eq.${communityId}` }, () => { fetch() })
+      .on("postgres_changes", { event: "*", schema: "public", table: "events", filter: `community_id=eq.${communityId}` }, () => { fetch(false, true) })
       .subscribe()
     return () => { supabase.removeChannel(channel) }
   }, [communityId, fetch])
@@ -251,7 +265,7 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
     const parsedPrice = parseFloat(data.price || "0")
     if (!Number.isFinite(parsedPrice) || parsedPrice < 0) return "Price cannot be negative"
 
-    const { error } = await supabase.from("events").update({
+    const { data: saved, error } = await supabase.from("events").update({
       title: data.title.trim(),
       description: data.description.trim() || null,
       image_url: data.image_url || null,
@@ -267,40 +281,12 @@ export function useEvents(communityId: string | undefined, filters?: EventFilter
       status: data.status,
       discussion_enabled: data.discussion_enabled,
       discussion_restricted: data.discussion_restricted,
-    }).eq("id", id)
+    }).eq("id", id).select("id")
     if (error) return error.message
+    if (!saved?.length) return "Your changes were not saved. You may no longer have access to this event."
     await fetch()
     return null
   }, [fetch])
 
-  const cancelEvent = useCallback(async (id: string): Promise<string | null> => {
-    // Prevent cancelling closed events
-    const { data: currentEvent } = await supabase
-      .from("events")
-      .select("status, start_date, end_date")
-      .eq("id", id)
-      .maybeSingle()
-    if (currentEvent && !canCancelEvent(currentEvent)) {
-      return isEventClosed(currentEvent)
-        ? "Cannot cancel an event that has already ended (closed)"
-        : "Cannot cancel this event"
-    }
-
-    const { data, error } = await supabase.functions.invoke("cancel-event", {
-      body: { event_id: id },
-    })
-    if (error) {
-      let msg = error.message
-      try {
-        const body = await (error as { context?: Response }).context?.clone().json()
-        if (body?.error) msg = body.error
-      } catch {}
-      return msg
-    }
-    if (data?.error) return data.error
-    await fetch()
-    return null
-  }, [fetch])
-
-  return { events, total, loading, loadingMore, hasMore, error, createEvent, updateEvent, cancelEvent, refresh: fetch, fetchNextPage }
+  return { events, total, loading, loadingMore, hasMore, error, createEvent, updateEvent, refresh: fetch, fetchNextPage }
 }

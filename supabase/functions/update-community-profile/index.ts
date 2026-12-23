@@ -1,6 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { logError } from "../_shared/logger.ts"
 import { isCommunityInClosureGrace, COMMUNITY_CLOSING_MESSAGE } from "../_shared/deletion.ts"
 import { userHasCommunityPermission, logOrganizerActivity } from "../_shared/authz.ts"
@@ -96,14 +96,11 @@ Deno.serve(async (req) => {
         })
       }
       if (name.trim() !== community.name) {
-        const { data: existing } = await supabase
-          .from("communities")
-          .select("id")
-          .eq("name", name.trim())
-          .is("deleted_at", null)
-          .neq("id", community.id)
-          .maybeSingle()
-        if (existing) {
+        const { data: free, error: nameError } = await supabase.rpc("community_name_available", {
+          p_name: name, p_user_id: user.id, p_community_id: community.id,
+        })
+        if (nameError) throw nameError
+        if (!free) {
           return new Response(JSON.stringify({ error: "This community name is already taken." }), {
             status: 409, headers: { "Content-Type": "application/json", ...corsHeaders },
           })

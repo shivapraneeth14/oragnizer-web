@@ -1,6 +1,7 @@
+import { adminMfaRequiredResponse, adminMfaSatisfied } from "../_shared/admin-mfa.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { sendChigzoEmail } from "../_shared/send-email.ts"
 import { logError } from "../_shared/logger.ts"
 
@@ -52,12 +53,35 @@ Deno.serve(async (req) => {
     if (!callerProfile?.is_admin) {
       return jsonResponse({ error: "Forbidden: Platform administrator privileges required" }, 403)
     }
+    if (!(await adminMfaSatisfied(supabase, req))) return adminMfaRequiredResponse(req)
 
     const body = await req.json().catch(() => ({}))
-    const payoutId = body?.payout_id
+    let payoutId = body?.payout_id
+    const transferId = body?.transfer_id
 
-    if (!payoutId) {
-      return jsonResponse({ error: "Missing required parameter: payout_id" }, 400)
+    if (!payoutId && !transferId) {
+      return jsonResponse({ error: "Missing required parameter: payout_id or transfer_id" }, 400)
+    }
+
+    // Option B: when a transfer_id is given (combined multi-event or reissue),
+    // resolve a representative allocation for community/beneficiary context, but
+    // report the whole-transfer total, UTR and per-event breakdown in the email.
+    let transferTotalPaise: number | null = null
+    let transferUtr: string | null = null
+    let transferAllocations: Array<{ amount: number; events?: { title?: string | null } | null }> = []
+    if (!payoutId && transferId) {
+      const { data: tr, error: trErr } = await supabase
+        .from("payout_transfers")
+        .select("id, total_amount, utr, payout_items(id, amount, event_id, events(title))")
+        .eq("id", transferId)
+        .maybeSingle()
+      if (trErr || !tr || !tr.payout_items?.length) {
+        return jsonResponse({ error: "Payout transfer not found" }, 404)
+      }
+      payoutId = tr.payout_items[0].id
+      transferTotalPaise = tr.total_amount
+      transferUtr = tr.utr
+      transferAllocations = tr.payout_items as any[]
     }
 
     // Fetch payout details
@@ -92,15 +116,24 @@ Deno.serve(async (req) => {
       ownerProfile.username ||
       "Organizer"
 
-    const amountRupees = (payout.amount / 100).toLocaleString("en-IN", {
+    const effectiveAmountPaise = transferTotalPaise ?? payout.amount
+    const amountRupees = (effectiveAmountPaise / 100).toLocaleString("en-IN", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     })
 
+    const fmtPaise = (p: number) =>
+      (p / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     const eventTitle = payout.events?.title
-    const scopeDescription = eventTitle
-      ? `Event Settlement: "${eventTitle}"`
-      : "Entire Community Wallet Settlement"
+    const scopeDescription =
+      transferAllocations.length > 1
+        ? `Combined settlement across ${transferAllocations.length} events:\n` +
+          transferAllocations
+            .map((a) => `    • ${a.events?.title || "Entire wallet"}: ₹${fmtPaise(a.amount)}`)
+            .join("\n")
+        : eventTitle
+        ? `Event Settlement: "${eventTitle}"`
+        : "Entire Community Wallet Settlement"
 
     // Optional, additive: lets the admin app tailor the email to the action taken.
     // Unknown / missing context keeps the original "initiated" wording.
@@ -110,7 +143,7 @@ Deno.serve(async (req) => {
 - Amount: ₹${amountRupees}
 - Scope: ${scopeDescription}
 - Transfer Method: ${payout.payment_method || "Bank Transfer"}
-- Reference / UTR: ${payout.utr || "N/A"}
+- Reference / UTR: ${transferUtr || payout.utr || "N/A"}
 ${payout.admin_notes ? `- Admin Note: ${payout.admin_notes}\n` : ""}`
 
     let subject = `[Action Required] Payout Initiated: ₹${amountRupees} for ${community.name}`

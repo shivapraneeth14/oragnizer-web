@@ -149,6 +149,33 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
     expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
   })
 
+  it("blocks payout for an event that has not officially ended (WAL-7) and sends no RPC", async () => {
+    const notEndedSummaries: EventSettlementMeta[] = [
+      { id: "event-1", title: "React Meetup", gross: 60000, platformFee: 3600, refunds: 0, settled: 0, pending: 0, remainingBalance: 56400, eventEnded: false },
+    ]
+    const { container } = render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={[{ id: "event-1", title: "React Meetup" }]}
+        eventSummaries={notEndedSummaries}
+        beneficiary={stableBeneficiary}
+      />
+    )
+
+    expect(
+      await screen.findByText(/Payout unlocks after React Meetup officially ends/i)
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
+
+    const form = container.querySelector("form")!
+    form.noValidate = true
+    fireEvent.submit(form)
+    expect(mockOnSuccess).not.toHaveBeenCalled()
+  })
+
   it("warns administrator when payout amount exceeds available wallet balance", async () => {
     render(
       <ManualPayoutModal

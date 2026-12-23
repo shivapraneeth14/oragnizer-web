@@ -31,6 +31,8 @@ function statusBadge(status: string) {
   return <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ring-1 ${cls}`}>{status}</span>
 }
 
+type SavedScope = NonNullable<CouponRow["scopes"]>[number]
+
 interface FormState {
   id: string | null
   code: string
@@ -48,6 +50,9 @@ interface FormState {
   communityIds: string[]
   eventIds: string[]
   locked: boolean
+  // Event scopes that are no longer in the picker (ended or deleted). They are
+  // shown and sent back unchanged, never dropped.
+  keptScopes: SavedScope[]
   funding: "platform" | "organizer"
 }
 
@@ -56,7 +61,7 @@ function blankForm(): FormState {
     id: null, code: "", description: "", discount_type: "percentage", discount_value: "10",
     valid_from: toLocalInput(new Date().toISOString()), valid_until: "",
     max_uses: "", max_uses_per_user: "", max_discount_amount: "", min_ticket_amount: "",
-    status: "active", global: false, communityIds: [], eventIds: [], locked: false, funding: "platform",
+    status: "active", global: false, communityIds: [], eventIds: [], locked: false, keptScopes: [], funding: "platform",
   }
 }
 
@@ -120,8 +125,10 @@ export default function CouponsPage() {
       min_ticket_amount: coupon.min_ticket_amount ? String(Number(coupon.min_ticket_amount) / 100) : "",
       status: coupon.status,
       global: scopes.some((s) => s.scope_type === "global"),
-      communityIds: scopes.filter((s) => s.scope_type === "community").map((s) => String(s.community_id)),
-      eventIds: scopes.filter((s) => s.scope_type === "event").map((s) => String(s.event_id)),
+      communityIds: scopes.filter((s) => s.scope_type === "community" && communityName.has(String(s.community_id))).map((s) => String(s.community_id)),
+      eventIds: scopes.filter((s) => s.scope_type === "event" && eventName.has(String(s.event_id))).map((s) => String(s.event_id)),
+      keptScopes: scopes.filter((s) => (s.scope_type === "event" && !eventName.has(String(s.event_id)))
+        || (s.scope_type === "community" && !communityName.has(String(s.community_id)))),
       locked: coupon.first_reserved_at != null,
       funding: coupon.funding_source,
     })
@@ -145,7 +152,7 @@ export default function CouponsPage() {
     return acc
   }, { total: 0, active: 0, paused: 0, used: 0, platform: 0, netPromo: 0 })
 
-  const selectedScopeCount = form.global ? 1 : form.communityIds.length + form.eventIds.length
+  const selectedScopeCount = form.global ? 1 : form.communityIds.length + form.eventIds.length + form.keptScopes.length
 
   // Illustrative preview only; checkout always uses the server quote endpoint.
   const preview = useMemo(() => {
@@ -155,9 +162,9 @@ export default function CouponsPage() {
     const base = firstEvent?.price ?? 50000
     const fee = platformFeeForTicket(base, 6, 0)
     const value = Number(form.discount_value || 0)
-    let raw = form.discount_type === "percentage" ? Math.floor(base * Math.min(Math.max(value, 0), 99) / 100) : Math.round(value * 100)
+    let raw = form.discount_type === "percentage" ? Math.floor(base * Math.min(Math.max(value, 0), 100) / 100) : Math.round(value * 100)
     if (form.max_discount_amount) raw = Math.min(raw, Math.round(Number(form.max_discount_amount) * 100))
-    const maxSafe = Math.min(base - 1, base + fee.total - 100)
+    const maxSafe = Math.min(base, base + fee.total - 100)
     const discount = Math.max(0, Math.min(raw, maxSafe))
     const customerTicket = base - discount
     const funding = form.id ? form.funding : "platform"
@@ -191,7 +198,7 @@ export default function CouponsPage() {
     if (!/^[A-Za-z0-9_-]{3,32}$/.test(form.code.trim())) return setFormError("Code must be 3–32 characters using letters, numbers, hyphen or underscore.")
     const value = Number(form.discount_value)
     if (!Number.isFinite(value) || value <= 0) return setFormError("Discount value must be greater than zero.")
-    if (form.discount_type === "percentage" && value > 99) return setFormError("Percentage discount must be between 1% and 99%.")
+    if (form.discount_type === "percentage" && (value > 100 || !Number.isInteger(value))) return setFormError("Percentage discount must be a whole number between 1% and 100%.")
     if (!form.valid_from) return setFormError("Choose when this coupon starts.")
     if (form.valid_until && new Date(form.valid_until).getTime() <= new Date(form.valid_from).getTime()) return setFormError("Expiry must be later than the start time.")
     if (selectedScopeCount === 0) return setFormError("Select at least one community or event.")
@@ -208,6 +215,7 @@ export default function CouponsPage() {
             const event = events.find((e) => e.id === id)
             return { scope_type: "event" as const, community_id: event?.community_id ?? null, event_id: id }
           }).filter((s) => s.community_id),
+          ...form.keptScopes.map((s) => ({ scope_type: s.scope_type as CouponScope["scope_type"], community_id: s.community_id, event_id: s.event_id })),
         ]
 
     setSaving(true)
@@ -384,9 +392,10 @@ export default function CouponsPage() {
                       <td className="px-4 py-3">{statusBadge(coupon.status)}</td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap justify-end gap-1.5">
-                          <button type="button" onClick={() => openEdit(coupon)} className="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50">Edit</button>
+                          {/* CPN-6: the organizer owns these terms; Chigzo can only switch the coupon off. */}
+                          {coupon.funding_source === "platform" && <button type="button" onClick={() => openEdit(coupon)} className="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50">Edit</button>}
                           {coupon.status === "active" && <button type="button" disabled={busyId === coupon.id} onClick={() => void changeStatus(coupon, "paused")} className="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50">Pause</button>}
-                          {coupon.status === "paused" && <button type="button" disabled={busyId === coupon.id} onClick={() => void changeStatus(coupon, "active")} className="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">Resume</button>}
+                          {coupon.status === "paused" && coupon.funding_source === "platform" && <button type="button" disabled={busyId === coupon.id} onClick={() => void changeStatus(coupon, "active")} className="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">Resume</button>}
                           {coupon.status !== "archived" && <button type="button" disabled={busyId === coupon.id} onClick={() => { if (window.confirm(`Archive ${coupon.code}? Existing locked orders remain valid, but no new checkouts can use it.`)) void changeStatus(coupon, "archived") }} className="rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50">Archive</button>}
                         </div>
                       </td>
@@ -444,7 +453,7 @@ export default function CouponsPage() {
                     <label className="block">
                       <span className="text-xs font-medium text-neutral-600">Type</span>
                       <select value={form.discount_type} onChange={(e) => setForm({ ...form, discount_type: e.target.value as FormState["discount_type"], discount_value: e.target.value === "percentage" ? "10" : "100" })} className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm outline-none focus:border-cluvo-primary focus:ring-2 focus:ring-cluvo-primary/15">
-                        <option value="percentage">Percentage (1–99%)</option>
+                        <option value="percentage">Percentage (1–100%)</option>
                         <option value="flat">Fixed amount (₹)</option>
                       </select>
                     </label>
@@ -523,6 +532,16 @@ export default function CouponsPage() {
                           })}
                         </div>
                       )}
+                    </div>
+                  )}
+                  {form.keptScopes.length > 0 && (
+                    <div className="mt-3 rounded-lg bg-neutral-50 p-2 text-xs text-neutral-600">
+                      <p className="font-medium text-neutral-700">Also covers (cannot be changed here)</p>
+                      <ul className="mt-1 list-disc pl-4">
+                        {form.keptScopes.map((s) => (
+                          <li key={s.event_id ?? s.community_id}>{s.event_title ?? s.community_name ?? "Removed event"}{s.event_deleted ? " (deleted)" : s.event_id ? " (ended or closed)" : ""}</li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                 </fieldset>

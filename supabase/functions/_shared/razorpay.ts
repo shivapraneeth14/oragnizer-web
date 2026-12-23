@@ -1,5 +1,12 @@
 import { requiredEnv } from "./env.ts"
 
+/** Live keys only in production, test keys only outside it. A mix-up stops every provider call. */
+export function assertPaymentMode(appEnv: string, keyId: string): void {
+  const expected = appEnv === "production" ? "rzp_live_" : appEnv === "test" ? "rzp_test_" : null
+  if (!expected) throw new Error(`[env] APP_ENV must be "production" or "test"`)
+  if (!keyId.startsWith(expected)) throw new Error(`[env] The Razorpay key does not match APP_ENV=${appEnv}`)
+}
+
 export interface RazorpayRequestOptions {
   method?: "GET" | "POST"
   body?: Record<string, unknown>
@@ -56,6 +63,7 @@ export class RazorpayUncertainOutcomeError extends Error {
 
 function getRazorpayAuthHeader(): string {
   const keyId = requiredEnv("RAZORPAY_KEY_ID")
+  assertPaymentMode(requiredEnv("APP_ENV"), keyId)
   const keySecret = requiredEnv("RAZORPAY_KEY_SECRET")
   return "Basic " + btoa(`${keyId}:${keySecret}`)
 }

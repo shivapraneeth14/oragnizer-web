@@ -80,7 +80,7 @@ describe("AccessPage", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     window.history.replaceState({}, "", "/")
-    mockList.mockResolvedValue({ owner_id: "owner-1", grants, legacy_team: [] })
+    mockList.mockResolvedValue({ owner_id: "owner-1", grants })
     mockRevoke.mockResolvedValue(undefined)
     mockActivity.mockResolvedValue({
       items: [
@@ -142,7 +142,7 @@ describe("AccessPage", () => {
     mockList.mockRejectedValueOnce(new MockAccessApiError("Could not load access list. Try again.", 500))
     render(<AccessPage communityId="c1" />)
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load access list")
-    mockList.mockResolvedValue({ owner_id: "owner-1", grants, legacy_team: [] })
+    mockList.mockResolvedValue({ owner_id: "owner-1", grants })
     await user.click(screen.getByRole("button", { name: "Try again" }))
     expect((await screen.findAllByText("priya@example.com")).length).toBeGreaterThan(0)
   })

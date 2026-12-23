@@ -28,6 +28,7 @@ export async function refundExtraCapture(
     p_payment_order_id: input.paymentOrderId,
     p_reason: input.reason,
     p_amount: input.amount,
+    p_razorpay_payment_id: input.razorpayPaymentId,
   })
   if (claimErr) throw claimErr
   if (claim?.error) return { ok: false, error: String(claim.error) }
@@ -129,8 +130,10 @@ export async function refundExtraCapture(
       await supabase.from("notifications").insert({
         user_id: registration.user_id,
         type: "refund_initiated",
-        title: "Duplicate payment refund started",
-        body: "An additional payment was received for an already-confirmed booking. A full refund has been started automatically.",
+        title: "Refund started",
+        body: input.reason === "duplicate_capture"
+          ? "We received an extra payment for your booking. A full refund of the extra payment has been started automatically."
+          : "We received a payment that did not match your booking amount. A full refund has been started automatically.",
         payload: { payment_id: input.paymentId, refund_id: refund.id, amount: refundAmount },
       })
     }

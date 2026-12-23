@@ -1,27 +1,13 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
-import { razorpayGet } from "../_shared/razorpay.ts"
+import { checkOpenOrders } from "../_shared/checkout-settlement.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-
-// "Path C": before treating a pending booking as abandoned, ask RAZORPAY
-// (the source of truth) whether the money actually landed. A payment that was
-// captured but never confirmed must be CONFIRMED, never cancelled.
-async function checkOrderStatus(orderId: string): Promise<"paid" | "open" | "failed" | "unknown"> {
-  try {
-    const order = await razorpayGet(`orders/${orderId}`)
-    if (order.status === "paid" && (order.amount_paid || 0) > 0) return "paid"
-    if (order.status === "attempted") return "open"
-    return order.status === "created" ? "open" : "failed"
-  } catch (_) {
-    return "unknown"
-  }
-}
 
 Deno.serve(async (req) => {
   const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
@@ -92,90 +78,34 @@ Deno.serve(async (req) => {
       }
 
       // Path C: the customer may have paid even though the app lost the
-      // success callback. Razorpay is the source of truth - if the order is
-      // paid with a captured payment, CONFIRM instead of cancelling.
-      if (payment.razorpay_order_id) {
-        const orderState = await checkOrderStatus(payment.razorpay_order_id)
-
-        // Razorpay unreachable: never guess. Leave the booking pending so the
-        // reconcile job (which also asks Razorpay) can resolve it. Failing here
-        // would strand a possibly-captured payment.
-        if (orderState === "unknown") {
-          return new Response(JSON.stringify({ success: true, cleaned: false, reason: "provider_unreachable" }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
-        }
-
-        if (orderState === "paid") {
-          const payBody = await razorpayGet(`orders/${payment.razorpay_order_id}/payments`).catch(() => null)
-          const captured = payBody?.items?.find((p: any) => p.status === "captured")
-          if (captured) {
-            const { error: updateErr } = await supabase.from("payments").update({
-              razorpay_payment_id: captured.id,
-            }).eq("id", payment.id)
-            if (updateErr) throw updateErr
-
-            const { data: confirmResult, error: confirmErr } = await supabase
-              .rpc("confirm_payment_order", {
-                p_payment_id: payment.id,
-                p_razorpay_order_id: payment.razorpay_order_id,
-                p_expected_amount: captured.amount,
-                p_expected_currency: captured.currency || "INR",
-                p_razorpay_payment_id: captured.id,
-              })
-
-            if (!confirmErr && confirmResult?.action === "confirmed") {
-              await supabase.from("payment_audit_log").insert({
-                action: "booking_reconciled",
-                details: {
-                  event_id,
-                  registration_id: registration.id,
-                  payment_id: payment.id,
-                  note: "Order was already paid - confirmed instead of cancelled (Path C)",
-                },
-              })
-              return new Response(JSON.stringify({ success: true, cleaned: false, reconciled: true }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
-            }
-            if (!confirmErr && confirmResult?.action === "refund_required") {
-              // Capacity full or event cancelled - never cancel a PAID
-              // booking silently; the webhook auto-refund path covers it.
-              return new Response(JSON.stringify({ success: true, cleaned: false, reconciled: "refund_required" }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
-            }
-          }
-
-          // The order is PAID at Razorpay but we could not finalise it right
-          // now (no captured payment visible, or the RPC did not confirm).
-          // Never cancel a paid booking — leave it for the reconcile job.
-          return new Response(JSON.stringify({ success: true, cleaned: false, reason: "paid_not_confirmed" }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
-        }
-
-        // orderState === "open" | "failed": genuinely unpaid — safe to clean up.
+      // success callback. Razorpay decides; a paid booking is never cancelled.
+      const outcome = await checkOpenOrders(supabase, payment.id)
+      const answer = (extra: Record<string, unknown>) =>
+        new Response(JSON.stringify({ success: true, cleaned: false, ...extra }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
+      if (outcome?.state === "confirmed" || outcome?.state === "already_confirmed") {
+        await supabase.from("payment_audit_log").insert({
+          action: "booking_reconciled",
+          payment_id: payment.id,
+          details: { event_id, registration_id: registration.id, note: "Order was already paid - confirmed instead of cancelled (Path C)" },
+        })
+        return answer({ reconciled: true })
       }
-
-      const { error: payErr } = await supabase
-        .from("payments")
-        .update({ status: "failed", updated_at: new Date().toISOString() })
-        .eq("id", payment.id)
-      if (payErr) {
-        console.error("Failed to mark payment failed:", payErr)
-        return new Response(JSON.stringify({ error: "Failed to clean up booking. Try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
-      }
-
-      // Release any expired order-linked coupon reservation and capacity hold
-      // through the single central expiry transaction.
-      await supabase.rpc("expire_checkout_reservations", { p_limit: 100 })
+      if (outcome?.state === "refund") return answer({ reconciled: "refund_required" })
+      if (outcome?.state === "inflight") return answer({ reason: "payment_in_progress", expires_at: outcome.until })
+      if (outcome?.state === "unreachable") return answer({ reason: "provider_unreachable" })
+      if (outcome?.state === "manual") return answer({ reason: "paid_not_confirmed" })
     }
 
-    const { error: regErr } = await supabase
-      .from("registrations")
-      .update({ status: "cancelled", hold_expires_at: null, deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-      .eq("id", registration.id)
-    if (regErr) {
-      console.error("Failed to cancel registration:", regErr)
+    // One locked transaction closes the seat, coupon, order and payment. It does
+    // nothing if a newer checkout or a confirmation got there first.
+    const { data: closed, error: closeErr } = await supabase.rpc("abandon_unstarted_checkout", { p_registration_id: registration.id })
+    if (closeErr) {
+      console.error("Failed to close checkout:", closeErr)
       return new Response(JSON.stringify({ error: "Failed to clean up booking. Try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
     }
-
-    try {
-      await supabase.rpc("release_ticket_capacity", { p_registration_id: registration.id })
-    } catch { /* best-effort */ }
+    if (!closed?.released) {
+      return new Response(JSON.stringify({ success: true, cleaned: false, reason: "nothing_to_clean" }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    }
 
     await supabase.from("payment_audit_log").insert({
       action: "booking_cleaned_up",

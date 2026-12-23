@@ -1,6 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { CONSENT_VERSION, isValidConsentSource } from "../_shared/consent.ts"
 import { logError } from "../_shared/logger.ts"
 
@@ -42,14 +42,19 @@ Deno.serve(async (req) => {
   // Clients show the gate when consent is false OR upToDate is false, so a
   // policy version bump re-prompts every existing user exactly once.
   if (req.method === "GET") {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("consent_log")
       .select("consent_version")
       .eq("user_id", user.id)
       .order("accepted_at", { ascending: false })
       .limit(1)
       .maybeSingle()
+    if (error) {
+      logError("record-consent read", error)
+      return json({ error: "Could not check consent." }, 500)
+    }
     return json({
+      version: CONSENT_VERSION,
       consent: !!data,
       upToDate: data?.consent_version === CONSENT_VERSION,
     })
@@ -69,6 +74,12 @@ Deno.serve(async (req) => {
     // NOTE: only "source" is read from the client. accepted_at comes from the
     // column default (now()); consent_version is the server constant.
     const source = isValidConsentSource(body.source) ? body.source : "mobile"
+
+    // The version the person was shown must be the one being recorded. A page left
+    // open across a policy change has to show the new text first.
+    if (body.consent_version !== undefined && body.consent_version !== CONSENT_VERSION) {
+      return json({ error: "Our policies have changed. Please review the current version.", version: CONSENT_VERSION }, 409)
+    }
 
     const { data: currentVersionRow } = await supabase
       .from("consent_log")

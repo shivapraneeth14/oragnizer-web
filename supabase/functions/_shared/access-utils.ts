@@ -1,6 +1,7 @@
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2"
+import type { SupabaseClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { getCorsHeaders } from "./cors.ts"
 import { requiredEnv } from "./env.ts"
+import { adminMfaSatisfied } from "./admin-mfa.ts"
 import { isCommunityOwner } from "./authz.ts"
 
 export function json(req: Request, body: unknown, status = 200): Response {
@@ -37,9 +38,10 @@ export async function canManageAccess(
   supabase: SupabaseClient,
   userId: string,
   communityId: string,
+  req: Request,
 ): Promise<boolean> {
   if (await isCommunityOwner(supabase, userId, communityId)) return true
-  return isPlatformAdmin(supabase, userId)
+  return (await isPlatformAdmin(supabase, userId)) && (await adminMfaSatisfied(supabase, req))
 }
 
 /**

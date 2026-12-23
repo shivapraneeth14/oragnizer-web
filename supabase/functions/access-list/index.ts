@@ -1,5 +1,5 @@
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { logError } from "../_shared/logger.ts"
@@ -31,7 +31,7 @@ Deno.serve(async (req) => {
     const communityId = typeof body?.community_id === "string" ? body.community_id : ""
     if (!communityId) return json(req, { error: "community_id is required." }, 400)
 
-    if (!(await canManageAccess(supabase, user.id, communityId))) {
+    if (!(await canManageAccess(supabase, user.id, communityId, req))) {
       return json(req, { error: "Only the community owner can view access." }, 403)
     }
 
@@ -81,23 +81,6 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Legacy team rows (pre-existing ORGANIZER/MODERATOR members) are shown so
-    // the owner can see everyone with management access.
-    const { data: legacyRaw } = await supabase
-      .from("community_members")
-      .select("user_id, role, joined_at")
-      .eq("community_id", communityId)
-      .in("role", ["ORGANIZER", "MODERATOR"])
-    const legacyIds = Array.from(new Set((legacyRaw ?? []).map((m) => m.user_id as string)))
-    const legacyProfiles = new Map<string, { id: string; first_name: string | null; last_name: string | null; username: string | null; avatar_url: string | null }>()
-    if (legacyIds.length > 0) {
-      const { data: profiles } = await supabase
-        .from("profiles")
-        .select("id, first_name, last_name, username, avatar_url")
-        .in("id", legacyIds)
-      for (const p of profiles ?? []) legacyProfiles.set(p.id as string, p as { id: string; first_name: string | null; last_name: string | null; username: string | null; avatar_url: string | null })
-    }
-
     return json(req, {
       owner_id: community.owner_id,
       grants: grants.map((g) => ({
@@ -105,12 +88,6 @@ Deno.serve(async (req) => {
         status: displayStatus(g),
         profile: g.user_id ? profilesById.get(g.user_id) ?? null : null,
         last_active_at: g.user_id ? lastActiveByUser.get(g.user_id) ?? null : null,
-      })),
-      legacy_team: (legacyRaw ?? []).map((m) => ({
-        user_id: m.user_id,
-        role: m.role,
-        joined_at: m.joined_at,
-        profile: legacyProfiles.get(m.user_id as string) ?? null,
       })),
     })
   } catch (err) {

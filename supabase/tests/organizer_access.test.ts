@@ -104,8 +104,9 @@ Deno.test("edge access endpoints gate on ownership and validate input", () => {
 
 Deno.test("edge permissions for existing organizer actions", () => {
   const checkIn = Deno.readTextFileSync(new URL("../functions/check-in/index.ts", import.meta.url))
-  assert(checkIn.includes('userHasEventPermission(supabase, user.id, event.id, "check_in.scan")'))
-  assert(checkIn.includes("p_checked_in_by: user.id"))
+  // scan_ticket checks check_in.scan for this actor itself (rbac_tix_db.test.ts).
+  assert(checkIn.includes('rpc("scan_ticket"'))
+  assert(checkIn.includes("p_actor: user.id"))
 
   const removeMember = Deno.readTextFileSync(new URL("../functions/remove-member/index.ts", import.meta.url))
   assert(removeMember.includes('"members.manage"'))

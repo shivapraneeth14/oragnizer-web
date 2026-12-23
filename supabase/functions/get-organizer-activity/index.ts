@@ -1,5 +1,5 @@
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { logError } from "../_shared/logger.ts"
@@ -15,6 +15,8 @@ const GROUPS: Record<string, string[]> = {
   media: ["media.uploaded", "media.deleted"],
   finance: ["refund.issued", "payout.confirmed", "payout.disputed", "payout.cancelled"],
   settings: ["community.updated"],
+  moderation: ["discussion.message_removed", "discussion.user_restricted", "discussion.user_unrestricted"],
+  coupons: ["coupon.created", "coupon.updated", "coupon.paused", "coupon.resumed", "coupon.archived"],
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -34,7 +36,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null) as Record<string, unknown> | null
     const communityId = typeof body?.community_id === "string" ? body.community_id : ""
     if (!communityId) return json(req, { error: "community_id is required." }, 400)
-    if (!(await canManageAccess(supabase, user.id, communityId))) {
+    if (!(await canManageAccess(supabase, user.id, communityId, req))) {
       return json(req, { error: "Only the community owner can view activity." }, 403)
     }
 

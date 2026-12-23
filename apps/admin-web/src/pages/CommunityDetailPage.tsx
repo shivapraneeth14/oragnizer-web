@@ -1,3 +1,4 @@
+import { fetchAllRows } from "../lib/fetch-all"
 import { useEffect, useState } from "react"
 import { useParams, Link, useNavigate } from "react-router-dom"
 import { supabase } from "../supabase"
@@ -34,32 +35,39 @@ export default function CommunityDetailPage() {
     if (!id) return
     Promise.all([
       supabase.from("communities").select(COMMUNITY_CLIENT_COLUMNS_SELECT).eq("id", id).single(),
-      supabase.from("community_members").select("*").eq("community_id", id).order("joined_at"),
+      fetchAllRows<CommunityMember>((from, to) => supabase.from("community_members").select("*").eq("community_id", id).order("joined_at").order("user_id").range(from, to)),
       fetchAdminProfiles(),
-    ]).then(([cRes, mRes, profiles]) => {
+    ]).then(([cRes, memberRows, profiles]) => {
       const comm = cRes.data as unknown as Community | null
       setCommunity(comm)
       const byId = new Map(profiles.map((p) => [p.id, p]))
       if (comm) {
         setOwner(byId.get(comm.owner_id) ?? null)
-        supabase.from("events").select("*").eq("community_id", id).order("start_date", { ascending: false }).then(({ data: e }) => setEvents((e as Event[]) || []), () => {})
+        supabase.from("events").select("*").eq("community_id", id).order("start_date", { ascending: false }).then(({ data: e, error: eventsError }) => {
+          setEvents((e as Event[]) || [])
+          if (eventsError) setError("This community's events could not be loaded. Refresh to try again.")
+        })
       }
-      setMembers((mRes.data as any[] || []).map((m) => ({ ...m, email: byId.get(m.user_id)?.email })))
+      setMembers(memberRows.map((m) => ({ ...m, email: byId.get(m.user_id)?.email })))
       setLoading(false)
-    }, () => setLoading(false))
+    }, () => { setError("This community could not be loaded. Refresh to try again."); setLoading(false) })
   }, [id])
 
   const handleToggleHidden = async () => {
     if (!id) return
     setTogglingHidden(true)
-    const { error } = await supabase
+    setError("")
+    const { data, error: hideError } = await supabase
       .from("communities")
       .update({ is_hidden: !community?.is_hidden })
       .eq("id", id)
+      .select("id")
     setTogglingHidden(false)
-    if (!error && community) {
-      setCommunity({ ...community, is_hidden: !community.is_hidden })
+    if (hideError || !data?.length) {
+      setError("The community's visibility was not changed. Please try again.")
+      return
     }
+    if (community) setCommunity({ ...community, is_hidden: !community.is_hidden })
   }
 
   const handleDelete = async () => {
@@ -129,7 +137,7 @@ export default function CommunityDetailPage() {
   if (!community) {
     return (
       <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center">
-        <p className="text-sm text-neutral-500">Community not found.</p>
+        <p className="text-sm text-neutral-500">{error || "Community not found."}</p>
         <Link to="/communities" className="mt-2 inline-block text-sm font-medium text-cluvo-primary">Back to Communities</Link>
       </div>
     )

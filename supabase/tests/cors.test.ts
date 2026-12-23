@@ -168,7 +168,7 @@ Deno.test("every edge function called by a web app allows the apikey header", as
     } catch {
       continue // reference in a comment/test fixture, not a real function
     }
-    if (src.includes("getCorsHeaders")) continue
+    if (src.includes("getCorsHeaders") || src.includes("serveUser(")) continue // serveUser applies getCorsHeaders
     const declared = src.match(/"Access-Control-Allow-Headers"\s*:\s*"([^"]*)"/)?.[1] ?? ""
     if (!declared.includes("apikey")) problems.push(`${name} (allow: ${declared || "none"})`)
   }

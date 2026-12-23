@@ -1,5 +1,6 @@
 import { optionalEnv } from "./env.ts"
 
+// Used when ALLOWED_ORIGINS is not set. Local origins are allowed only outside production.
 export const DEFAULT_ALLOWED_ORIGINS = [
   "https://cluvo.app",
   "https://www.cluvo.app",
@@ -9,15 +10,10 @@ export const DEFAULT_ALLOWED_ORIGINS = [
   "https://www.chigzo.com",
   "*.chigzo.com",
   "https://cluvo-org.vercel.app",
-  "http://localhost:3000",
-  "http://localhost:5173",
-  "http://localhost:5174",
-  "http://localhost:5175",
-  "http://localhost:8080",
-  "http://127.0.0.1:3000",
-  "http://127.0.0.1:5173",
-  "http://127.0.0.1:5174",
-  "http://127.0.0.1:5175",
+  ...(optionalEnv("APP_ENV") === "production" ? [] : [3000, 5173, 5174, 5175, 8080].flatMap((port) => [
+    `http://localhost:${port}`,
+    `http://127.0.0.1:${port}`,
+  ])),
 ]
 
 export function isOriginAllowed(origin: string, allowedList: string[]): boolean {
@@ -27,7 +23,7 @@ export function isOriginAllowed(origin: string, allowedList: string[]): boolean 
       const suffix = pattern.slice(2)
       try {
         const parsed = new URL(origin)
-        return parsed.hostname === suffix || parsed.hostname.endsWith("." + suffix)
+        return parsed.protocol === "https:" && (parsed.hostname === suffix || parsed.hostname.endsWith("." + suffix))
       } catch {
         return false
       }

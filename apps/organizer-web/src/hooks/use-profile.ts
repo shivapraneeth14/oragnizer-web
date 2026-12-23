@@ -20,7 +20,7 @@ export function useProfile() {
     Promise.all([
       supabase
         .from("profiles")
-        .select("id, first_name, last_name, username, avatar_url, created_at, updated_at, deleted_at")
+        .select("id, first_name, last_name, username, avatar_url, created_at, updated_at")
         .eq("id", user.id)
         .single(),
       activeCommunityId
@@ -33,7 +33,8 @@ export function useProfile() {
         // email/is_admin are not SELECT-granted to authenticated clients
         // (202610120005); the signed-in user's own email comes from the session.
         setProfile({
-          ...(profResult.data as Omit<Profile, "email" | "is_admin">),
+          ...(profResult.data as Omit<Profile, "email" | "is_admin" | "deleted_at">),
+          deleted_at: null,
           email: user.email ?? "",
           is_admin: false,
         })
@@ -45,8 +46,8 @@ export function useProfile() {
     })
   }, [user, activeCommunityId])
 
-  const updateProfile = useCallback(async (updates: Partial<Profile>) => {
-    if (!user) return
+  const updateProfile = useCallback(async (updates: Partial<Profile>): Promise<boolean> => {
+    if (!user) return false
     setSaving(true)
     setError(null)
     setSuccess(null)
@@ -55,12 +56,13 @@ export function useProfile() {
       .update(updates)
       .eq("id", user.id)
     if (error) {
-      setError(error.message)
+      setError(error.code === "23505" ? "That username is already taken. Try another." : error.code === "23514" ? error.message : "Your profile was not saved. Please try again.")
     } else {
       setProfile((prev) => prev ? { ...prev, ...updates } : null)
       setSuccess("Profile updated")
     }
     setSaving(false)
+    return !error
   }, [user])
 
   const saveCommunityField = useCallback(async (

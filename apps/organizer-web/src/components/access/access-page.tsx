@@ -11,7 +11,6 @@ import {
   type AccessGrantListRow,
   type AccessGrantStatus,
   type EventSummary,
-  type LegacyTeamRow,
   type PermissionId,
 } from "../../lib/access"
 import {
@@ -72,7 +71,6 @@ export default function AccessPage({ communityId }: Props) {
   })
   const [peopleFilter, setPeopleFilter] = useState<PeopleFilter>("all")
   const [grants, setGrants] = useState<AccessGrantListRow[]>([])
-  const [legacyTeam, setLegacyTeam] = useState<LegacyTeamRow[]>([])
   const [events, setEvents] = useState<EventSummary[]>([])
   const [eventsError, setEventsError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -103,7 +101,6 @@ export default function AccessPage({ communityId }: Props) {
     try {
       const res = await listAccessGrants(communityId)
       setGrants(res.grants)
-      setLegacyTeam(res.legacy_team)
     } catch (err) {
       setError(err instanceof AccessApiError ? err.message : "Could not load access list. Try again.")
     } finally {
@@ -162,14 +159,8 @@ export default function AccessPage({ communityId }: Props) {
         email: g.email,
       })
     }
-    for (const m of legacyTeam) {
-      map.set(m.user_id, {
-        id: m.user_id,
-        label: personName(m.profile),
-      })
-    }
     return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label))
-  }, [grants, legacyTeam, user])
+  }, [grants, user])
 
   const handleRevoke = async (grant: AccessGrantListRow) => {
     setRevokingId(grant.id)
@@ -306,23 +297,6 @@ export default function AccessPage({ communityId }: Props) {
                   Owner
                 </span>
               </div>
-
-              {legacyTeam.length > 0 && (
-                <div className="chigzo-card mt-3 overflow-hidden">
-                  <div className="border-b border-neutral-100 px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-neutral-400">
-                    Legacy team members (full access)
-                  </div>
-                  {legacyTeam.map((m) => (
-                    <div key={m.user_id} className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 px-4 py-3 last:border-b-0">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-neutral-800">{personName(m.profile)}</p>
-                        <p className="text-xs text-neutral-500">{m.role} · joined {formatDateTime(m.joined_at)}</p>
-                      </div>
-                      <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-medium text-neutral-600">Legacy {m.role}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
 
               {filteredGrants.length === 0 ? (
                 <div className="chigzo-card mt-4 p-8 text-center">

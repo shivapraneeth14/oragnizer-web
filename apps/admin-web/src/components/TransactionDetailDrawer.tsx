@@ -40,6 +40,28 @@ export interface FinancialTransaction {
   reserved_amount?: number | null
   /** Set when this payout replaced an earlier disputed payout. */
   replaces_payout_id?: string | null
+  /**
+   * Option B: when this payout row represents a combined multi-event bank
+   * transfer, the parent transfer and its event-wise allocation breakdown.
+   * Resolution always operates on the whole transfer.
+   */
+  combined_transfer?: {
+    transfer_id: string
+    is_combined: boolean
+    status: string
+    utr: string | null
+    total_amount: number
+    allocation_count: number
+    returned_amount?: number | null
+    replaces_transfer_id?: string | null
+    allocations: Array<{
+      payout_item_id: string
+      event_id: string | null
+      event_title: string | null
+      amount: number
+      status: string
+    }>
+  } | null
   base_ticket_amount?: number | null
   discount_amount?: number | null
   customer_ticket_amount?: number | null
@@ -538,6 +560,36 @@ export default function TransactionDetailDrawer({ transaction, onClose, onAction
                   </dl>
                 ) : (
                   <p className="text-xs text-neutral-500 italic">No linked beneficiary record found at payout time.</p>
+                )}
+
+                {/* Combined multi-event transfer: event-wise allocation breakdown */}
+                {transaction.combined_transfer?.is_combined && (
+                  <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-bold text-blue-900">
+                        Combined transfer · {transaction.combined_transfer.allocation_count} events
+                      </p>
+                      <p className="text-[11px] font-bold text-blue-900">
+                        {formatCurrency(transaction.combined_transfer.total_amount)}
+                      </p>
+                    </div>
+                    <p className="text-[10px] text-blue-800/80 mt-0.5">
+                      One bank transfer (UTR {transaction.combined_transfer.utr || "—"}) across these events.
+                      Confirmation, dispute, cancellation and reissue apply to the whole transfer.
+                    </p>
+                    <ul className="mt-2 divide-y divide-blue-200/60">
+                      {transaction.combined_transfer.allocations.map((a) => (
+                        <li key={a.payout_item_id} className="flex items-center justify-between py-1.5 text-[11px]">
+                          <span className="truncate max-w-[240px] text-neutral-800">
+                            {a.event_title || "General wallet"}
+                          </span>
+                          <span className="font-semibold text-neutral-900 shrink-0">
+                            {formatCurrency(a.amount)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
 
                 {transaction.admin_notes && (

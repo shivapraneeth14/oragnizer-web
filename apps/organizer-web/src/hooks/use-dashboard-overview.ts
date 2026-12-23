@@ -141,7 +141,7 @@ export function useDashboardOverview(communityId?: string, refreshKey = 0): Dash
 
     Promise.all([
       supabase
-        .from("registrations")
+        .from("event_attendees")
         .select(columns)
         .eq("events.community_id", communityId)
         .is("events.deleted_at", null)
@@ -150,7 +150,7 @@ export function useDashboardOverview(communityId?: string, refreshKey = 0): Dash
         .order("registered_at", { ascending: false })
         .limit(6),
       supabase
-        .from("registrations")
+        .from("event_attendees")
         .select(columns)
         .eq("events.community_id", communityId)
         .is("events.deleted_at", null)

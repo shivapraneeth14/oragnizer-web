@@ -1,8 +1,8 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { recordAlert } from "../_shared/alerts.ts"
-import { safeEqual } from "../_shared/crypto.ts"
+import { recordWorkerRun, workerAuthorized } from "../_shared/http.ts"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund, markRefundFailed, refundRetryPlan, RefundNotPossibleError, settleRefund } from "../_shared/refunds.ts"
 import {
@@ -20,6 +20,7 @@ import {
 import { razorpayGet } from "../_shared/razorpay.ts"
 import { sendChigzoEmail } from "../_shared/send-email.ts"
 import { refundExtraCapture } from "../_shared/extra-capture-refund.ts"
+import { checkCheckoutOrder } from "../_shared/checkout-settlement.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -197,8 +198,8 @@ async function flagExhausted(
         await supabase.from("notifications").insert({
           user_id: reg.user_id,
           type: "refund_needs_attention",
-          title: "Refund needs your UPI ID",
-          body: `We could not refund ${amountText} for "${eventTitle}" to your original payment method. Please contact support and share your UPI ID so we can transfer it to you.`,
+          title: "Your refund is taking longer than expected",
+          body: `Your refund of ${amountText} for "${eventTitle}" has not gone through yet. Our team is working on it. It will be sent to your original payment method, and you do not need to do anything.`,
           payload: {
             payment_id: id,
             registration_id: pay.registration_id,
@@ -219,13 +220,13 @@ async function flagExhausted(
             const greeting = profile.first_name ? `Hi ${profile.first_name},` : "Hi,"
             await sendChigzoEmail(
               profile.email,
-              `Refund for "${eventTitle}" — please share your UPI ID`,
+              `Your refund for "${eventTitle}" is taking longer than expected`,
               [
                 greeting,
                 "",
-                `We could not send your refund of ${amountText} for "${eventTitle}" back to your original payment method.`,
+                `Your refund of ${amountText} for "${eventTitle}" has not gone through yet. Our team is working on it.`,
                 "",
-                "Please reply to this email with your UPI ID (for example: yourname@okhdfc) and we will transfer the refund to you.",
+                "It will be sent to your original payment method. You do not need to do anything, and we will never ask for your bank or UPI details for this refund.",
                 "",
                 "— Chigzo Support",
               ].join("\n"),
@@ -398,16 +399,7 @@ Deno.serve(async (req) => {
   const rl = await checkRateLimit(getClientIp(req), "reconcile-payments")
   if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
-  const presentedSecret = req.headers.get("x-reconcile-secret") ?? ""
-  if (!RECONCILE_SECRET || !safeEqual(presentedSecret, RECONCILE_SECRET)) {
-    // An unauthorized caller (wrong/missing secret). An auth event — the
-    // legitimate cron always presents the matching secret.
-    await recordAlert(supabase, {
-      severity: "critical",
-      category: "auth",
-      title: "reconcile-payments received an unauthorized call",
-      details: { hint: "caller supplied an invalid x-reconcile-secret" },
-    })
+  if (!(await workerAuthorized("reconcile-payments", req.headers.get("x-reconcile-secret"), RECONCILE_SECRET))) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
       headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -417,11 +409,14 @@ Deno.serve(async (req) => {
   try {
     let totalActions = 0
 
-    // Expire abandoned local checkout reservations (coupon + capacity) at
-    // their shared expiry timestamp. Provider orders remain recoverable.
+    // Close checkouts that never reached Razorpay, and release anything past the
+    // in-flight bound. Orders Razorpay knows are decided in Step 1.
     const { data: expiredOrders, error: expireErr } = await supabase.rpc("expire_checkout_reservations", { p_limit: 500 })
+    if (expireErr || Number(expiredOrders?.skipped ?? 0) > 0) {
+      if (expireErr) console.error("expire_checkout_reservations failed:", expireErr)
+      else console.warn(`expire_checkout_reservations skipped ${expiredOrders.skipped} row(s) until the next run`)
+    }
     if (expireErr) {
-      console.error("expire_checkout_reservations failed:", expireErr)
       await recordAlert(supabase, {
         severity: "warning",
         category: "payment",
@@ -437,6 +432,7 @@ Deno.serve(async (req) => {
       .from("payment_orders")
       .select("id, payment_id, receipt, created_at")
       .eq("provider_status", "uncertain")
+      .in("local_status", ["creating", "active", "provider_uncertain", "expired"])
       .order("created_at", { ascending: true })
       .limit(50)
     if (uncertainErr) {
@@ -462,7 +458,7 @@ Deno.serve(async (req) => {
     // --- Step 1b: Retry capture-only refund obligations (extra captures) ---
     const { data: captureRefundRows, error: captureRefundErr } = await supabase
       .from("payment_refund_history")
-      .select("id, payment_id, payment_order_id, refund_amount, refund_reason, refund_status, refund_attempt_count, refund_claim_at, payment_orders!inner(razorpay_payment_id)")
+      .select("id, payment_id, payment_order_id, refund_amount, refund_reason, refund_status, refund_attempt_count, refund_claim_at, razorpay_payment_id")
       .eq("source", "extra_capture")
       .in("refund_status", ["failed", "requested", "pending", "queued"])
       .order("updated_at", { ascending: true })
@@ -475,13 +471,12 @@ Deno.serve(async (req) => {
         if (["requested", "pending", "queued"].includes(String(row.refund_status)) && claimAt > Date.now() - 15 * 60 * 1000) {
           continue
         }
-        const po: any = Array.isArray(row.payment_orders) ? row.payment_orders[0] : row.payment_orders
-        if (!row.payment_order_id || !po?.razorpay_payment_id) continue
+        if (!row.payment_order_id || !row.razorpay_payment_id) continue
         try {
           const result = await refundExtraCapture(supabase, {
             paymentId: row.payment_id,
             paymentOrderId: row.payment_order_id,
-            razorpayPaymentId: po.razorpay_payment_id,
+            razorpayPaymentId: row.razorpay_payment_id,
             amount: Number(row.refund_amount ?? 0),
             reason: String(row.refund_reason ?? "duplicate_capture"),
           })
@@ -492,7 +487,54 @@ Deno.serve(async (req) => {
       }
     }
 
-    // --- Step 1: Resolve pending payments (>2 minutes old) against Razorpay ---
+    // --- Step 1: Ask Razorpay about every order that could still collect money,
+    // live, expired or replaced. A capture becomes a booking or a full refund;
+    // an attempt in progress keeps its seat for a bounded time; only an answer
+    // of "nothing paid" closes the checkout as unpaid.
+    const { data: ordersToVerify, error: verifyErr } = await supabase.rpc("list_checkout_orders_to_verify", { p_limit: 100 })
+    if (verifyErr) throw verifyErr
+    const queue = [...(ordersToVerify ?? [])]
+    const verifyOne = async (row: any) => {
+      const order = { id: row.order_id, payment_id: row.payment_id, razorpay_order_id: row.razorpay_order_id }
+      const details = { payment_id: order.payment_id, razorpay_order_id: order.razorpay_order_id }
+      try {
+        const outcome = await checkCheckoutOrder(supabase, order)
+        if (outcome.state === "confirmed" || outcome.state === "refund") {
+          totalActions++
+          await recordAlert(supabase, {
+            severity: "warning",
+            category: "payment",
+            title: outcome.state === "confirmed"
+              ? "Payment confirmed by reconcile — webhook delivery missed"
+              : "Unfulfillable payment found by reconcile — full refund started",
+            dedupeKey: `reconcile_${outcome.state}:${order.id}`,
+            details: { ...details, reason: outcome.state === "refund" ? outcome.reason : undefined },
+          })
+        } else if (outcome.state === "unreachable" && Date.now() - new Date(row.expires_at).getTime() > 30 * 60 * 1000) {
+          await recordAlert(supabase, {
+            severity: "warning",
+            category: "payment",
+            title: "Razorpay gives no answer for an expired checkout order",
+            dedupeKey: `checkout_unverified:${order.id}`,
+            details,
+          })
+        }
+      } catch (err) {
+        console.error(`Checkout verification failed for order ${order.id}:`, err)
+        await recordAlert(supabase, {
+          severity: "warning",
+          category: "payment",
+          title: "Reconcile failed to resolve a checkout order",
+          dedupeKey: `reconcile_error:${order.id}`,
+          details: { ...details, error: err instanceof Error ? err.message : String(err) },
+        })
+      }
+    }
+    await Promise.all(Array.from({ length: 5 }, async () => {
+      for (let row = queue.shift(); row; row = queue.shift()) await verifyOne(row)
+    }))
+
+    // --- Step 1-legacy: pending payments from before payment_orders existed ---
     // G-01: ask Razorpay first, always. A payment is given up on only when the
     // provider proves no money was captured — never merely because it is old.
     // Captured payments are confirmed (or refunded when the event is gone),
@@ -502,6 +544,7 @@ Deno.serve(async (req) => {
       .from("payments")
       .select("id, razorpay_order_id, registration_id, coupon_id, created_at")
       .eq("status", "pending")
+      .is("active_payment_order_id", null)
       .not("razorpay_order_id", "is", null)
       .is("deleted_at", null)
       .lt("created_at", new Date(Date.now() - 2 * 60 * 1000).toISOString())
@@ -616,66 +659,16 @@ Deno.serve(async (req) => {
     }
 
     // --- Step 2: Cancel stale pending registrations without payments ---
-    const { data: cancelResult } = await supabase.rpc("cancel_stale_pending")
+    const { data: cancelResult, error: staleError } = await supabase.rpc("cancel_stale_pending")
+    if (staleError) {
+      await recordAlert(supabase, {
+        severity: "warning",
+        category: "payment",
+        title: "Clearing unpaid bookings failed",
+        details: { error: staleError.message },
+      })
+    }
     if (cancelResult) totalActions += cancelResult
-
-    // --- Step 3: Refund stuck payout items (> 30 min old) ---
-    // pending: never confirmed by Cashfree, always refundable
-    // processing with a fallback wd_ id: Cashfree rejected/never confirmed the
-    // transfer (no real cf_transfer_id) — refund. Processing with a real
-    // Cashfree id is in-flight; the webhook settles it.
-    const { data: stuckPayouts, error: payoutErr } = await supabase
-      .from("payout_items")
-      .select("id, status, cashfree_payout_id")
-      .lt("created_at", new Date(Date.now() - 30 * 60 * 1000).toISOString())
-      .in("status", ["pending", "processing"])
-
-    if (payoutErr) throw payoutErr
-
-    for (const payout of stuckPayouts || []) {
-      if (payout.status === "processing" && !payout.cashfree_payout_id?.startsWith("wd_")) {
-        continue
-      }
-      const { error: refundErr } = await supabase.rpc("refund_wallet", { p_payout_id: payout.id })
-      if (refundErr) {
-        console.error(`refund_wallet failed for payout ${payout.id}:`, refundErr)
-        await recordAlert(supabase, {
-          severity: "warning",
-          category: "payout",
-          title: "refund_wallet failed for payout",
-          details: { payout_id: payout.id, error: refundErr.message },
-        })
-      } else {
-        totalActions++
-      }
-    }
-
-    // --- Step 3b: Safety net — processing > 24h with no settlement (webhooks
-    // never arrived or Cashfree rejected without notifying). Real transfers
-    // settle in minutes-hours; 24h processing means something is wrong.
-    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-    const { data: staleProcessing, error: staleErr } = await supabase
-      .from("payout_items")
-      .select("id")
-      .eq("status", "processing")
-      .lt("created_at", dayAgo)
-
-    if (staleErr) throw staleErr
-
-    for (const payout of staleProcessing || []) {
-      const { error: refundErr } = await supabase.rpc("refund_wallet", { p_payout_id: payout.id })
-      if (refundErr) {
-        console.error(`refund_wallet failed for stale processing payout ${payout.id}:`, refundErr)
-        await recordAlert(supabase, {
-          severity: "warning",
-          category: "payout",
-          title: "refund_wallet failed for payout",
-          details: { payout_id: payout.id, error: refundErr.message },
-        })
-      } else {
-        totalActions++
-      }
-    }
 
     // --- Step 3c: Retry refunds owed to customers (pending/failed/queued
     // on our side), capped at 5 attempts -> refund_retry_exhausted flags the
@@ -700,7 +693,83 @@ Deno.serve(async (req) => {
       totalActions += Number(clawbackRetry.debited)
     }
 
-    // --- Step 4: Cleanup old processed webhook records (keep last 7 days) ---
+    // --- Step 4: Wallet/journal drift watchdog (REC-4/8/9) ---
+    // Compares every community's stored wallet to the sum of its organizer
+    // journal legs and opens one deduplicated critical alert per true mismatch
+    // (auto-resolving when it balances again). Legitimate negative wallets,
+    // reserves and open obligations are not drift — the journal already
+    // reflects them, so they read healthy.
+    const { data: driftResult, error: driftErr } = await supabase.rpc("detect_wallet_journal_drift")
+    if (driftErr) {
+      console.error("detect_wallet_journal_drift failed:", driftErr)
+      await recordAlert(supabase, {
+        severity: "warning",
+        category: "ops",
+        title: "Wallet/journal drift check failed",
+        details: { error: driftErr.message },
+      })
+    } else if (driftResult) {
+      totalActions += Number(driftResult.alerts_opened ?? 0) + Number(driftResult.alerts_resolved ?? 0)
+    }
+
+    // --- Step 5: Reconciliation discrepancy alert surface (REC-2/5/8/9) ---
+    // The full reconciliation scan is heavier than the per-minute drift check,
+    // so run it about every 10 minutes. It turns payment/refund/settlement
+    // discrepancies (duplicate/stuck/mismatch captures, over-refunds, pending
+    // payouts exceeding the wallet, …) into deduplicated alerts that
+    // auto-resolve when the discrepancy clears.
+    if (new Date().getMinutes() % 10 === 0) {
+      const { data: reconResult, error: reconErr } = await supabase.rpc(
+        "detect_reconciliation_discrepancies",
+        { p_batch_limit: 2000 },
+      )
+      if (reconErr) {
+        console.error("detect_reconciliation_discrepancies failed:", reconErr)
+        await recordAlert(supabase, {
+          severity: "warning",
+          category: "ops",
+          title: "Reconciliation discrepancy scan failed",
+          details: { error: reconErr.message },
+        })
+      } else if (reconResult) {
+        totalActions += Number(reconResult.alerts_opened ?? 0) + Number(reconResult.alerts_resolved ?? 0)
+      }
+    }
+
+    // --- Step 5b: Chargeback detection via Razorpay disputes polling ---
+    // (WAL-21 / LED-12 / PAY-13 basic scope): detect provider disputes, record
+    // the actual money movement once (external −/clearing +, never the
+    // organizer) and alert. Idempotent per dispute id; failure-isolated so a
+    // provider hiccup never stops the rest of the job. ~10-min cadence.
+    if (new Date().getMinutes() % 10 === 0) {
+      try {
+        const disputes = await razorpayGet<{ items?: any[] }>("disputes?count=100")
+        for (const d of disputes?.items ?? []) {
+          if (!d?.id || !(Number(d.amount) > 0)) continue
+          const { error: cbErr } = await supabase.rpc("record_chargeback", {
+            p_dispute_id: String(d.id),
+            p_razorpay_payment_id: d.payment_id ?? null,
+            p_amount: Number(d.amount),
+            p_status: d.status ?? null,
+            p_reason: d.reason_code ?? d.reason_description ?? null,
+            p_raw: d,
+          })
+          if (cbErr) console.error("record_chargeback failed:", d.id, cbErr.message)
+          else totalActions++
+        }
+      } catch (err) {
+        // No disputes endpoint access / provider error — isolate and alert.
+        console.error("chargeback poll failed:", err)
+        await recordAlert(supabase, {
+          severity: "warning",
+          category: "ops",
+          title: "Chargeback (disputes) poll failed",
+          details: { error: err instanceof Error ? err.message : String(err) },
+        })
+      }
+    }
+
+    // --- Step 6: Cleanup old processed webhook records (keep last 7 days) ---
     const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
     const { data: deleteResult } = await supabase
       .from("processed_webhooks")
@@ -709,12 +778,14 @@ Deno.serve(async (req) => {
 
     if (deleteResult) totalActions++
 
+    await recordWorkerRun("reconcile-payments")
     return new Response(JSON.stringify({ reconciled: totalActions }), {
       status: 200,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     })
   } catch (err) {
     console.error("reconcile-payments error:", err)
+    await recordWorkerRun("reconcile-payments", err)
     await recordAlert(supabase, {
       severity: "critical",
       category: "payment",

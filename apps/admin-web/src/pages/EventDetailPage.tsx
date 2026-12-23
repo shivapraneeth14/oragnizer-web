@@ -4,6 +4,7 @@ import { supabase } from "../supabase"
 import { fetchAdminProfiles, type AdminProfile } from "../lib/admin-profiles"
 import RefundManualReviewModal, { type RefundTaskItem } from "../components/RefundManualReviewModal"
 import { formatCurrency } from "../components/TransactionDetailDrawer"
+import CancellationRequestCard from "../components/CancellationRequestCard"
 import type { Event, Registration, Payment } from "shared"
 
 interface CancellationJob {
@@ -31,22 +32,26 @@ export default function EventDetailPage() {
   const [refundTasks, setRefundTasks] = useState<RefundTaskItem[]>([])
   const [selectedTaskForReview, setSelectedTaskForReview] = useState<RefundTaskItem | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   const loadEventData = useCallback(async () => {
     if (!id) return
     try {
       const [eRes, rRes, pRes, jobRes, tasksRes, profiles] = await Promise.all([
         supabase.from("events").select("*").eq("id", id).single(),
-        supabase.from("registrations").select("*").eq("event_id", id).order("registered_at"),
-        supabase.from("payments").select("*, registrations!inner(event_id)").eq("registrations.event_id", id),
+        supabase.from("event_attendees").select("*").eq("event_id", id).order("registered_at"),
+        supabase.from("payments").select("*, event_attendees!inner(event_id)").eq("event_attendees.event_id", id),
         supabase.from("event_cancellation_jobs").select("*").eq("event_id", id).maybeSingle(),
         supabase.from("refund_task_queue").select("*").eq("event_id", id).order("created_at", { ascending: false }),
-        fetchAdminProfiles(),
+        fetchAdminProfiles().catch(() => null),
       ])
 
+      // An unread table must never look like an empty one.
+      const failed = [eRes, rRes, pRes, jobRes, tasksRes].find((res) => res.error && res.error.code !== "PGRST116")
+      setLoadError(failed || !profiles ? "Some details could not be loaded, so figures below may be incomplete. Refresh to try again." : null)
       const ev = eRes.data as Event | null
       setEvent(ev)
-      const byId = new Map(profiles.map((p) => [p.id, p]))
+      const byId = new Map((profiles ?? []).map((p) => [p.id, p]))
       if (ev && ev.created_by) {
         setOrganizer(byId.get(ev.created_by) ?? null)
       }
@@ -131,6 +136,10 @@ export default function EventDetailPage() {
           <div><span className="text-neutral-400">Price:</span> <span className="text-neutral-700">₹{((event.price || 0) / 100).toFixed(2)}</span></div>
         </div>
       </div>
+
+      {loadError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-600">{loadError}</p>}
+
+      <CancellationRequestCard eventId={event.id} onDecided={loadEventData} />
 
       {/* Cancellation & Refund Engine Status Card (Milestone B) */}
       {isCancellingOrCancelled && (

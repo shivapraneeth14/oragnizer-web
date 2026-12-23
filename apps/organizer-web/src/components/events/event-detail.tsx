@@ -15,6 +15,10 @@ import {
 } from "../../lib/event-lifecycle"
 import type { Event, Profile, Payment } from "shared"
 import { useOptionalAccess } from "../../access-context"
+import CancellationProgressModal from "./cancellation-progress-modal"
+import RestrictUserDialog from "./restrict-user-dialog"
+
+const PAGE = 100
 
 type PaymentSummary = Pick<Payment, "amount" | "organizer_share" | "status">
 
@@ -49,7 +53,8 @@ interface MessageWithProfile {
 interface RestrictedUserWithProfile {
   id: string
   user_id: string
-  created_at: string
+  event_id: string | null
+  expires_at: string | null
   profiles: Pick<Profile, "first_name" | "last_name" | "email"> | null
 }
 
@@ -112,6 +117,8 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
   const canCancel = access ? access.can("events.cancel", event.id) : true
   const canCheckIn = access ? access.can("check_in.scan", event.id) : true
   const canModerate = access ? access.can("discussions.moderate", event.id) : false
+  // Attendee emails belong to the owner; staff work with names (RBAC-3).
+  const isOwner = access ? access.activeRelation?.kind === "owner" : true
   const [activeTab, setActiveTab] = useState<"registrations" | "discussion">("registrations")
   const registrationsTabRef = useRef<HTMLButtonElement>(null)
   const discussionTabRef = useRef<HTMLButtonElement>(null)
@@ -141,7 +148,11 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
   const [menuForId, setMenuForId] = useState<string | null>(null)
   const [menuPosition, setMenuPosition] = useState<{ top: number; right: number } | null>(null)
   const [restrictedUsers, setRestrictedUsers] = useState<RestrictedUserWithProfile[]>([])
-  const [restrictUserId, setRestrictUserId] = useState("")
+  const [restrictTarget, setRestrictTarget] = useState<{ id: string; name: string } | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [regTotal, setRegTotal] = useState(0)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [progressJobId, setProgressJobId] = useState<string | null>(null)
   const [restrictSearch, setRestrictSearch] = useState("")
   const [contacts, setContacts] = useState<Map<string, OrgContact>>(new Map())
   const [contactsError, setContactsError] = useState(false)
@@ -154,7 +165,6 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
   const [descTabIndex, setDescTabIndex] = useState(0)
   const [showShareOptions, setShowShareOptions] = useState(false)
   const [shareCopied, setShareCopied] = useState(false)
-  const [isTeam, setIsTeam] = useState(false)
   const regIdsRef = useRef<Set<string>>(new Set())
   const contactsRef = useRef<Map<string, OrgContact>>(new Map())
   const profileCacheRef = useRef<Map<string, Pick<Profile, "first_name" | "last_name" | "avatar_url">>>(new Map())
@@ -210,34 +220,12 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
     })
   }
 
-  useEffect(() => {
-    if (!currentUserId || !event.community_id) return
-    let active = true
-    ;(async () => {
-      try {
-        const { data } = await supabase
-          .from("community_members")
-          .select("role")
-          .eq("community_id", event.community_id)
-          .eq("user_id", currentUserId)
-          .maybeSingle()
-        if (!active) return
-        const role = data?.role as string | undefined
-        setIsTeam(role === "OWNER" || role === "ORGANIZER" || role === "MODERATOR")
-      } catch {
-        if (active) setIsTeam(false)
-      }
-    })()
-    return () => {
-      active = false
-    }
-  }, [currentUserId, event.community_id])
-
   // Contacts (email) are fetched through the authorized organizer endpoint and
   // used to decorate rows below. profiles.email is no longer readable directly
   // by clients (202610120005). An empty map means the call failed (the endpoint
   // always includes the caller), so expose a retry instead of blank emails.
   useEffect(() => {
+    if (!isOwner) return
     let active = true
     setContactsError(false)
     fetchOrganizerContacts().then((map) => {
@@ -247,7 +235,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
       setContactsError(map.size === 0)
     })
     return () => { active = false }
-  }, [contactsRefreshKey])
+  }, [contactsRefreshKey, isOwner])
 
   useEffect(() => {
     if (contacts.size === 0) return
@@ -266,16 +254,21 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
     )
   }, [contacts])
 
-  const loadRegistrations = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("registrations")
-      .select("id, user_id, status, registered_at, profiles(first_name, last_name), payments(amount, organizer_share, status)")
+  const loadRegistrations = useCallback(async (offset = 0) => {
+    // A refresh keeps as many rows on screen as were already loaded.
+    const size = offset === 0 ? Math.max(PAGE, regIdsRef.current.size) : PAGE
+    const { data, error, count } = await supabase
+      .from("event_attendees")
+      .select("id, user_id, status, registered_at, profiles:user_id(first_name, last_name), payments(amount, organizer_share, status)", { count: "exact" })
       .eq("event_id", event.id)
       .is("deleted_at", null)
       .order("registered_at", { ascending: false })
+      .order("id")
+      .range(offset, offset + size - 1)
     if (error) {
-      setError(error.message)
+      setError("Could not load registrations. Refresh to try again.")
     } else {
+      setError(null)
       const rows = ((data || []) as unknown as Array<
         Omit<RegistrationWithDetails, "payments"> & { payments: PaymentSummary | PaymentSummary[] | null }
       >).map((r) => ({
@@ -283,14 +276,18 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
         payments: normalizePayment(r.payments),
         profiles: { ...r.profiles, email: r.profiles?.email || contactsRef.current.get(r.user_id)?.email || "" },
       }))
-      setRegistrations(rows)
-      regIdsRef.current = new Set((data || []).map((r: { id: string }) => r.id))
+      if (offset === 0) regIdsRef.current = new Set()
+      const fresh = rows.filter((r) => !regIdsRef.current.has(r.id))
+      for (const r of rows) regIdsRef.current.add(r.id)
+      setRegistrations((prev) => (offset === 0 ? rows : [...prev, ...fresh]))
+      setRegTotal(count ?? regIdsRef.current.size)
     }
     setLoading(false)
   }, [event.id])
 
   useEffect(() => {
     setLoading(true)
+    regIdsRef.current = new Set()
     loadRegistrations()
   }, [loadRegistrations])
 
@@ -299,7 +296,9 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
       .channel(`event-registrations-live-${event.id}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "registrations", filter: `event_id=eq.${event.id}` },
+        // Bookings themselves are private to the ticket holder; the event's
+        // sold count changes with every booking and cancellation.
+        { event: "UPDATE", schema: "public", table: "events", filter: `id=eq.${event.id}` },
         () => { loadRegistrations() }
       )
       .on(
@@ -313,14 +312,18 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
         }
       )
       .subscribe()
-    return () => { supabase.removeChannel(channel) }
+    // Check-ins do not change the sold count, so look again while visible.
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === "visible") loadRegistrations()
+    }, 30_000)
+    return () => { window.clearInterval(poll); supabase.removeChannel(channel) }
   }, [event.id, loadRegistrations])
 
   useEffect(() => {
     if (activeTab !== "discussion") return
     loadDiscussion()
-    loadRestrictedUsers()
-  }, [activeTab, event.id, contacts])
+    if (canModerate) loadRestrictedUsers()
+  }, [activeTab, event.id, contacts, canModerate])
 
   useEffect(() => {
     if (activeTab !== "discussion") return
@@ -384,7 +387,8 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
       )
       .on(
         "postgres_changes",
-        { event: "DELETE", schema: "public", table: "event_messages", filter: `event_id=eq.${event.id}` },
+        // A delete carries only the id, so an event filter would never match.
+        { event: "DELETE", schema: "public", table: "event_messages" },
         (payload: { old: { id?: string } | null }) => {
           const deletedId = payload.old?.id
           if (deletedId) {
@@ -425,136 +429,106 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
   }
 
   async function loadRestrictedUsers() {
-    try {
-      const { data } = await supabase
-        .from("event_restricted_users")
-        .select("id, user_id, created_at, profiles:user_id(first_name, last_name)")
-        .eq("event_id", event.id)
-      setRestrictedUsers(
-        ((data || []) as unknown as RestrictedUserWithProfile[]).map((ru) =>
-          ru.profiles
-            ? { ...ru, profiles: { ...ru.profiles, email: contacts.get(ru.user_id)?.email || "" } }
-            : ru
-        )
+    const { data, error } = await supabase
+      .from("discussion_bans")
+      .select("id, user_id, event_id, expires_at, profiles:user_id(first_name, last_name)")
+      .eq("community_id", event.community_id)
+      .is("lifted_at", null)
+      .or(`event_id.is.null,event_id.eq.${event.id}`)
+      .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
+      .order("created_at", { ascending: false })
+    if (error) {
+      setActionError("Could not load restricted people. Refresh to try again.")
+      return
+    }
+    setRestrictedUsers(
+      ((data || []) as unknown as RestrictedUserWithProfile[]).map((ru) =>
+        ru.profiles
+          ? { ...ru, profiles: { ...ru.profiles, email: contacts.get(ru.user_id)?.email || "" } }
+          : ru
       )
-    } catch (_) {}
+    )
   }
 
   async function deleteMessage(id: string) {
-    try {
-      await supabase.from("event_messages").delete().eq("id", id)
-      setMessages((prev) => prev.filter((m) => m.id !== id))
-    } catch (e) {
-      console.error("deleteMessage error", e)
+    setActionError(null)
+    const { data, error } = await supabase.from("event_messages").delete().eq("id", id).select("id")
+    if (error || !data?.length) {
+      setActionError("This message could not be deleted. It may be from the community owner, or already gone.")
+      return
     }
+    setMessages((prev) => prev.filter((m) => m.id !== id))
   }
 
   async function saveEdit(id: string) {
-    try {
-      if (!editText.trim()) return
-      await supabase.from("event_messages").update({ content: editText.trim() }).eq("id", id)
-      setMessages((prev) =>
-        prev.map((m) => (m.id === id ? { ...m, content: editText.trim(), updated_at: new Date().toISOString() } : m))
-      )
-      setEditingId(null)
-      setEditText("")
-    } catch (e) {
-      console.error("saveEdit error", e)
+    const content = editText.trim()
+    if (!content) return
+    setActionError(null)
+    const { data, error } = await supabase.from("event_messages").update({ content }).eq("id", id).select("id")
+    if (error || !data?.length) {
+      setActionError("Your change could not be saved. You may no longer be able to post here.")
+      return
     }
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, content, updated_at: new Date().toISOString() } : m)))
+    setEditingId(null)
+    setEditText("")
   }
 
-  async function restrictUser(userId: string) {
-    if (!currentUserId) return
-    try {
-      await supabase.from("event_restricted_users").insert({
-        event_id: event.id,
-        user_id: userId,
-        created_by: currentUserId,
-      })
-      setRestrictUserId("")
-      setRestrictSearch("")
-      setSearchResults([])
-      loadRestrictedUsers()
-    } catch (e) {
-      console.error("restrictUser error", e)
+  async function liftRestriction(userId: string) {
+    setActionError(null)
+    for (const ban of restrictedUsers.filter((r) => r.user_id === userId)) {
+      const { error } = await supabase.rpc("lift_discussion_ban", { p_ban_id: ban.id })
+      if (error) { setActionError(error.message); break }
     }
-  }
-
-  async function unrestrictUserByUserId(userId: string) {
-    const row = restrictedUsers.find((r) => r.user_id === userId)
-    if (row) await unrestrictUser(row.id)
-  }
-
-  async function unrestrictUser(id: string) {
-    try {
-      await supabase.from("event_restricted_users").delete().eq("id", id)
-      loadRestrictedUsers()
-    } catch (e) {
-      console.error("unrestrictUser error", e)
-    }
+    void loadRestrictedUsers()
   }
 
   async function sendMessage() {
     const text = newMessage.trim()
-    if (!text) return
+    if (!text || !currentUserId) return
     setSending(true)
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) { setSending(false); return }
-      const { error } = await supabase.from("event_messages").insert({
-        event_id: event.id,
-        user_id: session.user.id,
-        content: text,
-      })
-      if (!error) {
-        setNewMessage("")
-        loadDiscussion()
-      }
-    } catch (e) {
-      console.error("sendMessage error", e)
+    setActionError(null)
+    const { error } = await supabase.from("event_messages").insert({ event_id: event.id, user_id: currentUserId, content: text })
+    if (error) {
+      setActionError(error.code === "42501" ? "You cannot post in this discussion." : "Your message was not sent. Please try again.")
+    } else {
+      setNewMessage("")
+      void loadDiscussion()
     }
     setSending(false)
   }
 
   async function searchUsers(query: string) {
     setRestrictSearch(query)
-    if (query.length < 2) {
+    const q = query.replace(/[%,()*\\"]/g, " ").trim()
+    if (q.length < 2) {
       setSearchResults([])
       return
     }
     setSearching(true)
-    const { data } = await supabase
+    // Filtered by the database, so large communities are searched completely.
+    const { data, error } = await supabase
       .from("community_members")
-      .select("profiles:user_id(id, first_name, last_name, username)")
+      .select("profiles:user_id!inner(id, first_name, last_name, username)")
       .eq("community_id", event.community_id)
-      .limit(50)
-    const q = query.toLowerCase()
-    const members = (data || []) as unknown as {
-      profiles: Pick<Profile, "id" | "first_name" | "last_name"> & { username?: string | null } | null
-    }[]
-    const restrictedIds = new Set(restrictedUsers.map((r) => r.user_id))
+      .neq("role", "OWNER")
+      .or(`first_name.ilike.%${q}%,last_name.ilike.%${q}%,username.ilike.%${q}%`, { referencedTable: "profiles" })
+      .limit(10)
+    if (error) setActionError("Could not search members. Please try again.")
+    const rows = (data || []) as unknown as { profiles: Pick<Profile, "id" | "first_name" | "last_name"> | null }[]
     setSearchResults(
-      members
+      rows
         .map((m) => m.profiles)
-        .filter((p): p is NonNullable<typeof p> => !!p && !restrictedIds.has(p.id))
-        .map((p) => ({
-          id: p.id,
-          first_name: p.first_name,
-          last_name: p.last_name,
-          email: contacts.get(p.id)?.email || "",
-          username: p.username,
-        }))
-        .filter((p) => {
-          const name = `${p.first_name || ""} ${p.last_name || ""}`.toLowerCase()
-          return (
-            name.includes(q) ||
-            (p.username || "").toLowerCase().includes(q) ||
-            (p.email || "").toLowerCase().includes(q)
-          )
-        })
-        .slice(0, 10)
+        .filter((p): p is NonNullable<typeof p> => !!p && !restrictedUserIds.has(p.id))
+        .map((p) => ({ id: p.id, first_name: p.first_name, last_name: p.last_name, email: contacts.get(p.id)?.email || "" })),
     )
     setSearching(false)
+  }
+
+  async function showProgress() {
+    const { data, error } = await supabase.from("event_cancellation_jobs").select("id").eq("event_id", event.id).maybeSingle()
+    if (error || !data) setActionError("Refund progress is not available right now.")
+    else setProgressJobId(data.id)
   }
 
   const restrictedUserIds = new Set(restrictedUsers.map((r) => r.user_id))
@@ -608,8 +582,11 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                   <circle cx="12" cy="12" r="10" />
                   <path strokeLinecap="round" strokeLinejoin="round" d="m15 9-6 6m0-6 6 6" />
                 </svg>
-                Cancel
+                {event.status === "draft" ? "Delete draft" : "Request cancellation"}
               </button>
+            )}
+            {event.status === "cancelling" && canCancel && (
+              <button onClick={showProgress} className="chigzo-btn chigzo-btn-outline chigzo-btn-sm">Refund progress</button>
             )}
             {canCheckIn && !isEventClosed(event) && event.status !== "cancelled" && event.status !== "cancelling" && onCheckIn && (
               <button
@@ -712,6 +689,14 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
             </div>
           </div>
         </div>
+
+        {event.cancellation_requested_at && !isEventClosed(event) && (
+          <p role="status" className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+            Cancellation requested on {formatDateTime(event.cancellation_requested_at)}. Ticket sales are paused while Chigzo reviews it. Existing tickets stay valid.
+          </p>
+        )}
+
+        {actionError && <p role="alert" className="mt-4 text-sm text-red-600">{actionError}</p>}
 
         {isEventClosed(event) && (
           <div className="mt-6 flex items-center gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-600">
@@ -818,7 +803,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                     : "font-semibold text-neutral-500 hover:text-neutral-700"
                 }`}
               >
-                Registrations {!loading && `(${registrations.length})`}
+                Registrations {!loading && `(${regTotal})`}
                 {activeTab === "registrations" && (
                   <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-cluvo-primary" />
                 )}
@@ -899,7 +884,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                               <p className="font-medium text-neutral-900 truncate">
                                 {[reg.profiles?.first_name, reg.profiles?.last_name].filter(Boolean).join(" ") || "—"}
                               </p>
-                              <p className="mt-0.5 text-xs text-neutral-500 truncate">{reg.profiles?.email || "—"}</p>
+                              {isOwner && <p className="mt-0.5 text-xs text-neutral-500 truncate">{reg.profiles?.email || "—"}</p>}
                             </div>
                             <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${regStatusColors[reg.status]}`}>
                               {reg.status.charAt(0).toUpperCase() + reg.status.slice(1)}
@@ -939,7 +924,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                       <thead>
                         <tr className="bg-neutral-100 text-left text-[11px] font-bold text-neutral-500">
                           <th className="rounded-l-lg px-4 py-3">Name</th>
-                          <th className="px-4 py-3">Email</th>
+                          {isOwner && <th className="px-4 py-3">Email</th>}
                           <th className="px-4 py-3">Status</th>
                           <th className="px-4 py-3">Payment</th>
                           <th className="rounded-r-lg px-4 py-3">Date</th>
@@ -954,7 +939,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                               <td className="px-4 py-4 font-semibold text-neutral-900">
                                 {[reg.profiles?.first_name, reg.profiles?.last_name].filter(Boolean).join(" ") || "—"}
                               </td>
-                              <td className="px-4 py-4 text-neutral-500">{reg.profiles?.email || "—"}</td>
+                              {isOwner && <td className="px-4 py-4 text-neutral-500">{reg.profiles?.email || "—"}</td>}
                               <td className="px-4 py-4">
                                 <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${regStatusColors[reg.status]}`}>
                                   {reg.status.charAt(0).toUpperCase() + reg.status.slice(1)}
@@ -989,6 +974,18 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                       </tbody>
                     </table>
                   </div>
+                  {regTotal > registrations.length && (
+                    <div className="pb-5 text-center">
+                      <button
+                        type="button"
+                        disabled={loadingMore}
+                        onClick={async () => { setLoadingMore(true); await loadRegistrations(registrations.length); setLoadingMore(false) }}
+                        className="text-xs font-semibold text-cluvo-primary hover:underline disabled:opacity-50"
+                      >
+                        {loadingMore ? "Loading…" : `Load more (${registrations.length} of ${regTotal})`}
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -1095,7 +1092,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                   </button>
                                 </div>
                               )}
-                              {msg.user_id !== currentUserId && (
+                              {msg.user_id !== currentUserId && canModerate && (
                                 <div className="relative shrink-0">
                                   <button
                                     onClick={(event) => toggleMessageMenu(event, msg.id)}
@@ -1125,7 +1122,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                           <button
                                             type="button"
                                             role="menuitem"
-                                            onClick={() => { setMenuForId(null); setMenuPosition(null); unrestrictUserByUserId(msg.user_id) }}
+                                            onClick={() => { setMenuForId(null); setMenuPosition(null); void liftRestriction(msg.user_id) }}
                                             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
                                           >
                                             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1137,7 +1134,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                           <button
                                             type="button"
                                             role="menuitem"
-                                            onClick={() => { setMenuForId(null); setMenuPosition(null); restrictUser(msg.user_id) }}
+                                            onClick={() => { setMenuForId(null); setMenuPosition(null); setRestrictTarget({ id: msg.user_id, name: [msg.profiles?.first_name, msg.profiles?.last_name].filter(Boolean).join(" ") || "this person" }) }}
                                             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
                                           >
                                             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1146,7 +1143,6 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                             Restrict user
                                           </button>
                                         )}
-                                        {(isTeam || canModerate) && (
                                           <button
                                             type="button"
                                             role="menuitem"
@@ -1158,7 +1154,6 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                             </svg>
                                             Delete message
                                           </button>
-                                        )}
                                       </div>
                                     </>,
                                     document.body,
@@ -1196,7 +1191,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
               )}
 
               {/* Restricted users */}
-              {event.discussion_enabled && (
+              {event.discussion_enabled && canModerate && (
                 <div className="chigzo-card p-4 space-y-3">
                   <h4 className="text-sm font-semibold text-neutral-700">Restricted Users</h4>
 
@@ -1205,10 +1200,13 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                       {restrictedUsers.map((ru) => (
                         <div key={ru.id} className="flex items-center justify-between gap-2 py-1.5 px-3 bg-neutral-50 rounded-lg">
                           <span className="min-w-0 truncate text-sm text-neutral-700">
-                            {[ru.profiles?.first_name, ru.profiles?.last_name].filter(Boolean).join(" ") || ru.profiles?.email || ru.user_id}
+                            {[ru.profiles?.first_name, ru.profiles?.last_name].filter(Boolean).join(" ") || ru.profiles?.email || "Member"}
+                            <span className="ml-2 text-xs text-neutral-500">
+                              {ru.event_id ? "This event" : "Whole community"} · {ru.expires_at ? `until ${formatDateTime(ru.expires_at)}` : "until lifted"}
+                            </span>
                           </span>
                           <button
-                            onClick={() => unrestrictUser(ru.id)}
+                            onClick={() => void liftRestriction(ru.user_id)}
                             className="shrink-0 text-xs font-medium text-blue-600 hover:text-blue-800"
                           >
                             Unrestrict
@@ -1221,7 +1219,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                   <div className="relative">
                     <input
                       type="text"
-                      placeholder="Search user by name or email..."
+                      placeholder="Search members by name or username..."
                       value={restrictSearch}
                       onChange={(e) => searchUsers(e.target.value)}
                       className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
@@ -1240,7 +1238,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                           <button
                             key={u.id}
                             onClick={() => {
-                              restrictUser(u.id)
+                              setRestrictTarget({ id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(" ") || "this person" })
                             }}
                             className="flex w-full items-center gap-2 px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-50"
                           >
@@ -1267,6 +1265,20 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
         </div>
       </div>
 
+      {restrictTarget && (
+        <RestrictUserDialog
+          eventId={event.id}
+          person={restrictTarget}
+          onClose={() => setRestrictTarget(null)}
+          onDone={() => { setRestrictTarget(null); setRestrictSearch(""); setSearchResults([]); void loadRestrictedUsers() }}
+        />
+      )}
+      {progressJobId && (
+        <CancellationProgressModal
+          event={event} jobId={progressJobId} initialEligible={0}
+          onClose={() => setProgressJobId(null)} onCompleted={() => setProgressJobId(null)}
+        />
+      )}
     </div>
   )
 }

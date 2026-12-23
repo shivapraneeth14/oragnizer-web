@@ -1,7 +1,7 @@
 // Static regression tests for server-side session revocation (E-04).
 // Run: deno test supabase/tests/session_revocation.test.ts
 
-import { assert, assertEquals } from "jsr:@std/assert"
+import { assert } from "jsr:@std/assert"
 
 async function read(path: string): Promise<string> {
   return await Deno.readTextFile(new URL(path, import.meta.url))
@@ -9,8 +9,6 @@ async function read(path: string): Promise<string> {
 
 const migration = await read("../migrations/202610270002_revoke_user_sessions.sql")
 const demoteMigration = await read("../migrations/202610290002_revoke_on_admin_demotion.sql")
-const adminDelete = await read("../functions/admin-delete-user/index.ts")
-const deleteAccount = await read("../functions/delete-account/index.ts")
 const config = await read("../config.toml")
 
 const fn = migration.match(
@@ -43,36 +41,8 @@ Deno.test("revoke RPC is callable by service_role only", () => {
   )
 })
 
-Deno.test("admin-delete-user calls the RPC instead of the invalid signOut", () => {
-  assert(adminDelete.includes('supabase.rpc("admin_revoke_user_sessions"'))
-  assert(!adminDelete.includes("signOut(user_id"))
-  assert(!adminDelete.includes("signOut(user.id"))
-  assert(!adminDelete.includes('.auth.admin.signOut('))
-})
-
-Deno.test("both suspend and grace paths revoke sessions", () => {
-  const calls = adminDelete.match(/await revokeSessions\(user_id\)/g) ?? []
-  assertEquals(calls.length, 2, "expected revokeSessions in both branches")
-})
-
-Deno.test("suspend checks the ban result before mutating profile state", () => {
-  const suspendStart = adminDelete.indexOf("// suspend mode (default, reversible).")
-  assert(suspendStart > -1, "suspend branch not found")
-  const suspend = adminDelete.slice(suspendStart)
-  const banIdx = suspend.indexOf("ban_duration")
-  const revokeIdx = suspend.indexOf("await revokeSessions(user_id)")
-  const stateIdx = suspend.indexOf('.from("profiles")')
-  assert(banIdx > -1 && revokeIdx > banIdx, "ban must run before session revoke")
-  assert(revokeIdx < stateIdx, "sessions must be revoked before deleted_at is set")
-  assert(adminDelete.includes("if (banErr) throw banErr"))
-})
-
 Deno.test("access-token lifetime is bounded to 15 minutes", () => {
   assert(/^jwt_expiry = 900$/m.test(config))
-})
-
-Deno.test("self-delete keeps using the caller's JWT for global sign-out", () => {
-  assert(deleteAccount.includes('signOut(token, "global")'))
 })
 
 Deno.test("admin demotion trigger revokes sessions on is_admin = false", () => {

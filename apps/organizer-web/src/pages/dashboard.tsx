@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState, useEffect } from "react"
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, useEffect } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { BrandLogo } from "ui"
 import { useAuth } from "../auth-context"
@@ -44,6 +44,8 @@ interface Member {
   first_name: string | null
   last_name: string | null
 }
+
+const MEMBERS_PAGE_SIZE = 50
 
 const navItems = [
   { id: "dashboard", label: "Dashboard", icon: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" },
@@ -120,6 +122,7 @@ export default function DashboardPage() {
   const [cancelTarget, setCancelTarget] = useState<Event | null>(null)
   const [statsKey, setStatsKey] = useState(0)
   const [members, setMembers] = useState<Member[]>([])
+  const [membersTotal, setMembersTotal] = useState(0)
   const [membersLoading, setMembersLoading] = useState(false)
   const [formSaving, setFormSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -237,45 +240,57 @@ export default function DashboardPage() {
     refresh: refreshOverview,
   } = useDashboardOverview(communityId, statsKey)
 
-  useEffect(() => {
-    if (!communityId || activeSection !== "members") return
+  // Only the owner may see member email addresses.
+  const isCommunityOwner = activeRelation?.kind === "owner"
+  const membersRequest = useRef(0)
+
+  const loadMembers = useCallback(async (offset: number) => {
+    if (!communityId) return
+    const request = ++membersRequest.current
     setMembersLoading(true)
     setMembersError(null)
     setMembersContactsWarning(false)
-    Promise.all([
+    const [{ data, error, count }, contacts] = await Promise.all([
       supabase
         .from("community_members")
-        .select("user_id, role, joined_at, profiles(username, first_name, last_name)")
+        .select("user_id, role, joined_at, profiles(username, first_name, last_name)", { count: "exact" })
         .eq("community_id", communityId)
         .order("joined_at", { ascending: false })
-        .range(0, 49),
-      fetchOrganizerContacts(),
-    ]).then(([{ data, error }, contacts]) => {
-      if (error) {
-        setMembersError(error.message)
-      } else if (data) {
-        if (contacts.size === 0) setMembersContactsWarning(true)
-        setMembers(
-          data.map((m: any) => {
-            const contact = contacts.get(m.user_id)
-            // PostgREST returns an object for a single FK, but some queries
-            // expose it as an array — handle both so names are never dropped.
-            const profile = Array.isArray(m.profiles) ? m.profiles[0] : m.profiles
-            return {
-              user_id: m.user_id,
-              role: m.role,
-              joined_at: m.joined_at,
-              email: contact?.email || null,
-              username: profile?.username || contact?.username || null,
-              first_name: profile?.first_name || contact?.first_name || null,
-              last_name: profile?.last_name || contact?.last_name || null,
-            }
-          })
-        )
+        .order("user_id")
+        .range(offset, offset + MEMBERS_PAGE_SIZE - 1),
+      isCommunityOwner ? fetchOrganizerContacts() : Promise.resolve(null),
+    ])
+    if (request !== membersRequest.current) return
+    setMembersLoading(false)
+    if (error) {
+      setMembersError("We could not load your members. Please try again.")
+      return
+    }
+    if (contacts && contacts.size === 0 && (count ?? 0) > 0) setMembersContactsWarning(true)
+    const page: Member[] = (data ?? []).map((m: any) => {
+      const contact = contacts?.get(m.user_id)
+      // PostgREST returns an object for a single FK, but some queries
+      // expose it as an array — handle both so names are never dropped.
+      const profile = Array.isArray(m.profiles) ? m.profiles[0] : m.profiles
+      return {
+        user_id: m.user_id,
+        role: m.role,
+        joined_at: m.joined_at,
+        email: contact?.email || null,
+        username: profile?.username || contact?.username || null,
+        first_name: profile?.first_name || contact?.first_name || null,
+        last_name: profile?.last_name || contact?.last_name || null,
       }
-      setMembersLoading(false)
     })
-  }, [communityId, activeSection, memberRefreshKey])
+    setMembersTotal(count ?? page.length)
+    setMembers((prev) => offset === 0 ? page : [...prev, ...page.filter((m) => !prev.some((p) => p.user_id === m.user_id))])
+  }, [communityId, isCommunityOwner])
+
+  useEffect(() => {
+    if (activeSection !== "members") return
+    setMembers([])
+    void loadMembers(0)
+  }, [activeSection, memberRefreshKey, loadMembers])
 
   const handleFormSave = async (data: EventFormData) => {
     if (!user) return
@@ -1008,7 +1023,7 @@ export default function DashboardPage() {
             <div>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h3 className="font-display text-base font-bold tracking-[-0.03em] text-neutral-800">Members ({members.length})</h3>
+                  <h3 className="font-display text-base font-bold tracking-[-0.03em] text-neutral-800">Members ({membersTotal})</h3>
                   <p className="mt-1 text-[13px] text-neutral-500">Users who follow your community.</p>
                 </div>
                 <div className="flex flex-col items-end">
@@ -1123,7 +1138,7 @@ export default function DashboardPage() {
                   </button>
                 </div>
               )}
-              {membersLoading ? (
+              {membersLoading && members.length === 0 ? (
                 <div className="flex items-center justify-center py-20">
                   <svg className="h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -1178,6 +1193,14 @@ export default function DashboardPage() {
                       />
                     ))}
                   </div>
+                  {members.length < membersTotal && (
+                    <div className="mt-4 text-center">
+                      <p className="text-xs text-neutral-500">Showing {members.length} of {membersTotal}</p>
+                      <button type="button" disabled={membersLoading} onClick={() => void loadMembers(members.length)} className="chigzo-btn mt-2 border border-neutral-200 disabled:opacity-50">
+                        {membersLoading ? "Loading…" : "Load more"}
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </div>

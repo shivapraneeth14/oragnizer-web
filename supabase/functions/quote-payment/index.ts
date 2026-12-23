@@ -1,6 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import {
   CouponValidationError,
@@ -42,7 +42,7 @@ Deno.serve(async (req) => {
 
     const { data: event, error: eventErr } = await supabase
       .from("events")
-      .select("id, price, status, deleted_at, start_date, community_id, communities!inner(commission_percent)")
+      .select("id, price, status, deleted_at, start_date, end_date, community_id, communities!inner(commission_percent)")
       .eq("id", eventId)
       .maybeSingle()
     if (eventErr) throw eventErr
@@ -50,8 +50,8 @@ Deno.serve(async (req) => {
     if (event.deleted_at || event.status !== "published") {
       return json({ error: "This event is not available for booking." }, 410)
     }
-    if (event.start_date && new Date(event.start_date).getTime() < Date.now()) {
-      return json({ error: "This event has already started." }, 410)
+    if (new Date(event.end_date ?? event.start_date).getTime() < Date.now()) {
+      return json({ error: "This event has already ended." }, 410)
     }
     if (Number(event.price) <= 0) {
       return json({ error: "Free events do not require a coupon or online payment." }, 400)

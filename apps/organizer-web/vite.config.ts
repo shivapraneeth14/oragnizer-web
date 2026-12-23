@@ -4,6 +4,12 @@ import tailwindcss from "@tailwindcss/vite"
 import { VitePWA } from "vite-plugin-pwa"
 import path from "path"
 
+// A hosted production build must say which environment it is for. Failing here
+// keeps the version that is already live.
+if (process.env.VERCEL_ENV === "production" && process.env.VITE_APP_ENV !== "production") {
+  throw new Error("Set VITE_APP_ENV=production (and both project refs) for the production build.")
+}
+
 export default defineConfig({
   test: {
     globals: true,

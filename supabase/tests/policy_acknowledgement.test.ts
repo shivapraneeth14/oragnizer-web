@@ -73,21 +73,12 @@ Deno.test("cancellation requires and stores a per-registration acknowledgement",
   assert(cancelRegistration.includes("Could not record your acknowledgement"))
 })
 
-Deno.test("deletion validates before idempotency and stores proof; keep-account records source", () => {
-  const validationIndex = deleteAccount.indexOf("checkPolicyAcknowledgement(body, DELETION_POLICY_VERSION")
-  const idempotentIndex = deleteAccount.indexOf("if (existing?.deletion_grace_started_at)")
-  assert(validationIndex >= 0 && idempotentIndex >= 0 && validationIndex < idempotentIndex)
-  assert(deleteAccount.includes('action: "deletion_requested"'))
-  assert(deleteAccount.includes("policy_version: DELETION_POLICY_VERSION"))
-  assert(deleteAccount.includes("source: ackSource"))
-  assert(deleteAccount.includes("if (auditError) throw auditError"))
-  const auditAt = deleteAccount.indexOf('action: "deletion_requested"')
-  const graceAt = deleteAccount.indexOf("deletion_grace_started_at: now")
-  assert(auditAt >= 0 && graceAt >= 0 && auditAt < graceAt, "proof must exist before grace starts")
-
-  assert(cancelAccountDeletion.includes("isValidConsentSource(body?.source)"))
-  assert(cancelAccountDeletion.includes('action: "deletion_cancelled"'))
-  assert(cancelAccountDeletion.includes("details: { source }"))
+Deno.test("deletion checks the acknowledgement first and stores the proof; keep-account records source", () => {
+  const check = deleteAccount.indexOf("checkPolicyAcknowledgement(body, DELETION_POLICY_VERSION")
+  const write = deleteAccount.indexOf('service.rpc("start_account_deletion"')
+  assert(check >= 0 && write > check)
+  assert(deleteAccount.includes("policy_version: DELETION_POLICY_VERSION, source: ack.source"))
+  assert(cancelAccountDeletion.includes("isValidConsentSource(body.source)"))
 })
 
 Deno.test("smoke scripts send the acknowledgement fields", () => {

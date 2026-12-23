@@ -1,124 +1,73 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { logError } from "../_shared/logger.ts"
-import { userHasEventPermission } from "../_shared/authz.ts"
+import { getAuthUser, json } from "../_shared/access-utils.ts"
 
-const supabaseUrl = requiredEnv("SUPABASE_URL")
-const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
-const supabase = createClient(supabaseUrl, supabaseServiceKey)
+const supabase = createClient(requiredEnv("SUPABASE_URL"), requiredEnv("SUPABASE_SERVICE_ROLE_KEY"))
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const uuidOrNull = (v: unknown): string | null => (typeof v === "string" && UUID_RE.test(v) ? v : null)
 
-type CheckInResult = {
-  success: boolean
-  message: string
-  attendee_name: string | null
-  event_title: string | null
-  event_id: string | null
-  registration_id: string | null
-  already_checked_in: boolean
+/** Refusals that say nothing about the ticket holder: returned as plain errors. */
+const REFUSAL_STATUS: Record<string, number> = {
+  invalid_code: 400,
+  wrong_event: 400,
+  wrong_community: 400,
+  not_authorized: 403,
 }
 
+// Accepts either a scanned code or, for manual check-in, a booking id. The
+// database decides everything under one lock, so permission, ticket state and
+// attendance can never disagree.
 Deno.serve(async (req) => {
-  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey" })
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
-  if (req.method !== "POST") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405, headers: { "Content-Type": "application/json", ...corsHeaders } })
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey" }) })
+  }
+  if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405)
 
   try {
-    const authHeader = req.headers.get("Authorization")
-    if (!authHeader || !authHeader.startsWith("Bearer ")) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
-
-    const token = authHeader.slice(7)
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token)
-    if (authError || !user) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    const user = await getAuthUser(supabase, req)
+    if (!user) return json(req, { error: "Invalid session" }, 401)
 
     const rl = await checkRateLimit(user.id, "check-in")
     if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
-    const { qr_code, event_id: expectedEventId, community_id: expectedCommunityId } = await req.json()
-    if (!qr_code || typeof qr_code !== "string") {
-      return new Response(JSON.stringify({ error: "qr_code is required" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    const body = await req.json().catch(() => null) as Record<string, unknown> | null
+    const qrCode = typeof body?.qr_code === "string" ? body.qr_code.trim() : ""
+    const registrationId = uuidOrNull(body?.registration_id)
+    if (!qrCode && !registrationId) return json(req, { error: "Scan a ticket or choose a booking." }, 400)
+
+    const { data, error } = await supabase.rpc("scan_ticket", {
+      p_actor: user.id,
+      p_qr_code: registrationId ? null : qrCode,
+      p_registration_id: registrationId,
+      p_event_id: uuidOrNull(body?.event_id),
+      p_community_id: uuidOrNull(body?.community_id),
+    })
+    if (error || !data) {
+      // Never report an outage as an invalid ticket.
+      logError("check-in rpc", error)
+      return json(req, { error: "Check-in could not be completed. Please scan again.", code: "retry" }, 503)
     }
 
-    // Authorize BEFORE mutating: look up the registration's event (read-only)
-    // and confirm the caller can manage check-ins for that community.
-    const { data: reg } = await supabase
-      .from("registrations")
-      .select("event_id")
-      .eq("qr_code", qr_code)
-      .is("deleted_at", null)
-      .maybeSingle()
+    const refusal = REFUSAL_STATUS[data.code]
+    if (refusal) return json(req, { error: data.message, code: data.code }, refusal)
 
-    if (reg?.event_id) {
-      const { data: event } = await supabase
-        .from("events")
-        .select("id, title, community_id")
-        .eq("id", reg.event_id)
-        .single()
-
-      if (event) {
-        // If the scanner specified an event, verify the ticket is for this exact event
-        if (expectedEventId && event.id !== expectedEventId) {
-          return new Response(JSON.stringify({
-            error: `Wrong event: This ticket is for "${event.title}", not this event.`
-          }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
-        }
-
-        // If the scanner specified a community, verify the ticket belongs to that community
-        if (expectedCommunityId && event.community_id !== expectedCommunityId) {
-          return new Response(JSON.stringify({
-            error: "This ticket belongs to another community's event."
-          }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
-        }
-
-        const authorized = await userHasEventPermission(supabase, user.id, event.id, "check_in.scan")
-        if (!authorized) {
-          return new Response(JSON.stringify({ error: "This ticket belongs to another organizer's event." }), { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } })
-        }
-      }
-    } else {
-      // F-7 fix: an unknown or deleted QR no longer falls through to the
-      // RPC unauthenticated. The old code let any authenticated user reach
-      // the RPC with an arbitrary QR string — the RPC returned a canonical
-      // message, but the endpoint also confirmed the QR existed, leaking
-      // a subtle existence oracle.
-      return new Response(JSON.stringify({ error: "Invalid QR code" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
-    }
-
-    // Authorized (or QR unknown -> let the RPC return the canonical message):
-    // now validate and mark attendance.
-    const { data: rawResult, error: rpcErr } = await supabase
-      .rpc("check_in_registration", { p_qr_code: qr_code, p_checked_in_by: user.id })
-      .single()
-    const result = rawResult as CheckInResult | null
-
-    if (rpcErr) {
-      logError("check-in rpc", rpcErr)
-      return new Response(JSON.stringify({ error: "Check-in failed" }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })
-    }
-
-    if (!result) {
-      return new Response(JSON.stringify({ error: "Invalid QR code" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
-    }
-
-    return new Response(JSON.stringify({
-      success: result.success,
-      message: result.message,
-      attendee_name: result.attendee_name,
-      event_title: result.event_title,
-      event_id: result.event_id,
-      registration_id: result.registration_id,
-      already_checked_in: result.already_checked_in,
-    }), {
-      status: 200,
-      headers: { "Content-Type": "application/json", ...corsHeaders },
+    return json(req, {
+      success: data.ok === true,
+      code: data.code,
+      message: data.message,
+      attendee_name: data.attendee_name ?? null,
+      event_title: data.event_title ?? null,
+      event_id: data.event_id ?? null,
+      registration_id: data.registration_id ?? null,
+      already_checked_in: data.already_checked_in === true,
+      checked_in_at: data.checked_in_at ?? null,
     })
   } catch (err) {
     logError("check-in", err)
-    return new Response(JSON.stringify({ error: "Check-in failed" }), {
-      status: 500,
-      headers: { "Content-Type": "application/json", ...corsHeaders },
-    })
+    return json(req, { error: "Check-in could not be completed. Please scan again.", code: "retry" }, 503)
   }
 })
