@@ -1,5 +1,5 @@
 import { razorpayPost, RazorpayClientError } from "./razorpay.ts"
-import { firstExistingRefund, mapRefundStatus } from "./refunds.ts"
+import { fetchProviderRefunds, mapRefundStatus, sentSoFar, sentSoFarOrNothing } from "./refunds.ts"
 
 /**
  * Refund a capture that can never fulfil or modify a booking (duplicate
@@ -43,16 +43,19 @@ export async function refundExtraCapture(
   const captureId = String(claim.razorpay_payment_id ?? input.razorpayPaymentId)
   const refundAmount = Number(claim.refund_amount ?? input.amount)
 
-  // Never send money if the provider already has a live refund for this capture.
-  const existing = await firstExistingRefund(supabase, captureId)
-  if (existing?.id) {
+  // Never send money the provider has already returned for this capture. A failed
+  // lookup throws: the obligation stays owed and is retried.
+  const sent = sentSoFar(await fetchProviderRefunds(captureId))
+  const existing = sent.refund
+  const remaining = refundAmount - sent.total
+  if (existing?.id && remaining <= 0) {
     const status = mapRefundStatus(existing.status)
     const { data, error } = await supabase.rpc("complete_capture_refund", {
       p_obligation_id: obligationId,
       p_success: status !== "failed",
       p_refund_id: existing.id,
       p_status: status,
-      p_amount: Number(existing.amount ?? refundAmount),
+      p_amount: sent.total,
     })
     if (error) throw error
     if (data?.error) return { ok: false, error: String(data.error) }
@@ -63,8 +66,8 @@ export async function refundExtraCapture(
   try {
     refund = await razorpayPost(
       `payments/${captureId}/refund`,
-      { amount: refundAmount, notes: { reason: input.reason, payment_order_id: input.paymentOrderId } },
-      { idempotencyKey: `extra_${obligationId.replaceAll("-", "")}` },
+      { amount: remaining, notes: { reason: input.reason, payment_order_id: input.paymentOrderId } },
+      { idempotencyKey: `extra_${obligationId.replaceAll("-", "")}${sent.total ? `_${remaining}` : ""}` },
     )
   } catch (err) {
     if (err instanceof RazorpayClientError) {
@@ -80,15 +83,16 @@ export async function refundExtraCapture(
 
     // Timeout/5xx: never fail blindly. A provider lookup decides whether the
     // refund actually exists; otherwise the claim remains pending for reconcile.
-    const recovered = await firstExistingRefund(supabase, captureId)
-    if (recovered?.id) {
+    const after = await sentSoFarOrNothing(captureId)
+    const recovered = after.refund
+    if (recovered?.id && after.total >= refundAmount) {
       const status = mapRefundStatus(recovered.status)
       await supabase.rpc("complete_capture_refund", {
         p_obligation_id: obligationId,
         p_success: status !== "failed",
         p_refund_id: recovered.id,
         p_status: status,
-        p_amount: Number(recovered.amount ?? refundAmount),
+        p_amount: after.total,
       })
       return { ok: true, refundId: recovered.id, status }
     }

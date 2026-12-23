@@ -27,6 +27,7 @@ export default function AlertsPage() {
   const [error, setError] = useState<string | null>(null)
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all")
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
+  const [actionError, setActionError] = useState<string | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
 
   const load = async () => {
@@ -57,6 +58,24 @@ export default function AlertsPage() {
       .eq("id", a.id)
     setPendingId(null)
     if (err) setError(err.message)
+    else await load()
+  }
+
+  // A refund made on the Razorpay Dashboard: cancel the ticket here so the booking
+  // and the ledger match. The server counts what Razorpay already sent.
+  const canRecord = (a: AdminAlert) => a.status !== "resolved" && a.details?.action === "record_refund" && typeof a.details.payment_id === "string"
+  const recordRefund = async (a: AdminAlert) => {
+    if (!window.confirm("Cancel this ticket and record its refund? Money already refunded at Razorpay is counted; only an unpaid remainder is sent.")) return
+    setPendingId(a.id)
+    setActionError(null)
+    const { data, error: err } = await supabase.functions.invoke("issue-refund", { body: { payment_id: a.details!.payment_id } })
+    let message = data?.error as string | undefined
+    if (err && !message) {
+      const body = await (err as { context?: Response }).context?.clone().json().catch(() => null)
+      message = body?.error ?? "The refund could not be recorded. Please try again."
+    }
+    setPendingId(null)
+    if (message) setActionError(message)
     else await load()
   }
 
@@ -99,6 +118,10 @@ export default function AlertsPage() {
           <option value="resolved">Resolved</option>
         </select>
       </div>
+
+      {actionError && (
+        <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{actionError}</p>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-20">
@@ -167,6 +190,15 @@ export default function AlertsPage() {
                         className="flex-1 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100 disabled:opacity-50"
                       >
                         {pendingId === a.id ? "..." : "Acknowledge"}
+                      </button>
+                    )}
+                    {canRecord(a) && (
+                      <button
+                        onClick={() => void recordRefund(a)}
+                        disabled={pendingId === a.id}
+                        className="flex-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        Cancel ticket and record
                       </button>
                     )}
                     {a.status !== "resolved" && (
@@ -250,6 +282,15 @@ export default function AlertsPage() {
                               className="rounded-lg border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-100 disabled:opacity-50"
                             >
                               {pendingId === a.id ? "..." : "Acknowledge"}
+                            </button>
+                          )}
+                          {canRecord(a) && (
+                            <button
+                              onClick={() => void recordRefund(a)}
+                              disabled={pendingId === a.id}
+                              className="rounded-lg bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              Cancel ticket and record
                             </button>
                           )}
                           {a.status !== "resolved" && (

@@ -1,5 +1,6 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { rupees } from "../_shared/fees.ts"
+import { sweepUnexpectedRefunds } from "../_shared/unexpected-refunds.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { recordAlert } from "../_shared/alerts.ts"
@@ -765,6 +766,21 @@ Deno.serve(async (req) => {
           severity: "warning",
           category: "ops",
           title: "Chargeback (disputes) poll failed",
+          details: { error: err instanceof Error ? err.message : String(err) },
+        })
+      }
+    }
+
+    // --- Step 5c: Refunds made at Razorpay whose webhook never arrived (LED-3) ---
+    if (new Date().getMinutes() % 10 === 5) {
+      try {
+        totalActions += await sweepUnexpectedRefunds(supabase)
+      } catch (err) {
+        console.error("refund sweep failed:", err)
+        await recordAlert(supabase, {
+          severity: "warning",
+          category: "ops",
+          title: "Refund sweep at Razorpay failed",
           details: { error: err instanceof Error ? err.message : String(err) },
         })
       }

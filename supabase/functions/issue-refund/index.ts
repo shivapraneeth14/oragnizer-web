@@ -184,7 +184,7 @@ Deno.serve(async (req) => {
         user_id: registration.user_id,
         type: "refund_initiated",
         title: "Refund Initiated",
-        body: `Refund of ₹${(refundedAmount / 100).toFixed(2)} for "${event.title}" has been initiated by the organizer.`,
+        body: `Refund of ₹${(refundedAmount / 100).toFixed(2)} for "${event.title}" has been initiated.`,
         payload: { event_id: event.id, payment_id: payment.id, registration_id: registration.id, amount: refundedAmount },
       })
     }

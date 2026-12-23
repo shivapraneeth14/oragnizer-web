@@ -90,6 +90,20 @@ t("a completed refund stays completed whatever arrives late, and the customer ca
   assertEquals((await capture(again)).action, "confirmed"); assertEquals(await wallet(w), 100000)
 })
 
+t("a notice for part of the money owed never closes the refund", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const u = await user()
+  const o = await order(w, e, u); await capture(o); await cancel(o.pay, u)
+  const settle = async (id: string, n: number) => (await one("select settle_payment_refund($1,$2,'processed',$3) r", [o.pay, id, n])).r
+  assertEquals((await settle("rfnd_partOutside1", 30000)).partial, true)
+  assertEquals((await one("select refund_status from payment_refund_history where payment_id=$1", [o.pay])).refund_status, "requested")
+  assertEquals(await wallet(w), 100000)
+  // The rest (70000) is sent by us and recorded as the whole amount.
+  const r = (await one("select complete_payment_refund($1,true,'rfnd_theRest0001','pending',100000,'x',false) r", [o.pay])).r; assert(!r.error, JSON.stringify(r))
+  assertEquals((await settle("rfnd_theRest0001", 70000)).settled, true)
+  assertEquals(await one("select refund_status, refunded_amount from payments where id=$1", [o.pay]), { refund_status: "processed", refunded_amount: 100000 })
+  assertEquals(await wallet(w), 0); await zeroSum(o.pay)
+})
+
 t("a zero settlement can never close a refund that is really owed", async () => {
   const w = await world(); const e = await w.ev("published", 100000); const u = await user()
   const o = await order(w, e, u); await capture(o); await cancel(o.pay, u)

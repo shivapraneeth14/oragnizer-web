@@ -10,6 +10,7 @@ import { settleCapture } from "../_shared/checkout-settlement.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { rupees } from "../_shared/fees.ts"
 import { recordAlert } from "../_shared/alerts.ts"
+import { reportUnexpectedRefund } from "../_shared/unexpected-refunds.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -170,7 +171,10 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
     }
   }
 
-  if (!paymentRow?.id) return
+  if (!paymentRow?.id) {
+    await reportUnexpectedRefund(supabase, entity)
+    return
+  }
 
   // A late event for an OLD (failed) refund id must never overwrite the state
   // of the current retry. Only accept the fallback match when the row has no
@@ -179,6 +183,7 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
       && paymentRow.razorpay_refund_id
       && paymentRow.razorpay_refund_id !== entity.id) {
     console.warn(`[refund-webhook] ignoring stale refund ${entity.id} for payment ${paymentRow.id} (current ${paymentRow.razorpay_refund_id})`)
+    await reportUnexpectedRefund(supabase, entity)
     return
   }
 
