@@ -81,7 +81,7 @@ describe("AccessProvider", () => {
 
   it("loads relations and subscribes to realtime access-changed signal", async () => {
     render(<AccessProvider><Probe /></AccessProvider>)
-    expect(await screen.findByTestId("relations")).toHaveTextContent("1")
+    await waitFor(() => expect(screen.getByTestId("relations")).toHaveTextContent("1"))
     expect(screen.getByTestId("active")).toHaveTextContent("c1")
     expect(h.channelOn).toHaveBeenCalledWith("broadcast", { event: "access-changed" }, expect.any(Function))
     expect(h.channelSubscribe).toHaveBeenCalled()
@@ -89,7 +89,7 @@ describe("AccessProvider", () => {
 
   it("refreshes on clvo:access-changed and removes revoked access", async () => {
     render(<AccessProvider><Probe /></AccessProvider>)
-    expect(await screen.findByTestId("relations")).toHaveTextContent("1")
+    await waitFor(() => expect(screen.getByTestId("relations")).toHaveTextContent("1"))
 
     h.fetchAccessRelations.mockResolvedValue([])
     await act(async () => {
@@ -104,7 +104,7 @@ describe("AccessProvider", () => {
 
   it("keeps the active relation reference stable when refreshed data is unchanged", async () => {
     render(<AccessProvider><Probe /></AccessProvider>)
-    expect(await screen.findByTestId("relations")).toHaveTextContent("1")
+    await waitFor(() => expect(screen.getByTestId("relations")).toHaveTextContent("1"))
     expect(activeIdentityChanges).toBe(0)
 
     // Freshly parsed objects, same values — as returned by every 30s poll.
@@ -120,7 +120,7 @@ describe("AccessProvider", () => {
 
   it("updates the active relation when permissions actually change", async () => {
     render(<AccessProvider><Probe /></AccessProvider>)
-    expect(await screen.findByTestId("relations")).toHaveTextContent("1")
+    await waitFor(() => expect(screen.getByTestId("relations")).toHaveTextContent("1"))
 
     h.fetchAccessRelations.mockResolvedValue([
       {
