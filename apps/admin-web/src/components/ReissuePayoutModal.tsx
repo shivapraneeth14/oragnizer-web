@@ -164,7 +164,7 @@ export default function ReissuePayoutModal({ isOpen, transaction, onClose, onSuc
       onClick={() => !submitting && onClose()}
     >
       <div
-        className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-neutral-200 space-y-4"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl border border-neutral-200 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between border-b border-neutral-100 pb-3">

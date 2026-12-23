@@ -41,7 +41,7 @@ export default function ModerateReportModal({ report, onClose, onDone }: { repor
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="moderate-title">
-      <form onSubmit={submit} className="w-full max-w-md space-y-4 rounded-xl bg-white p-5 shadow-lg">
+      <form onSubmit={submit} className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-xl bg-white p-5 shadow-lg">
         <h4 id="moderate-title" className="text-base font-semibold text-neutral-900">Review report: {report.reason}</h4>
         <fieldset className="space-y-2">
           <legend className="text-xs font-medium text-neutral-500">Decision</legend>

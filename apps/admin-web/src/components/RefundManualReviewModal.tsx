@@ -134,7 +134,7 @@ export default function RefundManualReviewModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-2xl rounded-2xl bg-white shadow-2xl overflow-hidden border border-neutral-200">
+      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl border border-neutral-200">
         {/* Header */}
         <div className="bg-neutral-900 px-6 py-4 text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
