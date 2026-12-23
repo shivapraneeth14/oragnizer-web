@@ -271,9 +271,14 @@ You can log in to your Chigzo Organizer Portal at any time to check the live sta
 Warm regards,
 The Chigzo Team`
 
-      sendChigzoEmail(user.email, subject, body).catch((e) => {
+      // The answer does not wait for the email, but the platform must: without
+      // waitUntil it may stop the function, and the email with it.
+      const sending = sendChigzoEmail(user.email, subject, body).catch((e) => {
         logError("create-community confirmation email error", e)
       })
+      const runtime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime
+      if (runtime) runtime.waitUntil(sending)
+      else await sending
     }
 
     return new Response(JSON.stringify({
