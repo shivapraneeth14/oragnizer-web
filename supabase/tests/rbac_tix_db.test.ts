@@ -113,9 +113,10 @@ t("scanning: every outcome is distinct, and exactly one entry per ticket", async
 
 t("attendee search is complete, paged, and hides email from staff", async () => {
   const w = await world(); const e = await w.ev(); const s = await user("Scanner"); await w.grant(s, ["check_in.scan", "check_in.view"], e)
-  await q(`with u as (insert into auth.users(id,email) select gen_random_uuid(), 'bulk'||g||'-'||$1||'@example.test' from generate_series(1,1200) g returning id,email),
-    p as (insert into profiles(id,email,first_name) select id,email,'Bulk'||split_part(email,'-',1) from u on conflict (id) do update set first_name=excluded.first_name returning id)
-    select count(*) from p`, [e])
+  // Two statements: on a full database sign-up already creates the profile.
+  await q("insert into auth.users(id,email) select gen_random_uuid(), 'bulk'||g||'-'||$1||'@example.test' from generate_series(1,1200) g", [e])
+  await q(`insert into profiles(id,email,first_name) select id,email,'Bulk'||split_part(email,'-',1) from auth.users where email like 'bulk%-'||$1||'@example.test'
+    on conflict (id) do update set first_name=excluded.first_name`, [e])
   await side(`insert into registrations(event_id,user_id,status,qr_code) select $1::uuid, id, 'confirmed', gen_random_uuid()::text from profiles where email like 'bulk%-'||$1::text||'@example.test'`, [e])
   const find = async (actor: string, query: string, mode = "lookup") => (await one("select checkin_attendees($1,$2,$3,$4,$5,20,0) r", [actor, w.c, e, mode, query])).r
   const r = await find(s, "bulk1187"); assertEquals([r.total, r.matches, r.rows.length], [1200, 1, 1]); assert(!r.rows[0].email)
