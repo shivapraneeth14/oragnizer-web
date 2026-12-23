@@ -176,6 +176,18 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
     expect(mockOnSuccess).not.toHaveBeenCalled()
   })
 
+  it("shows every part of the organizer share, including discounts chigzo pays for", async () => {
+    render(
+      <ManualPayoutModal
+        isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} community={stableCommunity}
+        events={[stableEvents[0]]} beneficiary={stableBeneficiary}
+        eventSummaries={[{ ...stableSummaries[0], gross: 470084, platformFee: 38376, promoCost: 105950, promoReversed: 0, netOrganizerTotal: 537658, remainingBalance: 537658 }]}
+      />,
+    )
+    expect((await screen.findByText("Discounts chigzo pays for")).parentElement).toHaveTextContent("+₹1,059.50")
+    expect(470084 - 38376 + 105950).toBe(537658)
+  })
+
   it("Entire Wallet pays ended events by name and never sends a payout without one (WAL-1)", async () => {
     let single = 0
     let sent: { p_allocations: { event_id: string; amount: number }[] } | null = null

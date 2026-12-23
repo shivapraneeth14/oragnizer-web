@@ -10,6 +10,9 @@ export interface EventSettlementMeta {
   gross: number
   platformFee: number
   netShare?: number
+  /** Discounts chigzo pays the organizer for, less any reversed by refunds. */
+  promoCost?: number
+  promoReversed?: number
   refunds: number
   netOrganizerTotal?: number
   settled: number
@@ -543,6 +546,14 @@ export default function ManualPayoutModal({
                           -{formatCurrency(activeEventSummary.platformFee)}
                         </span>
                       </div>
+                      {(activeEventSummary.promoCost ?? 0) > 0 && (
+                        <div>
+                          <span className="text-neutral-400 block">Discounts chigzo pays for</span>
+                          <span className="font-semibold text-neutral-800">
+                            +{formatCurrency((activeEventSummary.promoCost ?? 0) - (activeEventSummary.promoReversed ?? 0))}
+                          </span>
+                        </div>
+                      )}
                       <div>
                         <span className="text-neutral-400 block">Refunds Deducted</span>
                         <span className="font-semibold text-neutral-800">

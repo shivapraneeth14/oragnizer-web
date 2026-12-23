@@ -669,6 +669,8 @@ export default function FinancialsPage() {
       eventStatus: selectedEventItem.status,
       gross,
       platformFee,
+      promoCost: kpis.promoCost,
+      promoReversed: kpis.promoReversed,
       refunds,
       netOrganizerTotal,
       settled,
@@ -1725,6 +1727,18 @@ export default function FinancialsPage() {
               </p>
               <p className="text-[10px] text-neutral-400 mt-0.5">Platform cut</p>
             </div>
+
+            {selectedEventSummary.promoCost > 0 && (
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3">
+                <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wide">
+                  chigzo Discounts
+                </span>
+                <p className="mt-1 text-lg font-black text-neutral-900">
+                  +{formatCurrency(selectedEventSummary.promoCost - selectedEventSummary.promoReversed)}
+                </p>
+                <p className="text-[10px] text-neutral-400 mt-0.5">Paid to organizer</p>
+              </div>
+            )}
 
             {/* 3. Refunds Deducted */}
             <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3">
