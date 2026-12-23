@@ -46,3 +46,9 @@ t("privileges: every function the apps call exists and may be called", async () 
   for (const d of ["apps/admin-web/src", "apps/organizer-web/src", "apps/chigzo-web/src", "apps/mobile/lib"]) await calls(d, names)
   assertEquals(await missing(names, "authenticated"), [])
 })
+
+t("tickets: one link to a profile, so apps can join a ticket to its holder", async () => {
+  const rows = await q(`select conrelid::regclass::text t from pg_constraint where contype='f' and confrelid='public.profiles'::regclass
+    and conrelid in ('public.registrations'::regclass,'public.community_members'::regclass) group by 1 having count(*) <> 1`)
+  assertEquals(rows, [])
+})
