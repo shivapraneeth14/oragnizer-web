@@ -358,13 +358,6 @@ export default function PayoutSection({ communityId }: Props) {
           loadData()
         }
       )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "communities", filter: `id=eq.${communityId}` },
-        () => {
-          loadData()
-        }
-      )
       .subscribe()
 
     return () => {

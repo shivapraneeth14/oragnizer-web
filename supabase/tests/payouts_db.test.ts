@@ -133,3 +133,25 @@ t("a chargeback names its payment after a rebooking, is posted once, reversed on
   await report("open")
   assertEquals([(await row()).status, await held(), await wallet(w)], ["won", 0, 100000])
 })
+
+t("notices: the owner hears about every payout change, and a dispute reaches the admin until it is settled", async () => {
+  const { w, e, a } = await ready(); await end(e); await manual(a, w, 100000, e)
+  const titles = async () => (await q("select title from notifications where user_id=$1 and type='payout_update' order by created_at, id", [w.owner])).map((x) => x.title)
+  const alerts = async () => (await q("select status from admin_alerts where title='Organizer disputed a payout' and details->>'community_id'=$1", [w.c])).map((x) => x.status)
+  assertEquals(await titles(), ["Payout sent"]); assertEquals(await alerts(), [])
+  assert((await one("select body b from notifications where user_id=$1 and type='payout_update'", [w.owner])).b.includes("₹1000.00"))
+  const id = (await one("select id from payout_items where community_id=$1", [w.c])).id
+  await as(w.owner, "select organizer_dispute_manual_payout($1,$2) r", [id, "The money has not reached our account"])
+  assertEquals(await alerts(), ["open"])
+  const proof = { type: "bank_return_memo", reference: "RET-88214", description: "Bank memo shows the transfer was returned to us on Monday", attested: true }
+  await as(a, "select admin_reissue_disputed_payout($1,$2,'NEFT',null,$3) r", [id, utr(), JSON.stringify(proof)], "aal2")
+  assertEquals(await alerts(), ["resolved"]); assertEquals((await titles()).sort(), ["Payout cancelled", "Payout sent", "Payout sent"])
+  const again = (await one("select id from payout_items where community_id=$1 and status='pending_confirmation'", [w.c])).id
+  await as(w.owner, "select organizer_confirm_manual_payout($1) r", [again]); assertEquals((await titles()).length, 3)
+})
+
+t("notices: a person is told once when their team access is removed", async () => {
+  const w = await world(); const s = await user("Staff"); await w.grant(s, ["check_in.scan"])
+  for (let i = 0; i < 2; i++) await q("update organizer_access_grants set revoked_at=now() where user_id=$1", [s])
+  assertEquals((await one("select count(*)::int n from notifications where user_id=$1 and type='organizer_access_revoked'", [s])).n, 1)
+})
