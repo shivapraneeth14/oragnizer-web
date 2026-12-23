@@ -314,7 +314,7 @@ export default function CommunityDetailPage() {
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 shadow-strong sm:p-6">
             <h4 className="text-sm font-semibold text-neutral-900">Schedule closure</h4>
             <p className="mt-2 text-sm text-neutral-500">
-              Schedule {community.name} for permanent deletion. It will have a {GRACE_DAYS}-day grace period. All paid attendees will be refunded and events/registrations cancelled immediately. After {GRACE_DAYS} days the community and remaining data will be permanently deleted. This can be cancelled before the grace period expires.
+              {community.name} is hidden and stops operating now, and closes permanently after {GRACE_DAYS} days. You can cancel this until then. It is only possible once every event has ended or been cancelled and no refund, payout or balance is outstanding: closing never cancels an event or refunds anyone. Booking and payment records are kept.
             </p>
             <div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
               <button

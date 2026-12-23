@@ -70,8 +70,10 @@ export default function PaymentAccounts({ communityId }: Props) {
       loadBeneficiaries()
     } catch {
       setError("Something went wrong")
+    } finally {
+      // Also after a refusal, or the button stays stuck on "saving".
+      setSavingBeneficiary(false)
     }
-    setSavingBeneficiary(false)
   }
 
   const handleSwitchBeneficiary = async (beneficiaryId: string) => {
