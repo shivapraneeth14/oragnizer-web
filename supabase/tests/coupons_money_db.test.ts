@@ -74,6 +74,22 @@ for (const [name, kind, type, value, disc, pays, earns, promo] of [
   })
 }
 
+t("a completed refund stays completed whatever arrives late, and the customer can book again", async () => {
+  const w = await world(); const e = await w.ev("published", 100000); const u = await user()
+  const o = await order(w, e, u); await capture(o); await cancel(o.pay, u)
+  const id = `rfnd_${crypto.randomUUID()}`
+  assertEquals((await one("select complete_payment_refund($1,true,$2,'pending',100000,'x',false) r", [o.pay, id])).r.error, undefined)
+  const settle = (s: string) => one("select settle_payment_refund($1,$2,$3,100000) r", [o.pay, id, s])
+  await settle("processed"); assertEquals(await wallet(w), 0)
+  for (const s of ["pending", "queued", "processed"]) assertEquals((await settle(s)).r.ok, true)
+  const state = () => one("select p.refund_status a, h.refund_status b from payments p join payment_refund_history h on h.payment_id=p.id where p.id=$1", [o.pay])
+  assertEquals(await state(), { a: "processed", b: "processed" }); assertEquals(await wallet(w), 0)
+  await denied(q("update payment_refund_history set refund_status='pending' where payment_id=$1", [o.pay]), "completed refund")
+  await denied(q("update payments set refund_status='failed' where id=$1", [o.pay]), "completed refund")
+  const again = await order(w, e, u); assert(!again.r.error, JSON.stringify(again.r))
+  assertEquals((await capture(again)).action, "confirmed"); assertEquals(await wallet(w), 100000)
+})
+
 t("a zero settlement can never close a refund that is really owed", async () => {
   const w = await world(); const e = await w.ev("published", 100000); const u = await user()
   const o = await order(w, e, u); await capture(o); await cancel(o.pay, u)
