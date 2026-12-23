@@ -10,6 +10,7 @@
     "npm:@supabase/postgrest-js@2.112.2": "2.112.2",
     "npm:@supabase/realtime-js@2.112.2": "2.112.2",
     "npm:@supabase/storage-js@2.112.2": "2.112.2",
+    "npm:nodemailer@6.9.16": "6.9.16",
     "npm:pg@8": "8.23.1",
     "npm:postgres@*": "3.4.9"
   },
@@ -72,6 +73,9 @@
     },
     "iceberg-js@0.8.1": {
       "integrity": "sha512-1dhVQZXhcHje7798IVM+xoo/1ZdVfzOMIc8/rgVSijRK38EDqOJoGula9N/8ZI5RD8QTxNQtK/Gozpr+qUqRRA=="
+    },
+    "nodemailer@6.9.16": {
+      "integrity": "sha512-psAuZdTIRN08HKVd/E8ObdV6NO7NTBY3KsC30F7M4H1OnmLCUNaS56FpYxyb26zWLSyYF9Ozch9KYHhHegsiOQ=="
     },
     "pg-cloudflare@1.4.1": {
       "integrity": "sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ=="

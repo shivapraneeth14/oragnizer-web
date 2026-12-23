@@ -35,7 +35,7 @@ jobs:
         with:
           deno-version: v2.x
       - name: Type check every edge function against the locked versions
-        run: deno check --frozen supabase/functions/*/index.ts
+        run: deno check --frozen --node-modules-dir=none supabase/functions/*/index.ts
       - run: deno test --allow-read --allow-env --allow-net=127.0.0.1 --frozen --node-modules-dir=none supabase/tests supabase/functions/_shared
 
   typecheck-web:
@@ -132,9 +132,11 @@ jobs:
         env:
           CHECKOUT_TEST_DB_URL: postgresql://supabase_admin:postgres@127.0.0.1:54322/postgres
         run: |
+          failed=0
           for suite in supabase/tests/*_db.test.ts; do
-            deno test --allow-all --frozen --node-modules-dir=none "$suite"
+            deno test --allow-all --frozen --node-modules-dir=none "$suite" || failed=1
           done
+          exit "$failed"
       - name: Stop ephemeral local database
         if: always()
         run: supabase stop || true
