@@ -308,7 +308,10 @@ t("pause: an admin can stop new bookings everywhere, and only an admin with a se
   await denied(pause(u, true), "Not authorized")
   await side("update profiles set is_admin=true where id=$1", [admin])
   await denied(pause(admin, true, "aal1"), "Not authorized")
-  await pause(admin, true); assertEquals((await book()).ok, false)
+  const seen = async (who: string, aal = "aal2") => (await as(who, "select admin_get_sales_paused() r", [], aal)).rows[0].r
+  await denied(seen(u), "Not authorized"); await denied(seen(admin, "aal1"), "Not authorized")
+  assertEquals(await seen(admin), false)
+  await pause(admin, true); assertEquals((await book()).ok, false); assertEquals(await seen(admin), true)
   await pause(admin, false); assertEquals((await book()).ok, true)
   assertEquals((await one("select count(*)::int n from audit_log where actor_id=$1 and action in ('sales_paused','sales_resumed')", [admin])).n, 2)
 })

@@ -1,3 +1,4 @@
+import SalesPauseCard from "../components/SalesPauseCard"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { supabase } from "../supabase"
@@ -91,6 +92,8 @@ export default function DashboardPage() {
           <StatCard title="Total Memberships" value={loading ? "..." : counts.members ?? "—"} label="Total community memberships" />
         </div>
       </div>
+
+      <SalesPauseCard />
 
       {/* Financial Health & Observability Card (Stage 5 Milestone D) */}
       <div className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-xs">

@@ -54,6 +54,7 @@ export const handlers = [
   }),
 
   // Supabase RPCs
+  http.post(`${BASE_URL}/rest/v1/rpc/admin_get_sales_paused`, () => HttpResponse.json(false)),
   http.post(`${BASE_URL}/rest/v1/rpc/is_admin_account`, () => {
     return HttpResponse.json(true)
   }),
