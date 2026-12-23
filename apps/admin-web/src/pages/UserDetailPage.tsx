@@ -431,7 +431,7 @@ export default function UserDetailPage() {
                     <li key={k}>{k.replace(/_/g, " ")}: {v}</li>
                   ))}
                 </ul>
-                <p className="mt-1">Resolve these before suspending (AUTH-9).</p>
+                <p className="mt-1">Resolve these before suspending.</p>
               </div>
             ) : (
               <div className="mt-3">

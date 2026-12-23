@@ -2,6 +2,7 @@ import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
+import { SUSPENDED_MESSAGE } from "../_shared/organizer.ts"
 import { isDeletionPending, deletionPendingResponse } from "../_shared/deletion.ts"
 import { sendChigzoEmail } from "../_shared/send-email.ts"
 import { logError } from "../_shared/logger.ts"
@@ -78,6 +79,15 @@ Deno.serve(async (req) => {
     }
 
     if (await isDeletionPending(supabase, user.id)) return deletionPendingResponse(req)
+
+    const { data: suspended, error: suspendedErr } = await supabase.rpc("is_user_suspended", { p_user_id: user.id })
+    if (suspendedErr || suspended !== false) {
+      return new Response(JSON.stringify(suspendedErr
+        ? { error: "We could not check your account. Please try again." }
+        : { error: SUSPENDED_MESSAGE, code: "account_suspended" }), {
+        status: suspendedErr ? 503 : 403, headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
+    }
 
     const {
       community_name, category, description,

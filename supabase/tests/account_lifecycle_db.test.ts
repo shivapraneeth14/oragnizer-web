@@ -312,3 +312,37 @@ t("pause: an admin can stop new bookings everywhere, and only an admin with a se
   await pause(admin, false); assertEquals((await book()).ok, true)
   assertEquals((await one("select count(*)::int n from audit_log where actor_id=$1 and action in ('sales_paused','sales_resumed')", [admin])).n, 2)
 })
+
+t("suspension: no new payout account, no switch and no application; removal still works", async () => {
+  const w = await world(); const owner = (await one("select owner_id o from communities where id=$1", [w.c])).o
+  const change = (action: string, id: string | null = null, number = "xxxxxx1111", who = owner) =>
+    svc("change_payout_account", who, w.c, action, id, "Meera K", number, "HDFC0000001", "Main")
+  const rows = () => q("select id, is_active a from community_beneficiaries where community_id=$1 order by created_at, id", [w.c])
+  assertEquals((await change("add")).ok, true); assertEquals((await change("add", null, "xxxxxx2222")).ok, true)
+  assertEquals((await change("add")).error, "duplicate_account")
+  assertEquals((await change("add", null, "xxxxxx9999", await user())).error, "not_owner")
+  const off = (await rows()).find((r: { a: boolean }) => !r.a)!.id; const on = (await rows()).find((r: { a: boolean }) => r.a)!.id
+  assertEquals((await change("remove", on)).error, "account_active")
+  await side("update profiles set suspended_at=now(), suspension_reason='Account takeover' where id=$1", [owner])
+  assertEquals((await change("add", null, "xxxxxx3333")).error, "account_suspended")
+  assertEquals((await change("switch", off)).error, "account_suspended")
+  // The table refuses too, whatever code writes to it.
+  await denied(q("insert into community_beneficiaries(community_id,cashfree_beneficiary_id,account_holder,bank_account_number,bank_ifsc,is_active) values ($1,'x','X','xxxxxx4444','HDFC0000001',false)", [w.c]), "account_suspended")
+  await q("update community_beneficiaries set is_active=false where id=$1", [on])
+  await denied(q("update community_beneficiaries set is_active=true where id=$1", [off]), "account_suspended")
+  await denied(q("insert into community_applications(user_id,community_name,category,description,city,state,country,contact_email,contact_phone,rules,status) values ($1,'S','Music','x','Pune','Maharashtra','India','a@example.test','1','Be kind','pending')", [owner]), "account_suspended")
+  await q("delete from community_beneficiaries where id=$1", [off])
+  await side("update profiles set suspended_at=null where id=$1", [owner])
+  assertEquals((await change("switch", on)).ok, true)
+})
+
+t("payout accounts: switching at the same time always leaves exactly one in use", async () => {
+  const w = await world(); const owner = (await one("select owner_id o from communities where id=$1", [w.c])).o
+  const change = (...a: unknown[]) => svc("change_payout_account", owner, w.c, ...a)
+  const added = await Promise.all(Array.from({ length: 6 }, (_, i) => change("add", null, "Meera K", `xxxxxx000${i}`, "HDFC0000001", "A")))
+  assert(added.every((r) => r.ok))
+  const ids = (await q("select id from community_beneficiaries where community_id=$1", [w.c])).map((r: { id: string }) => r.id)
+  await Promise.all(Array.from({ length: 24 }, (_, i) => change("switch", ids[i % ids.length])))
+  const s = await one("select count(*) filter (where b.is_active)::int n, bool_and(not b.is_active or c.cashfree_beneficiary_id=b.cashfree_beneficiary_id) same from community_beneficiaries b join communities c on c.id=b.community_id where c.id=$1", [w.c])
+  assertEquals([s.n, s.same], [1, true])
+})
