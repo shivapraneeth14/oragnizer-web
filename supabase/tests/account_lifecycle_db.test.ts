@@ -349,3 +349,13 @@ t("payout accounts: switching at the same time always leaves exactly one in use"
   const s = await one("select count(*) filter (where b.is_active)::int n, bool_and(not b.is_active or c.cashfree_beneficiary_id=b.cashfree_beneficiary_id) same from community_beneficiaries b join communities c on c.id=b.community_id where c.id=$1", [w.c])
   assertEquals([s.n, s.same], [1, true])
 })
+
+t("deletion: staff access stops while deletion is scheduled and returns if the account is kept", async () => {
+  const w = await world(); const e = await w.ev(); const staff = await user()
+  const may = async () => (await as(staff, "select has_event_permission($1,'check_in.scan') r", [e])).rows[0].r
+  await q("insert into community_members(community_id,user_id,role) values ($1,$2,'MEMBER') on conflict do nothing", [w.c, staff])
+  await q("insert into organizer_access_grants(community_id,user_id,email,permissions,granted_by,activated_at) select $1,$2,email,array['check_in.scan','check_in.view'],(select owner_id from communities where id=$1),now() from profiles where id=$2", [w.c, staff])
+  assertEquals(await may(), true)
+  assertEquals((await start(staff)).ok, true); assertEquals(await may(), false)
+  assertEquals((await cancel(staff)).cancelled, true); assertEquals(await may(), true)
+})
