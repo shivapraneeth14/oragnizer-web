@@ -245,6 +245,12 @@ t("a late capture with no seat left is refunded in full, once", async () => {
   const s = await state(c)
   assertEquals([s.pay, s.refund, s.sales, s.booked], ["refunded", "processed", 0, 1])
   assertEquals((await settleCapture(db, ref(c), late, rz.deps())).state, "refund", "a replay is not a booking")
+  // The payment row is reused by the next booking, so the record itself names the capture.
+  const named = () => q("select razorpay_payment_id from payment_refund_history where payment_id = $1", [c.payment])
+  assertEquals(await named(), [{ razorpay_payment_id: late.id }])
+  await q("update payment_refund_history set razorpay_payment_id = 'pay_other' where payment_id = $1", [c.payment])
+    .then(() => assert(false, "a refund was moved to another capture"), (e) => assert(/another capture/.test(String(e)), String(e)))
+  assertEquals(await named(), [{ razorpay_payment_id: late.id }])
 })
 
 t("webhook, client check, cleanup and worker racing on one capture book it once", async () => {
@@ -262,6 +268,10 @@ t("webhook, client check, cleanup and worker racing on one capture book it once"
     assertEquals([s.reg, s.pay, s.ord, s.sales, s.booked], ["confirmed", "success", "won", 1, 1])
     const w = await one("select count(*)::int n from financial_journal where payment_id = $1 and account like 'organizer%'", [c.payment]).catch(() => null)
     if (w) assert(w.n <= 1)
+    // One notice per booking, with a link to the event: two were sent before.
+    const notices = await q("select type, payload from notifications where user_id = $1", [c.user])
+    assertEquals(notices.map((n: { type: string }) => n.type), ["registration_confirmed"])
+    assertEquals(notices[0].payload.id, ev.id)
   }
   assertEquals(rz.refunds, [])
 })
