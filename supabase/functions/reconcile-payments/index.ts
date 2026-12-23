@@ -1,4 +1,5 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
+import { rupees } from "../_shared/fees.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { recordAlert } from "../_shared/alerts.ts"
@@ -124,7 +125,7 @@ async function processRefund(paymentId: string, amount: number, reason: string):
         ? {
             commission_amount: payment.platform_fee,
             reason,
-            note: `Platform commission zeroed — customer refunded the full ₹${(Number(payment.amount) / 100).toFixed(0)} including our fee`,
+            note: `Platform commission zeroed — customer refunded the full ${rupees(Number(payment.amount))} including our fee`,
           }
         : {
             fee_amount: payment.platform_fee,
@@ -192,7 +193,7 @@ async function flagExhausted(
         if (!reg?.user_id) return
 
         const amount = Number(pay.refund_amount_due ?? pay.amount ?? 0)
-        const amountText = `₹${(amount / 100).toFixed(0)}`
+        const amountText = rupees(amount)
         const eventTitle = (reg as any).events?.title ?? "your booking"
 
         await supabase.from("notifications").insert({

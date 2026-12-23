@@ -8,6 +8,8 @@ import { refundSyncRowTrustworthy } from "../_shared/payments.ts"
 import { logError } from "../_shared/logger.ts"
 import { settleCapture } from "../_shared/checkout-settlement.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
+import { rupees } from "../_shared/fees.ts"
+import { recordAlert } from "../_shared/alerts.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -60,7 +62,7 @@ async function processRefund(paymentId: string, amount: number, reason: string =
         details: {
           commission_amount: platformFee,
           reason,
-          note: `Platform commission zeroed — customer refunded the full ₹${(Number(payment.amount) / 100).toFixed(0)} including our fee`,
+          note: `Platform commission zeroed — customer refunded the full ${rupees(Number(payment.amount))} including our fee`,
         },
       })
     }
@@ -71,7 +73,7 @@ async function processRefund(paymentId: string, amount: number, reason: string =
         user_id: registration.user_id,
         type: "refund_initiated",
         title: "Refund Initiated",
-        body: `Refund of ₹${(Number(amount) / 100).toFixed(0)} for "${eventTitle ?? "your booking"}" is being processed.`,
+        body: `Refund of ${rupees(Number(amount))} for "${eventTitle ?? "your booking"}" is being processed.`,
         payload: { payment_id: paymentId, event_id: registration.event_id ?? null, amount, refund_id: outcome.refund_id ?? null },
       })
     }
@@ -90,6 +92,21 @@ async function processRefund(paymentId: string, amount: number, reason: string =
 // Keep payments.refund_status in sync with Razorpay refund webhooks so the
 // reconcile retry job can see the real state (pending/failed/queued instead
 // of a guessed "requested").
+async function reportRefundSyncError(e: unknown, paymentId: string, entity: any): Promise<void> {
+  // A database or network failure (it carries a code) may pass: let the request
+  // fail so Razorpay delivers again. A refusal by our own rules will not change
+  // on its own, so an admin has to look at it.
+  if (!(e instanceof Error) || "code" in e) throw e
+  logError("refund-webhook refused", e)
+  await recordAlert(supabase, {
+    severity: "critical",
+    category: "payment",
+    dedupeKey: entity.id,
+    title: "A refund update from Razorpay could not be recorded",
+    details: { payment_id: paymentId, razorpay_refund_id: entity.id, status: entity.status, reason: e.message },
+  })
+}
+
 async function syncRefundState(entity: any, _eventType: string): Promise<void> {
   if (!entity?.id) return
 
@@ -175,7 +192,7 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
     try {
       await markRefundFailed(supabase, paymentRow.id, entity.id, entity.amount)
     } catch (e) {
-      console.error("[refund-webhook] failed to record refund failure:", e)
+      await reportRefundSyncError(e, paymentRow.id, entity)
     }
   } else {
     // processed -> debit the organizer once and close the debt.
@@ -183,7 +200,7 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
     try {
       await settleRefund(supabase, paymentRow.id, entity.id, refundStatus, entity.amount)
     } catch (e) {
-      console.error("[refund-webhook] settle_payment_refund failed:", e)
+      await reportRefundSyncError(e, paymentRow.id, entity)
     }
   }
 
@@ -233,17 +250,18 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
         .maybeSingle()
 
       if (!alreadyNotified) {
-        const amountText = `₹${(Number(entity.amount ?? 0) / 100).toFixed(0)}`
+        const amountText = rupees(Number(entity.amount ?? 0))
         const titleText = eventTitle ? `"${eventTitle}"` : "your booking"
-        const cancelledRefund = regRow?.refund_reason === "registration_cancellation" ||
-          regRow?.refund_reason === "event_cancellation"
+        // A cancelled event cannot be booked again, so only a customer's own
+        // cancellation invites them back.
+        const cancelledRefund = regRow?.refund_reason === "registration_cancellation"
         await supabase.from("notifications").insert({
           user_id: reg.user_id,
           type: "refund_completed",
           title: "Refund Completed",
           body: cancelledRefund
             ? `Refund of ${amountText} for ${titleText} is complete — you can rebook your spot now.`
-            : `Refund of ${amountText} has been credited back to your account.`,
+            : `Refund of ${amountText} for ${titleText} has been sent back to your original payment method.`,
           payload: { payment_id: paymentRow.id, event_id: reg.event_id ?? null, amount: entity.amount ?? null, refund_id: entity.id, rebookable: cancelledRefund },
         })
       }
@@ -312,16 +330,19 @@ Deno.serve(async (req) => {
     const razorpayEventId = razorpayHeaderId || `${eventEntity.id}_${eventType}`.replaceAll("_", "")
 
     if (isRefundSync) {
-      const { data: dedupResult } = await supabase
-        .rpc("try_process_webhook", {
-          p_webhook_id: razorpayEventId,
-          p_provider: "razorpay",
-          p_event_type: eventType,
-        })
-      if (dedupResult === false) {
-        return new Response("Already processed", { status: 200 })
-      }
+      const { data: seen, error: seenErr } = await supabase
+        .from("processed_webhooks").select("id").eq("id", razorpayEventId).maybeSingle()
+      if (seenErr) throw seenErr
+      if (seen) return new Response("Already processed", { status: 200 })
+      // Every step is safe to repeat, so the delivery is recorded only after it
+      // has succeeded: a crash answers 500 and Razorpay's retry finishes the work.
       await syncRefundState(eventEntity, eventType)
+      const { error: recordErr } = await supabase.rpc("try_process_webhook", {
+        p_webhook_id: razorpayEventId,
+        p_provider: "razorpay",
+        p_event_type: eventType,
+      })
+      if (recordErr) logError("verify-payment-webhook dedup record", recordErr)
       return new Response("OK", { status: 200 })
     }
 

@@ -38,3 +38,11 @@ export function platformFeeForTicket(
 export function roundHalfUp(value: number): number {
   return Math.floor(value + 0.5)
 }
+
+/** Paise as customers read it: ₹350, ₹424.15, ₹1,06,000. Never rounded. */
+export function rupees(paise: number): string {
+  return `₹${(paise / 100).toLocaleString("en-IN", {
+    minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`
+}

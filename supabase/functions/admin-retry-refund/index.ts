@@ -1,4 +1,5 @@
 import { adminMfaRequiredResponse, adminMfaSatisfied } from "../_shared/admin-mfa.ts"
+import { rupees } from "../_shared/fees.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
@@ -179,7 +180,7 @@ Deno.serve(async (req) => {
         user_id: registration.user_id,
         type: "refund_initiated",
         title: "Refund Retry Initiated",
-        body: `We have retried your ₹${(amount / 100).toFixed(0)} refund with the payment provider. You will be notified once it completes.`,
+        body: `We have retried your ${rupees(Number(amount))} refund with the payment provider. You will be notified once it completes.`,
         payload: {
           payment_id: payment.id,
           registration_id: registration.id,
