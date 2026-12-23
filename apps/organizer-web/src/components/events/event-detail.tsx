@@ -17,6 +17,7 @@ import type { Event, Profile, Payment } from "shared"
 import { useOptionalAccess } from "../../access-context"
 import CancellationProgressModal from "./cancellation-progress-modal"
 import RestrictUserDialog from "./restrict-user-dialog"
+import { formatRupees } from "../../lib/format-money"
 
 const PAGE = 100
 
@@ -96,8 +97,7 @@ function formatDateTime(dateStr: string) {
 }
 
 function formatPrice(paise: number) {
-  if (paise === 0) return "Free"
-  return `₹${(paise / 100).toLocaleString("en-IN")}`
+  return paise === 0 ? "Free" : formatRupees(paise)
 }
 
 function formatTimeAgo(dateStr: string) {
@@ -823,7 +823,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                     : "font-semibold text-neutral-500 hover:text-neutral-700"
                 }`}
               >
-                Discussion {!messagesLoading && `(${messages.length})`}
+                Discussion {activeTab === "discussion" && !messagesLoading && `(${messages.length})`}
                 {activeTab === "discussion" && (
                   <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-cluvo-primary" />
                 )}
@@ -901,7 +901,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                   </span>
                                   {payment.amount > 0 && (
                                     <span className="font-medium text-neutral-600" title="Amount paid">
-                                      ₹{(payment.amount / 100).toFixed(0)}
+                                      {formatRupees(payment.amount)}
                                     </span>
                                   )}
                                 </>
@@ -955,7 +955,7 @@ export default function EventDetail({ event, onEdit, onCancel, onClose, onCheckI
                                     </span>
                                     {payment.amount > 0 && (
                                       <span className="ml-2 text-xs font-semibold text-neutral-600">
-                                        ₹{(payment.amount / 100).toFixed(0)}
+                                        {formatRupees(payment.amount)}
                                       </span>
                                     )}
                                   </>

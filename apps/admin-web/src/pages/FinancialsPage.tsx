@@ -1581,7 +1581,7 @@ export default function FinancialsPage() {
               <option value="all">🌟 All Events (Entire Community Statement)</option>
               {events.map((ev) => (
                 <option key={ev.id} value={ev.id}>
-                  {ev.title} (₹{ev.price / 100})
+                  {ev.title} ({formatCurrency(ev.price)})
                 </option>
               ))}
             </select>

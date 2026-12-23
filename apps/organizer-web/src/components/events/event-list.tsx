@@ -1,3 +1,4 @@
+import { formatRupees } from "../../lib/format-money"
 import { useState } from "react"
 import { copyText } from "../../lib/clipboard"
 import { cloudinaryImageUrl } from "../../lib/cloudinary"
@@ -270,7 +271,7 @@ export default function EventList({
                       <span>{event.booked_count || 0} / {event.capacity}</span>
                     )}
                     {event.price > 0 ? (
-                      <span className="font-medium text-neutral-700">₹{event.price / 100}</span>
+                      <span className="font-medium text-neutral-700">{formatRupees(event.price)}</span>
                     ) : (
                       <span className="text-green-600">Free</span>
                     )}
