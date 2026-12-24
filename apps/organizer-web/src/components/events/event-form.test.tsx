@@ -3,7 +3,7 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import EventForm from "./event-form"
 import type { EventFormData } from "../../hooks/use-events"
-import { composeDescription, parseDescription } from "../../hooks/use-events"
+import { composeDescription, parseDescription, toDatetimeLocal } from "../../hooks/use-events"
 
 const { mockUploadImage, mockUploadVideo } = vi.hoisted(() => ({
   mockUploadImage: vi.fn(),
@@ -123,6 +123,25 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     // Nobody booked, or the schedule is the same: no question.
     render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
     await save(); await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(1))
+  })
+
+  it("only lets a running event end later, and promises no refund", async () => {
+    const at = (h: number) => toDatetimeLocal(new Date(Date.now() + h * 3600000).toISOString())
+    const initial: EventFormData = {
+      title: "Concert", description: "A show", image_url: "", video_url: "", category: "Music", start_date: at(-1), end_date: at(2),
+      location: "Hall", latitude: "12.9", longitude: "77.6", capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+    render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    expect(document.getElementById("event-start-date")).toBeDisabled()
+    const end = document.getElementById("event-end-date")!, save = () => userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    fireEvent.change(end, { target: { value: at(1) } }); await save()
+    expect(screen.getByText(/can only be moved later/)).toBeTruthy(); expect(screen.queryByRole("alertdialog")).toBeNull()
+    fireEvent.change(end, { target: { value: at(4) } }); await save()
+    const ask = screen.getByRole("alertdialog")
+    expect(ask).toHaveTextContent("Extend this event?"); expect(ask).toHaveTextContent("no right to a refund"); expect(ask).not.toHaveTextContent(/may cancel|earnings/)
+    await userEvent.click(screen.getByRole("button", { name: "Yes, extend" }))
+    await waitFor(() => expect(mockOnSave).toHaveBeenCalledWith(expect.objectContaining({ start_date: initial.start_date, end_date: at(4) })))
   })
 
   it("does not talk about refunds when a free event is rescheduled", async () => {

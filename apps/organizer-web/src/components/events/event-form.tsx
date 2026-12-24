@@ -50,6 +50,8 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
     initial?.description ? parseDescription(initial.description) : emptyDescriptionFields
   )
   const [askReschedule, setAskReschedule] = useState(false)
+  // A running event keeps its start and can only end later. The database enforces it.
+  const started = initial?.status === "published" && new Date(initial.start_date) <= new Date()
   const inputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const videoAbortRef = useRef<AbortController | null>(null)
@@ -238,6 +240,12 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
       errs.end = "End date is required"
     } else if (form.start_date && new Date(form.end_date) <= new Date(form.start_date)) {
       errs.end = "End date must be after start date"
+    } else if (started && new Date(form.end_date) < new Date(initial!.end_date)) {
+      errs.end = "This event has started, so its end time can only be moved later"
+    }
+    // The event started while this form was open.
+    if (started && form.start_date !== initial!.start_date) {
+      errs.start = "This event has started, so its start time can no longer be changed"
     }
 
     setErrors(errs)
@@ -493,9 +501,10 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
                 aria-describedby={errors.start ? "event-start-error" : undefined}
                 onChange={(e) => { setErrors((p) => ({ ...p, start: undefined })); update("start_date", e.target.value) }}
                 min={initial ? undefined : toDatetimeLocal(new Date().toISOString())}
+                disabled={started && form.start_date === initial!.start_date}
                 className={`w-full rounded-lg border px-3.5 py-2 text-sm outline-none transition focus:ring-1 focus:ring-cluvo-primary/20 ${
                   errors.start ? "border-red-400 focus:border-red-500" : "border-neutral-300 focus:border-cluvo-primary"
-                }`}
+                } disabled:bg-neutral-100 disabled:text-neutral-500`}
               />
               {errors.start && <p id="event-start-error" className="mt-1 text-xs text-red-500">{errors.start}</p>}
             </div>
@@ -513,6 +522,8 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
               {errors.end && <p id="event-end-error" className="mt-1 text-xs text-red-500">{errors.end}</p>}
             </div>
           </div>
+
+          {started && <p className="text-xs text-neutral-500">This event has started. Its start time is fixed, but you can move the end time later.</p>}
 
           {/* Location pin */}
           <div>
@@ -659,16 +670,16 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
           </div>
           {askReschedule && (
             <div ref={showQuestion} tabIndex={-1} role="alertdialog" aria-labelledby="reschedule-title" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-              <p id="reschedule-title" className="font-semibold">Reschedule this event?</p>
+              <p id="reschedule-title" className="font-semibold">{started ? "Extend this event?" : "Reschedule this event?"}</p>
               <p className="mt-1">
-                {bookings === 1 ? "1 ticket stays" : `${bookings} tickets stay`} valid for the new date. Everyone who booked is told in the app and may cancel{" "}
-                {Number(form.price) > 0
+                {bookings === 1 ? "1 ticket stays" : `${bookings} tickets stay`} valid{started ? "" : " for the new date"}. Everyone who booked is told in the app{started ? ". An extension gives no right to a refund." : " and may cancel "}
+                {started ? "" : Number(form.price) > 0
                   ? `for a refund of the ticket price until ${scheduleText(form.start_date)}. Those refunds come out of your earnings.`
                   : `until ${scheduleText(form.start_date)}.`}
               </p>
               <p className="mt-2 text-xs">Before: {scheduleText(initial!.start_date)} to {scheduleText(initial!.end_date)}<br />New: {scheduleText(form.start_date)} to {scheduleText(form.end_date)}</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={() => void save()} disabled={saving} className="chigzo-btn chigzo-btn-primary disabled:opacity-50">Yes, reschedule</button>
+                <button type="button" onClick={() => void save()} disabled={saving} className="chigzo-btn chigzo-btn-primary disabled:opacity-50">{started ? "Yes, extend" : "Yes, reschedule"}</button>
                 <button type="button" onClick={() => setAskReschedule(false)} className="rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100">Go back</button>
               </div>
             </div>

@@ -46,6 +46,23 @@ t("a payout without an event is refused in every form, and so is one before the 
   assertEquals((await one("select count(*) n from payout_transfers where community_id=$1", [w.c])).n, 0, "nothing half-written")
 })
 
+t("an extended event is paid out after its new end only, also when both happen at once", async () => {
+  const { w, e, a } = await ready(); await settle(e)
+  const ends = (x: string) => side(`update events set start_date=now()-interval '3 hours', end_date=clock_timestamp()+interval '${x}' where id=$1`, [e])
+  await ends("1 second"); await as(w.owner, "update events set end_date=end_date+interval '1 hour' where id=$1", [e])
+  await new Promise((r) => setTimeout(r, 1200))
+  await denied(manual(a, w, 1000, e), "not officially ended"); assertEquals(await payouts(w), 0)
+  // The extension is saved just before the end; the payout is asked for just after it.
+  await ends("600 milliseconds")
+  const both = await Promise.allSettled([
+    as(w.owner, "with x as (update events set end_date=end_date+interval '1 hour' where id=$1 returning id) select pg_sleep(1.5) from x", [e]),
+    new Promise((r) => setTimeout(r, 900)).then(() => manual(a, w, 1000, e)),
+  ])
+  assertEquals(both.map((x) => x.status), ["fulfilled", "rejected"]); assertEquals(await payouts(w), 0)
+  await over(e); await denied(as(w.owner, "update events set end_date=now()+interval '1 hour' where id=$1", [e]), "has ended")
+  assertEquals((await manual(a, w, 1000, e)).ok ?? true, true); assertEquals(await payouts(w), 1)
+})
+
 t("one unfinished event stops the whole combined payout", async () => {
   const { w, e, a } = await ready(); const later = await w.ev("published", 50000); await sell(w, later, 50000); await end(e)
   await denied(combined(a, w, [{ event_id: e, amount: 100000 }, { event_id: later, amount: 50000 }]), "not officially ended")

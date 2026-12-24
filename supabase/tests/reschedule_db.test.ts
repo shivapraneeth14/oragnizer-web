@@ -86,7 +86,7 @@ t("who may reschedule, and what can never be a new schedule", async () => {
   assertEquals([await one("select start_date s from events where id=$1", [e]), await changes(e)], [before, 0])
   await denied(move(w.owner, e, "-1 hours", "8 hours"), "past"); await denied(move(w.owner, e, "5 hours", "4 hours"), "after start")
   await side("update events set start_date=now()-interval '1 hour' where id=$1", [e])
-  await denied(as(w.owner, "update events set end_date=now()-interval '1 minute' where id=$1", [e]), "must be in the future") // would unlock the payout
+  await denied(as(w.owner, "update events set end_date=now()-interval '1 minute' where id=$1", [e]), "only be moved later") // would unlock the payout
   await side("update events set cancellation_requested_at=now(), start_date=now()+interval '2 days' where id=$1", [e])
   await denied(move(w.owner, e, "5 days", "6 days"), "cancellation decision")
   await side("update events set cancellation_requested_at=null, status='cancelling' where id=$1", [e]); await denied(move(w.owner, e, "5 days", "6 days"))
@@ -107,4 +107,84 @@ t("only a real change counts, moving back keeps the right, and the history is re
   await denied(as(w.owner, "insert into event_schedule_changes select * from event_schedule_changes"), "permission denied")
   await denied(q("update event_schedule_changes set new_start=now() where event_id=$1", [e])); await denied(q("delete from event_schedule_changes where event_id=$1", [e]))
   await denied(as(g.u, "select cancellation_terms($1)", [g.id]), "permission denied")
+})
+
+// --- a running event: fixed start, later end only, no new refund right
+const live = (e: string, ends = "1 hour") => side(`update events set start_date=now()-interval '1 hour', end_date=now()+interval '${ends}' where id=$1`, [e])
+const extend = (who: string, e: string, by = "3 hours") => as(who, `update events set end_date=end_date+interval '${by}' where id=$1`, [e])
+const sched = async (e: string) => { const x = await one("select start_date s, end_date e from events where id=$1", [e]); return [x.s.getTime(), x.e.getTime()] }
+
+t("a running event: start fixed, end only later, by authorized people only", async () => {
+  const w = await world(), e = await w.ev("published", 100000), staff = await user(), viewer = await user()
+  await w.grant(staff, ["events.edit"], e); await w.grant(viewer, ["events.view"], e)
+  const b = await sold(w, e); await live(e); const was = await sched(e)
+  await denied(move(w.owner, e, "5 hours", "8 hours"), "start time can no longer")
+  await denied(as(w.owner, "update events set start_date=start_date-interval '1 hour' where id=$1", [e]), "start time can no longer")
+  await denied(extend(w.owner, e, "-10 minutes"), "only be moved later")
+  await denied(as(w.owner, "update events set status='draft' where id=$1", [e]))
+  for (const u of [viewer, b.u]) await extend(u, e).catch(() => {})
+  assertEquals([await sched(e), await changes(e)], [was, 0])
+  // The rule holds below the apps too.
+  await denied(q("update events set start_date=now()+interval '1 day', end_date=now()+interval '2 days' where id=$1", [e]), "start time can no longer")
+  await denied(q("update events set end_date=now() where id=$1", [e]), "only be moved later")
+  // Saving the form without a change of schedule sends whole minutes.
+  await as(w.owner, "update events set title='Renamed', start_date=date_trunc('minute',start_date), end_date=date_trunc('minute',end_date) where id=$1", [e])
+  assertEquals([await sched(e), await changes(e)], [was, 0])
+  await extend(staff, e); const now = await sched(e); assertEquals([now[0], now[1] - was[1]], [was[0], 3 * 3600_000])
+  const h = await one("select extended x, changed_by c from event_schedule_changes where event_id=$1", [e]); assertEquals(h, { x: true, c: staff })
+  // Nobody booked: still no way round through a draft.
+  const empty = await w.ev(); await live(empty); await denied(as(w.owner, "update events set status='draft' where id=$1", [empty]), "back to draft")
+  await denied(as(w.owner, "update events set status='draft', start_date=now()+interval '1 day', end_date=now()+interval '2 days' where id=$1", [empty]), "back to draft")
+})
+
+t("ended, completed, cancelling and cancelled events, and one waiting for a decision, are neither rescheduled nor extended", async () => {
+  const w = await world()
+  for (const set of ["end_date=now()-interval '1 second'", "status='completed'", "status='cancelling'", "status='cancelled'", "cancellation_requested_at=now()"]) {
+    const e = await w.ev(); await live(e); await side(`update events set ${set} where id=$1`, [e]); const was = await sched(e)
+    for (const run of [() => extend(w.owner, e), () => move(w.owner, e, "5 hours", "8 hours"), () => q("update events set end_date=now()+interval '5 days' where id=$1", [e])]) await denied(run())
+    assertEquals([await sched(e), await changes(e)], [was, 0], set)
+  }
+  // Moving the dates in the same step as a cancellation is refused as well.
+  const e = await w.ev(); await denied(q("update events set status='cancelled', end_date=end_date+interval '1 day' where id=$1", [e]), "cannot be changed")
+})
+
+t("an extension tells everyone, gives no refund right, and leaves an earlier reschedule as it was", async () => {
+  const w = await world(), e = await w.ev("published", 100000), early = await sold(w, e)
+  await move(w.owner, e, "5 hours", "8 hours"); const late = await sold(w, e); const seen = await terms(early.u, e)
+  await side("update event_schedule_changes set changed_at=now()-interval '3 hours' where event_id=$1", [e])
+  await side("update payment_orders set created_at=now()-interval '4 hours' where payment_id=$1", [early.pay])
+  await side("update payment_orders set created_at=now()-interval '2 hours' where payment_id=$1", [late.pay])
+  const third = await sold(w, e); await as(w.owner, "select scan_ticket($1,null,$2,null,null)", [w.owner, third.reg]).catch(() => scan(w.owner, null, { reg: third.reg }))
+  await live(e); await extend(w.owner, e)
+  for (const x of [early, late, third]) {
+    const n = await q("select body, payload from notifications where user_id=$1 and title='Event extended'", [x.u]); assertEquals(n.length, 1)
+    assert(n[0].body.includes("now runs until") && n[0].body.includes("Your ticket stays valid")); assert(!/refund|attend"|price back/i.test(n[0].body), n[0].body)
+    assertEquals([n[0].payload.extended, n[0].payload.rescheduled], [true, undefined])
+  }
+  const m = await terms(early.u, e); assertEquals([m.rescheduled, m.previous_start, m.in_time], [true, seen.previous_start, false])
+  assertEquals([(await terms(late.u, e)).rescheduled, (await terms(late.u, e)).in_time], [false, false])
+  for (const x of [early, late]) assertEquals((await cancel(x.pay, x.u)).error, "cancellation_closed")
+})
+
+t("an extended event sells and checks in until the new end, then closes", async () => {
+  const w = await world(), e = await w.ev("published", 100000), open = await buy(w, e); await live(e, "3 seconds"); await extend(w.owner, e, "1 hour")
+  await new Promise((r) => setTimeout(r, 3300))                                  // past the old end
+  await open.done(); const b = await sold(w, e)
+  const code = async (r: string) => (await one("select qr_code c from registrations where id=$1", [r])).c
+  assertEquals((await scan(w.owner, await code(b.reg))).code, "checked_in")
+  assertEquals((await cancel(open.pay, open.u)).error, "cancellation_closed")
+  await side("update events set end_date=now()-interval '1 second' where id=$1", [e])
+  assertEquals((await scan(w.owner, await code(open.reg))).code, "event_ended")
+  assertEquals((await one("select reserve_ticket_capacity($1,$2,600) r", [e, await user()])).r.error, "event_ended")
+  await denied(extend(w.owner, e), "has ended")
+})
+
+t("the start passes while somebody saves a new date: whoever holds the event second sees it running", async () => {
+  const w = await world(), e = await w.ev(); await w.ticket(e)
+  await side("update events set start_date=clock_timestamp()+interval '1 second', end_date=now()+interval '1 hour' where id=$1", [e])
+  const r = await Promise.allSettled([
+    q("with l as materialized (select id from events where id=$1 for update) select pg_sleep(1.6) from l", [e]),
+    new Promise((ok) => setTimeout(ok, 200)).then(() => move(w.owner, e, "5 hours", "8 hours")),
+  ])
+  assertEquals(r.map((x) => x.status), ["fulfilled", "rejected"]); assertEquals(await changes(e), 0)
 })
