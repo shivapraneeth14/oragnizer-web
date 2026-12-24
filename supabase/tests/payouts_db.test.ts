@@ -219,3 +219,10 @@ t("health: an open critical alert or a failed refund prevents HEALTHY, and one s
   await side("update payout_items set amount=amount-1 where community_id=$1", [w.c]); assert(s.pay)
   assertEquals((await as(a, "select run_financial_reconciliation(null,1) r", [], "aal2")).rows[0].r.summary.truncated, true)
 })
+
+t("exhausted refund: one notice per refund, and a later refund gets its own", async () => {
+  const { s } = await ready(); const k = crypto.randomUUID()
+  const say = (key: string) => q("insert into payment_audit_log(action,payment_id,details) values ('refund_retry_exhausted',$1,jsonb_build_object('refund_key',$2::text))", [s.pay, key])
+  const all = await Promise.allSettled(Array.from({ length: 6 }, () => say(k))); assertEquals(all.filter((r) => r.status === "fulfilled").length, 1)
+  await say(crypto.randomUUID())
+})

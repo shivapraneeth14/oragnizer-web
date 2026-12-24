@@ -149,21 +149,16 @@ async function flagExhausted(
   return await flagRefundExhausted(
     { paymentId, attempts, note },
     {
-      hasAudit: async (id) => {
-        const { data } = await supabase
-          .from("payment_audit_log")
-          .select("id")
-          .eq("payment_id", id)
-          .eq("action", "refund_retry_exhausted")
-          .maybeSingle()
-        return Boolean(data)
-      },
+      // The database keeps one notice per refund (REC-11): insertAudit is the
+      // gate, so a failed read or a second run can never send it twice.
+      hasAudit: () => Promise.resolve(false),
       insertAudit: async (id, attempts, note) => {
         const { error } = await supabase.from("payment_audit_log").insert({
           action: "refund_retry_exhausted",
           payment_id: id,
-          details: { note, attempts },
+          details: { note, attempts, refund_key: await refundKey(id) },
         })
+        if (error?.code === "23505") return false
         if (error) {
           console.error(`Failed to record refund_retry_exhausted for ${id}:`, error)
           return false
@@ -175,7 +170,7 @@ async function flagExhausted(
           severity: "critical",
           category: "payment",
           title: "Refund retries exhausted for payment",
-          dedupeKey: `refund_retry_exhausted:${id}`,
+          dedupeKey: `refund_retry_exhausted:${await refundKey(id)}`,
           details: { payment_id: id, attempts, note },
         })
       },
@@ -241,6 +236,18 @@ async function flagExhausted(
       },
     },
   )
+}
+
+/** Names one refund. A payment row is reused after a rebooking; its refund history row is not. */
+async function refundKey(paymentId: string): Promise<string> {
+  const { data, error } = await supabase
+    .from("payment_refund_history")
+    .select("id")
+    .eq("payment_id", paymentId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+  if (error) throw error
+  return data?.[0]?.id ?? paymentId
 }
 
 // Rows already at the cap are excluded by the retry query below, so without

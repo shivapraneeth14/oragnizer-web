@@ -266,7 +266,8 @@ Deno.serve(async (req) => {
           await cancelTicket(task, "refund_issued")
 
           const platformFee = Math.max(Number(payment.platform_fee ?? 0), 0)
-          if (platformFee > 0) {
+          // A payment that never became a booking is refunded in full: no fee was kept.
+          if (platformFee > 0 && refundAmount + platformFee <= Number(payment.amount)) {
             await supabase.from("payment_audit_log").insert({
               action: "platform_fee_kept",
               payment_id: payment.id,

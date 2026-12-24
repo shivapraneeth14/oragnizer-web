@@ -2,7 +2,6 @@ import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
-import { shownRate } from "../_shared/fees.ts"
 import {
   CouponValidationError,
   calculatePricing,
@@ -95,7 +94,7 @@ Deno.serve(async (req) => {
             platform_coupon_cost: Number(lockedOrder.platform_coupon_cost),
             amount: Number(lockedOrder.amount),
             gst_percent: 0,
-            commission_percent: shownRate(Number(lockedOrder.base_ticket_amount), Number(lockedOrder.platform_fee_net), communityRel?.commission_percent),
+            commission_percent: Number(lockedOrder.commission_percent ?? communityRel?.commission_percent ?? 6),
             coupon: lockedOrder.coupon_id ? {
               id: lockedOrder.coupon_id,
               code: String(lockedOrder.coupon_code_snapshot ?? ""),
