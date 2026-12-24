@@ -1,6 +1,6 @@
 // What each role may do, checked on a database built from the migrations.
 import { assertEquals } from "jsr:@std/assert"
-import { q, t } from "./_db.ts"
+import { as, denied, one, q, side, t, world } from "./_db.ts"
 
 t("privileges: clients can write only where the apps do", async () => {
   const rows = await q(`select c.relname t, string_agg(distinct p, ',' order by p) p from pg_class c, unnest(array['INSERT','UPDATE','DELETE']) p
@@ -51,4 +51,18 @@ t("tickets: one link to a profile, so apps can join a ticket to its holder", asy
   const rows = await q(`select conrelid::regclass::text t from pg_constraint where contype='f' and confrelid='public.profiles'::regclass
     and conrelid in ('public.registrations'::regclass,'public.community_members'::regclass) group by 1 having count(*) <> 1`)
   assertEquals(rows, [])
+})
+
+t("fee rates: visitors get the rates checkout uses, only for events they can see", async () => {
+  const w = await world()
+  const ev = await w.ev("published", 2500), draft = await w.ev("draft", 2500)
+  await side("update communities set commission_percent=5.06 where id=$1", [w.c])
+  const rates = async (sub: string | null, id: string) => (await as(sub, "select commission_percent::float8 c, gst_percent::float8 g from event_fee_rates($1)", [id])).rows
+  const gst = Number((await one("select gst_percent from platform_pricing_config where id")).gst_percent)
+  assertEquals(await rates(null, ev), [{ c: 5.06, g: gst }])
+  assertEquals(await rates(w.owner, ev), [{ c: 5.06, g: gst }])
+  assertEquals(await rates(null, draft), [])
+  await denied(as(null, "select commission_percent from communities where id=$1", [w.c]), "permission denied")
+  await side("update communities set is_hidden=true where id=$1", [w.c])
+  assertEquals(await rates(null, ev), [])
 })
