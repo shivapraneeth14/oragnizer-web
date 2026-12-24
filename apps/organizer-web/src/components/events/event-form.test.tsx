@@ -110,8 +110,10 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     const { unmount } = render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
     const save = () => user.click(screen.getByRole("button", { name: "Save changes" }))
     fireEvent.change(document.getElementById("event-start-date")!, { target: { value: day(3.5) } })
-    await save(); await save() // a double click must not count as the answer
+    await save(); expect(screen.getByRole("alertdialog")).toHaveFocus()
+    await save() // a double click must not count as the answer
     expect(screen.getByRole("alertdialog")).toHaveTextContent("3 tickets stay valid")
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("refund of the ticket price")
     expect(mockOnSave).not.toHaveBeenCalled()
     await user.click(screen.getByRole("button", { name: "Go back" })); expect(screen.queryByRole("alertdialog")).toBeNull()
     await save(); await user.click(screen.getByRole("button", { name: "Yes, reschedule" }))
@@ -121,6 +123,19 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     // Nobody booked, or the schedule is the same: no question.
     render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
     await save(); await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(1))
+  })
+
+  it("does not talk about refunds when a free event is rescheduled", async () => {
+    const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 16)
+    render(<EventForm initial={{
+      title: "Circle", description: "Songs", image_url: "", video_url: "", category: "Music", start_date: day(3), end_date: day(4),
+      location: "Park", latitude: "12.9", longitude: "77.6", capacity: "4", price: "0", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }} bookings={1} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    fireEvent.change(document.getElementById("event-start-date")!, { target: { value: day(3.5) } })
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("1 ticket stays valid")
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(/refund|earnings/)
   })
 
   it("saves the exact coordinates of a selected place search result", async () => {

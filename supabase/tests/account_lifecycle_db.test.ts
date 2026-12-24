@@ -104,6 +104,9 @@ t("deletion: purge leaves no trace of the person anywhere, and keeps financial a
   await q("insert into organizer_access_grants(community_id,email,permissions,granted_by) values ($1,$2,'{check_in.scan}',$3)", [w.c, mail, w.owner])
   await q("insert into event_messages(event_id,user_id,content) values ($1,$2,'hi')", [e, u])
   await q("insert into content_reports(reporter_id,target_type,target_id,reason,details) values ($1,'user',$2,'Spam',$3)", [staff, u, `about ${mail} ${u}`])
+  await q(`insert into event_schedule_changes(event_id,community_id,changed_by,previous_start,previous_end,new_start,new_end,confirmed_bookings)
+           values ($1,$2,$3,now(),now()+interval '1 hour',now()+interval '1 day',now()+interval '2 days',1)`, [e, w.c, u])
+  await q("insert into organizer_access_grants(community_id,user_id,email,permissions,granted_by) values ($1,$2,$3,'{events.edit}',$4)", [w.c, u, `other-${mail}`, w.owner])
   // The sale ledger refuses every change, including this one while nobody is being purged.
   for (const c of ["user_id=null", "gross_amount=1", "ticket_amount=ticket_amount+1"]) await denied(q(`update payment_sales set ${c} where payment_id=$1`, [pay]), "append-only")
   await ended(e); assertEquals((await start(u)).ok, true); await due(u)
@@ -117,6 +120,10 @@ t("deletion: purge leaves no trace of the person anywhere, and keeps financial a
     if (r.n) left.push(name)
   }
   assertEquals(left, [])
+  assertEquals((await one("select changed_by c, confirmed_bookings n from event_schedule_changes where event_id=$1", [e])), { c: null, n: 1 })
+  for (const x of ["auth.sessions where user_id", "auth.users where id", "organizer_access_grants where user_id"]) {
+    assertEquals((await one(`select count(*)::int n from ${x}=$1`, [u])).n, 0, x)
+  }
   assertEquals((await one("select ticket_amount a, user_id u from payment_sales where payment_id=$1", [pay])), { a: 50000, u: null })
   const c = await one("select count(*)::int n from consent_log where subject_ref=encode(sha256(convert_to($1,'UTF8')),'hex')", [u])
   assertEquals(c.n, 1)

@@ -28,6 +28,12 @@ const eventCategories = [
 const scheduleText = (local: string) =>
   new Date(local).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })
 
+// The question opens under the Save button, outside the visible part of a long form.
+const showQuestion = (el: HTMLDivElement | null) => {
+  el?.scrollIntoView?.({ block: "center" })
+  el?.focus({ preventScroll: true })
+}
+
 export default function EventForm({ initial, communityId, eventId, bookings = 0, saving, error, onSave, onClose }: Props) {
   const [form, setForm] = useState<EventFormData>(initial || emptyForm)
   const [uploading, setUploading] = useState(false)
@@ -652,11 +658,13 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
             </button>
           </div>
           {askReschedule && (
-            <div role="alertdialog" aria-labelledby="reschedule-title" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <div ref={showQuestion} tabIndex={-1} role="alertdialog" aria-labelledby="reschedule-title" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
               <p id="reschedule-title" className="font-semibold">Reschedule this event?</p>
               <p className="mt-1">
-                {bookings === 1 ? "1 ticket stays" : `${bookings} tickets stay`} valid for the new date. Everyone who booked is told in the app and may cancel for a
-                refund of the ticket price until {scheduleText(form.start_date)}. Those refunds come out of your earnings.
+                {bookings === 1 ? "1 ticket stays" : `${bookings} tickets stay`} valid for the new date. Everyone who booked is told in the app and may cancel{" "}
+                {Number(form.price) > 0
+                  ? `for a refund of the ticket price until ${scheduleText(form.start_date)}. Those refunds come out of your earnings.`
+                  : `until ${scheduleText(form.start_date)}.`}
               </p>
               <p className="mt-2 text-xs">Before: {scheduleText(initial!.start_date)} to {scheduleText(initial!.end_date)}<br />New: {scheduleText(form.start_date)} to {scheduleText(form.end_date)}</p>
               <div className="mt-3 flex flex-wrap gap-2">
