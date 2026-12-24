@@ -59,8 +59,11 @@ instead of the admin dashboard (same for `/reset-password` links).
   (Supabase Dashboard → Auth → URL Configuration, or Management API `config/auth`).
 - **PROD** (`vdxspyumkvwawmqwfkzr`): must include `https://cluvo-admin-five.vercel.app/**` and
   `https://cluvo-admin-*.vercel.app/**` (preview deployments), plus the existing mobile
-  (`chigzo://login`, `com.chigzo.mobile://login`, `chigzo://signup`), organizer-web
-  (`cluvo-org.vercel.app/**`), and Flutter (`cluvo-nu.vercel.app/**`) entries — do not remove them.
+  (`chigzo://login`, `com.chigzo.mobile://login`, `chigzo://signup`) and Flutter
+  (`cluvo-nu.vercel.app/**`) entries — do not remove them.
+- **Retired 24 Dec 2026 (owner decision):** `cluvo.app` (and its subdomains) and `cluvo-org.vercel.app` must not be in
+  any allow list or `ALLOWED_ORIGINS`. In PROD, remove them as part of the approved release, after the organizer
+  app's current address has been added.
 - **TEST** (`ofvfasdgdwkehdcjugnf`): allow list includes `localhost:5173`, `localhost:3000`, plus the mobile
   deep-link schemes `chigzo://login`, `chigzo://signup`, `com.chigzo.mobile://login`. Google sign-in **is** enabled
   on TEST (existing accounts have linked Google identities) — recovery links for those accounts redirect to
@@ -154,7 +157,7 @@ columns and link out to Google Maps — they need no key.
 Browser calls are subject to the shared CORS list in `_shared/cors.ts` (production hosts plus
 `localhost:3000/5173/5174/5175`). A per-project `ALLOWED_ORIGINS` secret **replaces** that list entirely,
 so any extra dev port or preview domain must be added there too — a missing entry shows up as
-`Access-Control-Allow-Origin: https://cluvo.app` in the browser console.
+`Access-Control-Allow-Origin: https://chigzo.com` in the browser console.
 
 ### Deploying migration + edge functions (manual, per project)
 

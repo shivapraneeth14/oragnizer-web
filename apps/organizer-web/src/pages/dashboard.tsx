@@ -292,6 +292,9 @@ export default function DashboardPage() {
     void loadMembers(0)
   }, [activeSection, memberRefreshKey, loadMembers])
 
+  // One object per edited event: a new one on every render would throw away what was typed.
+  const editingForm = useMemo(() => (editingEvent ? eventToForm(editingEvent) : undefined), [editingEvent])
+
   const handleFormSave = async (data: EventFormData) => {
     if (!user) return
     setFormSaving(true)
@@ -1231,9 +1234,10 @@ export default function DashboardPage() {
       {showForm && (
         <Suspense fallback={<ModalLoader label="Loading event form..." />}>
           <EventForm
-            initial={editingEvent ? eventToForm(editingEvent) : undefined}
+            initial={editingForm}
             communityId={communityId}
             eventId={editingEvent?.id}
+            bookings={editingEvent?.booked_count ?? 0}
             saving={formSaving}
             error={formError}
             onSave={handleFormSave}

@@ -9,7 +9,8 @@
 // creation; confirmation, refunds and statements read the locked snapshot.
 export const DEFAULT_COMMISSION_PERCENT = 6
 export const DEFAULT_GST_PERCENT = 0
-export const MIN_PAYABLE_AMOUNT_PAISE = 100
+/** Razorpay's smallest payment and smallest refund, in TEST and live. */
+export const MIN_PROVIDER_AMOUNT_PAISE = 100
 
 export interface FeeBreakdown {
   net: number
@@ -45,4 +46,25 @@ export function rupees(paise: number): string {
     minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   })}`
+}
+
+/**
+ * Razorpay cannot charge or refund 1-99 paise; zero needs no Razorpay call.
+ * Same rule and wording as public.checkout_amount_error, which has the last word.
+ */
+export function checkoutAmountError(ticket: number, payable: number): { code: string; error: string } | null {
+  const tooSmall = (paise: number) => paise > 0 && paise < MIN_PROVIDER_AMOUNT_PAISE
+  if (tooSmall(payable)) {
+    return {
+      code: "below_minimum_payment",
+      error: `The amount to pay would be ₹${(payable / 100).toFixed(2)}, and online payments start at ₹1. Use a different coupon or continue without one.`,
+    }
+  }
+  if (tooSmall(ticket)) {
+    return {
+      code: "below_minimum_ticket",
+      error: `This coupon would bring the ticket to ₹${(ticket / 100).toFixed(2)}, which could not be refunded because refunds start at ₹1. Use a different coupon or continue without one.`,
+    }
+  }
+  return null
 }

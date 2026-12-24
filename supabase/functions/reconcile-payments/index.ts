@@ -427,6 +427,10 @@ Deno.serve(async (req) => {
 
   try {
     let totalActions = 0
+    // DEP-8. What does not fit in this run is first in line for the next one.
+    const BATCH = 100
+    const startedAt = Date.now()
+    const outOfTime = () => Date.now() - startedAt > 40_000
 
     // Close checkouts that never reached Razorpay, and release anything past the
     // in-flight bound. Orders Razorpay knows are decided in Step 1.
@@ -454,11 +458,12 @@ Deno.serve(async (req) => {
       .or(`provider_status.eq.uncertain,and(provider_status.eq.unknown,razorpay_order_id.is.null,created_at.lt.${new Date(Date.now() - 2 * 60 * 1000).toISOString()})`)
       .in("local_status", ["creating", "active", "provider_uncertain", "expired"])
       .order("created_at", { ascending: true })
-      .limit(50)
+      .limit(BATCH)
     if (uncertainErr) {
       console.error("uncertain order recovery query failed:", uncertainErr)
     } else {
       for (const row of uncertainOrders ?? []) {
+        if (outOfTime()) break
         try {
           const result = await razorpayGet(`orders?receipt=${encodeURIComponent(row.receipt)}&count=10`)
           const found = (Array.isArray(result?.items) ? result.items : []).find((o: any) => o?.receipt === row.receipt)
@@ -482,11 +487,12 @@ Deno.serve(async (req) => {
       .eq("source", "extra_capture")
       .in("refund_status", ["failed", "requested", "pending", "queued"])
       .order("updated_at", { ascending: true })
-      .limit(25)
+      .limit(BATCH)
     if (captureRefundErr) {
       console.error("capture refund retry query failed:", captureRefundErr)
     } else {
       for (const row of captureRefundRows ?? []) {
+        if (outOfTime()) break
         const claimAt = row.refund_claim_at ? new Date(row.refund_claim_at).getTime() : 0
         if (["requested", "pending", "queued"].includes(String(row.refund_status)) && claimAt > Date.now() - 15 * 60 * 1000) {
           continue
@@ -699,7 +705,7 @@ Deno.serve(async (req) => {
     // time (the customer was refunded; the wallet did not have enough yet).
     const { data: clawbackRetry, error: clawbackErr } = await supabase.rpc(
       "retry_refund_clawbacks",
-      { p_limit: 50 },
+      { p_limit: BATCH },
     )
     if (clawbackErr) {
       console.error("retry_refund_clawbacks failed:", clawbackErr)
@@ -758,8 +764,8 @@ Deno.serve(async (req) => {
 
     // --- Step 5b: Chargeback detection via Razorpay disputes polling ---
     // (WAL-21 / LED-12 / PAY-13 basic scope): detect provider disputes, record
-    // the actual money movement once (external −/clearing +, never the
-    // organizer) and alert. Idempotent per dispute id; failure-isolated so a
+    // the actual money movement once (Chigzo's loss, never the
+    // organizer's) and alert. Idempotent per dispute id; failure-isolated so a
     // provider hiccup never stops the rest of the job. ~10-min cadence.
     if (new Date().getMinutes() % 10 === 0) {
       try {

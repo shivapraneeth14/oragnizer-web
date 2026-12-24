@@ -135,7 +135,7 @@ cnt=$(jq 'length' "$BODY_FILE")
 code=$(login "smoke.google.${TS}@gmail.com" "TestPass123")
 [ "$code" = "400" ] && r "C3 google-only account rejects email/password login" PASS "$(msg_of)" || r "C3 google-only email login -> got $code" FAIL
 
-code=$(edge_retry500 forgot-password "$ANON" "{\"email\":\"smoke.google.${TS}@gmail.com\",\"redirectTo\":\"https://cluvo-org.vercel.app/reset-password\",\"requireOrganizer\":true}")
+code=$(edge_retry500 forgot-password "$ANON" "{\"email\":\"smoke.google.${TS}@gmail.com\",\"redirectTo\":\"http://localhost:5173/reset-password\",\"requireOrganizer\":true}")
 KIND=$(jq -r '.kind // empty' "$BODY_FILE")
 [ "$code" = "200" ] && [ "$KIND" = "google" ] && r "C4 forgot-password (google-only) -> kind=google" PASS "" || r "C4 forgot-password google -> $code $KIND" FAIL
 
@@ -165,7 +165,7 @@ r "C9 gate data (created=$CA last_sign_in=$LSI)" INFO "app gate only when last_s
 
 echo "=== D. PASSWORD RESET / CHANGE ==="
 
-code=$(edge_retry500 forgot-password "$ANON" "{\"email\":\"smoke.au1.${TS}@gmail.com\",\"redirectTo\":\"https://cluvo-org.vercel.app/reset-password\",\"requireOrganizer\":true}")
+code=$(edge_retry500 forgot-password "$ANON" "{\"email\":\"smoke.au1.${TS}@gmail.com\",\"redirectTo\":\"http://localhost:5173/reset-password\",\"requireOrganizer\":true}")
 KIND=$(jq -r '.kind // empty' "$BODY_FILE")
 [ "$code" = "200" ] && [ "$KIND" = "password" ] && r "D1 forgot-password (password user) -> kind=password" PASS "" || r "D1 forgot-password -> $code $KIND" FAIL
 

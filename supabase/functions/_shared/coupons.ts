@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2.112.2"
-import { MIN_PAYABLE_AMOUNT_PAISE, platformFeeForTicket } from "./fees.ts"
+import { checkoutAmountError, platformFeeForTicket } from "./fees.ts"
 
 export interface PricingConfig {
   gst_percent: number
@@ -66,7 +66,6 @@ export async function getPricingConfig(supabase: SupabaseClient): Promise<Pricin
 
 export function calculateDiscount(
   baseTicket: number,
-  platformFeeTotal: number,
   coupon: Pick<CouponPricingInput, "discount_type" | "discount_value" | "max_discount_amount">,
 ): number {
   let raw = coupon.discount_type === "percentage"
@@ -75,9 +74,8 @@ export function calculateDiscount(
   if (coupon.max_discount_amount != null) {
     raw = Math.min(raw, Math.max(0, Number(coupon.max_discount_amount)))
   }
-  // Up to 100% of the ticket; only the provider's ₹1 minimum charge can cap it.
-  const maxSafe = Math.min(baseTicket, baseTicket + platformFeeTotal - MIN_PAYABLE_AMOUNT_PAISE)
-  return Math.max(0, Math.min(raw, maxSafe))
+  // Up to 100% of the ticket, never quietly less than the coupon promises.
+  return Math.max(0, Math.min(raw, baseTicket))
 }
 
 export function calculatePricing(input: {
@@ -89,13 +87,6 @@ export function calculatePricing(input: {
   const base = Math.max(0, Math.trunc(input.baseTicket))
   if (base <= 0) throw new CouponValidationError("free_event", "Free events do not use coupons.", 400)
   const fee = platformFeeForTicket(base, input.commissionPercent, input.gstPercent)
-  if (base + fee.total < MIN_PAYABLE_AMOUNT_PAISE) {
-    throw new CouponValidationError(
-      "below_minimum_payment",
-      "This event cannot be paid online because the payable amount is below the minimum payment amount.",
-      400,
-    )
-  }
 
   const coupon = input.coupon ?? null
   let discount = 0
@@ -107,7 +98,7 @@ export function calculatePricing(input: {
         400,
       )
     }
-    discount = calculateDiscount(base, fee.total, coupon)
+    discount = calculateDiscount(base, coupon)
     if (discount <= 0) {
       throw new CouponValidationError(
         "coupon_no_discount",
@@ -122,13 +113,8 @@ export function calculatePricing(input: {
   const organizerShare = funding === "platform" ? base : customerTicket
   const promoCost = funding === "platform" ? discount : 0
   const amount = customerTicket + fee.total
-  if (amount < MIN_PAYABLE_AMOUNT_PAISE) {
-    throw new CouponValidationError(
-      "below_minimum_payment",
-      "The payable amount is below the minimum payment amount.",
-      400,
-    )
-  }
+  const tooSmall = checkoutAmountError(customerTicket, amount)
+  if (tooSmall) throw new CouponValidationError(tooSmall.code, tooSmall.error, 400)
 
   return {
     base_ticket_amount: base,
@@ -223,8 +209,6 @@ export function presentQuote(snapshot: PricingSnapshot, registrationId?: string,
     platform_fee: snapshot.platform_fee,
     total_payable: snapshot.amount,
     amount: snapshot.amount,
-    organizer_share: snapshot.organizer_share,
-    platform_coupon_cost: snapshot.platform_coupon_cost,
     coupon_applied: snapshot.coupon != null,
     coupon_code: snapshot.coupon?.code ?? null,
     coupon_funding_source: snapshot.coupon?.funding_source ?? null,

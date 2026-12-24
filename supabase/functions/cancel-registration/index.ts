@@ -9,9 +9,6 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-// Cancellations (with refund) close 24 hours before the event starts.
-const CANCELLATION_WINDOW_MS = 24 * 60 * 60 * 1000
-
 
 // Claw back the organizer's share from the community wallet. POLICY: on a
 // customer self-cancellation the platform fee is NEVER refunded — only the
@@ -62,7 +59,7 @@ Deno.serve(async (req) => {
 
     const { data: eventInfo, error: eventError } = await supabase
       .from("events")
-      .select("id, start_date, community_id, status, title")
+      .select("id, community_id, status, title")
       .eq("id", event_id)
       .single()
 
@@ -76,12 +73,16 @@ Deno.serve(async (req) => {
     if (!isAlreadyCancelled) {
       if (["cancelled", "cancelling"].includes(eventInfo.status)) return new Response(JSON.stringify({ error: "Event has been cancelled" }), { status: 410, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
-      // Policy: customer self-cancellation (with refund) closes 24h before start.
-      const startDate = new Date(eventInfo.start_date).getTime()
-      const now = Date.now()
-      if (now >= startDate - CANCELLATION_WINDOW_MS) {
+      // More than 24 hours before the start; until the start when the event was
+      // rescheduled after this booking (TIX-7). The database decides.
+      const { data: terms, error: termsError } = await supabase.rpc("cancellation_terms", { p_registration_id: registration.id })
+      if (termsError || !terms) {
+        console.error("cancellation_terms failed:", termsError)
+        return new Response(JSON.stringify({ error: "We could not check your booking. Your ticket is unchanged. Please try again." }), { status: 503, headers: { "Content-Type": "application/json", ...corsHeaders } })
+      }
+      if (terms.in_time !== true) {
         return new Response(JSON.stringify({
-          error: "Cancellations close 24 hours before the event starts. Your registration stays confirmed — contact the organizer directly for help.",
+          error: terms.closed_message,
           code: "cancellation_closed",
         }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
       }

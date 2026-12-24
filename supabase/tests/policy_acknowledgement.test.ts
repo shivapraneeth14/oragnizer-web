@@ -49,7 +49,7 @@ Deno.test("acknowledgement validation is strict and source is audit-only", () =>
 })
 
 Deno.test("transaction and deletion versions are distinct from sign-in consent", () => {
-  assertEquals(TRANSACTION_POLICY_VERSION, "2026-12-22")
+  assertEquals(TRANSACTION_POLICY_VERSION, "2026-12-24")
   assertEquals(DELETION_POLICY_VERSION, "2026-11-20")
 })
 
@@ -84,7 +84,7 @@ Deno.test("deletion checks the acknowledgement first and stores the proof; keep-
 Deno.test("smoke scripts send the acknowledgement fields", () => {
   for (const src of [smoke1, smoke5, smoke2]) {
     assert(src.includes("policy_acknowledged: true"))
-    assert(src.includes('policy_version: "2026-12-22"'))
+    assert(src.includes('policy_version: "2026-12-24"'))
     assert(src.includes('source: "web"'))
   }
 })

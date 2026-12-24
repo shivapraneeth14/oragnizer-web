@@ -12,7 +12,7 @@ const read = (path: string) => Deno.readTextFile(new URL(path, root))
 const here = (dir: string) => { try { return Deno.statSync(new URL(dir, root)).isDirectory } catch { return false } }
 const siblings = here("apps/mobile/lib") && here("apps/chigzo-web/src")
 
-const VERSION = "2026-12-22"
+const VERSION = "2026-12-24"
 
 Deno.test("transaction policy version is synchronized across server and clients", { ignore: !siblings }, async () => {
   const server = await read("supabase/functions/_shared/consent.ts")

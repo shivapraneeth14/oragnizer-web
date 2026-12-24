@@ -1,13 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { supabase } from "../supabase"
 import { verifyLoginCode } from "../lib/mfa"
-
-interface LostDispute {
-  dispute_id: string
-  deducted_amount: number
-}
-
-const rupees = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
 
 /** Exact paise from what was typed, or null when it is not a plain rupee amount. */
 function toPaise(text: string): number | null {
@@ -17,7 +10,6 @@ function toPaise(text: string): number | null {
 
 /** The only way to change a wallet by hand: reason, evidence and a new authenticator code. */
 export default function WalletCorrectionCard({ communityId, onDone }: { communityId: string; onDone: () => void }) {
-  const [disputes, setDisputes] = useState<LostDispute[]>([])
   const [open, setOpen] = useState(false)
   const [kind, setKind] = useState("take")
   const [amount, setAmount] = useState("")
@@ -30,22 +22,8 @@ export default function WalletCorrectionCard({ communityId, onDone }: { communit
   const request = useRef(crypto.randomUUID())
   const id = useId()
 
-  const load = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("payment_chargebacks")
-      .select("dispute_id, deducted_amount")
-      .eq("community_id", communityId)
-      .not("journal_group_id", "is", null)
-      .is("reversal_group_id", null)
-      .is("allocated_at", null)
-    if (error) setMessage({ ok: false, text: "Lost disputes could not be loaded. Please refresh." })
-    else setDisputes((data ?? []) as LostDispute[])
-  }, [communityId])
-  useEffect(() => { void load() }, [load])
-
-  const dispute = disputes.find((d) => d.dispute_id === kind)
   const paise = toPaise(amount)
-  const ready = paise !== null && (dispute ? paise <= dispute.deducted_amount : paise > 0)
+  const ready = paise !== null && paise > 0
     && reason.trim().length >= 10 && evidence.trim().length >= 6 && /^\d{6}$/.test(code.trim())
 
   // A changed form is a different correction and gets its own identity.
@@ -64,17 +42,15 @@ export default function WalletCorrectionCard({ communityId, onDone }: { communit
       const { data, error } = await supabase.rpc("admin_record_correction", {
         p_request_id: request.current,
         p_community_id: communityId,
-        p_amount: kind === "add" || paise === 0 ? paise : -paise,
+        p_amount: kind === "add" ? paise : -paise,
         p_reason: reason.trim(),
         p_evidence: evidence.trim(),
-        p_dispute_id: dispute?.dispute_id ?? null,
       })
       if (error) throw new Error("The correction may not have been saved. Enter a new code and try again; it will not be made twice.")
       if (!data?.ok) throw new Error(data?.error ?? "The correction was not saved.")
       request.current = crypto.randomUUID()
       setOpen(false); setKind("take"); setAmount(""); setReason(""); setEvidence("")
       setMessage({ ok: true, text: "Correction recorded." })
-      await load()
       onDone()
     } catch (err) {
       setMessage({ ok: false, text: err instanceof Error ? err.message : "The correction was not saved." })
@@ -87,18 +63,17 @@ export default function WalletCorrectionCard({ communityId, onDone }: { communit
   const field = "mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
   const label = "block text-sm font-medium text-neutral-700"
   return (
-    <section aria-label="Wallet correction" className={`rounded-2xl border p-6 shadow-xs ${disputes.length ? "border-amber-300 bg-amber-50" : "border-neutral-200 bg-white"}`}>
+    <section aria-label="Wallet correction" className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-xs">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h3 className="text-base font-semibold text-neutral-900">Wallet correction</h3>
           <p className="mt-1 text-sm text-neutral-600">
-            {disputes.length
-              ? `This community has ${disputes.length === 1 ? "a lost customer dispute" : `${disputes.length} lost customer disputes`} (${rupees(disputes.reduce((n, d) => n + d.deducted_amount, 0))}). Decide who bears it; payouts for that event wait until then.`
-              : "Add to or take from this community's wallet, with evidence. The owner is told, and the entry cannot be edited or deleted."}
+            Add to or take from this community's wallet, with evidence. The owner is told, and the entry cannot be edited or deleted.
+            Lost customer disputes are Chigzo's own cost and are booked automatically; never take them from an organizer.
           </p>
         </div>
         {!open && (
-          <button type="button" onClick={() => { setMessage(null); setKind(disputes[0]?.dispute_id ?? "take"); setOpen(true) }} className="shrink-0 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700">
+          <button type="button" onClick={() => { setMessage(null); setKind("take"); setOpen(true) }} className="shrink-0 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-700">
             Correct wallet
           </button>
         )}
@@ -108,15 +83,13 @@ export default function WalletCorrectionCard({ communityId, onDone }: { communit
           <div>
             <label htmlFor={`${id}k`} className={label}>What to do</label>
             <select id={`${id}k`} value={kind} onChange={edit(setKind)} className={field}>
-              {disputes.map((d) => <option key={d.dispute_id} value={d.dispute_id}>Assign lost dispute {d.dispute_id} ({rupees(d.deducted_amount)})</option>)}
               <option value="take">Take from the wallet</option>
               <option value="add">Add to the wallet</option>
             </select>
           </div>
           <div>
-            <label htmlFor={`${id}a`} className={label}>{dispute ? "Organizer bears (₹)" : "Amount (₹)"}</label>
+            <label htmlFor={`${id}a`} className={label}>Amount (₹)</label>
             <input id={`${id}a`} inputMode="decimal" value={amount} onChange={edit(setAmount)} className={field} />
-            {dispute && <p className="mt-1 text-xs text-neutral-600">Enter 0 if Chigzo bears all of it. Chigzo bears the rest{paise !== null && paise <= dispute.deducted_amount ? `: ${rupees(dispute.deducted_amount - paise)}` : ""}.</p>}
           </div>
           <div>
             <label htmlFor={`${id}r`} className={label}>Reason (the owner sees this)</label>

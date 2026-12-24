@@ -38,7 +38,8 @@ export const feeSections: LegalSection[] = [
       <p>
         If an attendee cancels their own registration more than 24 hours before
         the event starts, the ticket price is refunded to them and the platform
-        fee is kept. If you cancel the event, each non-attended registration is
+        fee is kept. If you change the date or time of an event, people who booked
+        before the change may do the same until the new start time. If you cancel the event, each non-attended registration is
         refunded the ticket price only — the platform fee is not refunded — and
         your wallet is debited for the ticket price you received.
       </p>

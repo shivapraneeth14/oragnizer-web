@@ -1,5 +1,5 @@
-import { assertEquals } from "jsr:@std/assert"
-import { calculatePricing } from "./coupons.ts"
+import { assertEquals, assertThrows } from "jsr:@std/assert"
+import { calculatePricing, CouponValidationError } from "./coupons.ts"
 
 Deno.test("platform-funded coupon keeps organizer share at base ticket price", () => {
   const q = calculatePricing({
@@ -53,34 +53,29 @@ Deno.test("GST is charged only on the undiscounted platform fee", () => {
   assertEquals(q.amount, 43540)
 })
 
-Deno.test("huge fixed discount clamps to keep payable at the gateway minimum", () => {
-  const q = calculatePricing({
-    baseTicket: 100,
-    commissionPercent: 6,
-    gstPercent: 0,
-    coupon: {
-      id: "c3", code: "BIG", discount_type: "flat", discount_value: 99999,
-      max_discount_amount: null, min_ticket_amount: 0,
-      funding_source: "organizer", creator_type: "organizer",
-    },
+const withFlat = (base: number, off: number, commission = 6) => () =>
+  calculatePricing({
+    baseTicket: base, commissionPercent: commission, gstPercent: 0,
+    coupon: { id: "c3", code: "BIG", discount_type: "flat", discount_value: off, max_discount_amount: null, min_ticket_amount: 0, funding_source: "organizer", creator_type: "organizer" },
   })
-  // Base 100 + fee 6 = 106. Safe discount is 6, leaving ticket 94 and total 100.
-  assertEquals(q.discount_amount, 6)
-  assertEquals(q.customer_ticket_amount, 94)
-  assertEquals(q.amount, 100)
+
+Deno.test("1-99 paise is refused, never fixed by shrinking the coupon", () => {
+  // Ticket 9.00 + fee 0.54: a coupon of 8.99 leaves a 0.01 ticket and 0.55 to pay.
+  assertThrows(withFlat(900, 899), CouponValidationError, "₹0.55")
+  // 100% off a 10.00 ticket leaves only the 0.60 fee.
+  assertThrows(withFlat(1000, 1000), CouponValidationError, "₹0.60")
+  // 20.00 + 1.20: enough to pay (1.21), but a 0.01 ticket could not be refunded.
+  assertThrows(withFlat(2000, 1999), CouponValidationError, "₹0.01")
+  assertThrows(withFlat(2000, 1901), CouponValidationError, "₹0.99")
+  assertThrows(() => calculatePricing({ baseTicket: 90, commissionPercent: 6, gstPercent: 0 }), CouponValidationError, "₹0.95")
 })
 
-Deno.test("a coupon cannot take final payable below 100 paise", () => {
-  const q = calculatePricing({
-    baseTicket: 900,
-    commissionPercent: 6,
-    gstPercent: 0,
-    coupon: {
-      id: "c4", code: "TINY", discount_type: "flat", discount_value: 899,
-      max_discount_amount: null, min_ticket_amount: 0,
-      funding_source: "organizer", creator_type: "organizer",
-    },
-  })
-  assertEquals(q.amount, 100)
-  assertEquals(q.discount_amount, 854)
+Deno.test("exactly the minimum, zero ticket and zero payable are allowed", () => {
+  const min = withFlat(2000, 1900)()
+  assertEquals([min.customer_ticket_amount, min.amount], [100, 220])
+  const full = withFlat(2000, 99999)()
+  assertEquals([full.discount_amount, full.customer_ticket_amount, full.amount], [2000, 0, 120])
+  const nothing = withFlat(2000, 2000, 0)()
+  assertEquals([nothing.customer_ticket_amount, nothing.amount], [0, 0])
 })
+

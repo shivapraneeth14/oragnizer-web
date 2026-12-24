@@ -11,6 +11,8 @@ interface Props {
   initial?: EventFormData
   communityId?: string
   eventId?: string
+  /** Confirmed bookings of a published event; changing its schedule asks first. */
+  bookings?: number
   saving: boolean
   error?: string | null
   onSave: (data: EventFormData) => Promise<void>
@@ -23,7 +25,10 @@ const eventCategories = [
   "Business & Finance", "Education", "Social & Community", "Other",
 ]
 
-export default function EventForm({ initial, communityId, eventId, saving, error, onSave, onClose }: Props) {
+const scheduleText = (local: string) =>
+  new Date(local).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })
+
+export default function EventForm({ initial, communityId, eventId, bookings = 0, saving, error, onSave, onClose }: Props) {
   const [form, setForm] = useState<EventFormData>(initial || emptyForm)
   const [uploading, setUploading] = useState(false)
   const [imageProgress, setImageProgress] = useState<number | null>(null)
@@ -38,6 +43,7 @@ export default function EventForm({ initial, communityId, eventId, saving, error
   const [descFields, setDescFields] = useState<DescriptionFields>(() =>
     initial?.description ? parseDescription(initial.description) : emptyDescriptionFields
   )
+  const [askReschedule, setAskReschedule] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const videoAbortRef = useRef<AbortController | null>(null)
@@ -230,6 +236,16 @@ export default function EventForm({ initial, communityId, eventId, saving, error
 
     setErrors(errs)
     if (Object.keys(errs).length) return
+    const moved = initial?.status === "published" && (form.start_date !== initial.start_date || form.end_date !== initial.end_date)
+    if (moved && bookings > 0) {
+      setAskReschedule(true)
+      return
+    }
+    await save()
+  }
+
+  const save = async () => {
+    setAskReschedule(false)
     await onSave({ ...form, description: composeDescription(descFields) })
   }
 
@@ -635,6 +651,20 @@ export default function EventForm({ initial, communityId, eventId, saving, error
               {saving ? "Saving..." : locating ? "Locating..." : isEditing ? "Save changes" : "Create event"}
             </button>
           </div>
+          {askReschedule && (
+            <div role="alertdialog" aria-labelledby="reschedule-title" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <p id="reschedule-title" className="font-semibold">Reschedule this event?</p>
+              <p className="mt-1">
+                {bookings === 1 ? "1 ticket stays" : `${bookings} tickets stay`} valid for the new date. Everyone who booked is told in the app and may cancel for a
+                refund of the ticket price until {scheduleText(form.start_date)}. Those refunds come out of your earnings.
+              </p>
+              <p className="mt-2 text-xs">Before: {scheduleText(initial!.start_date)} to {scheduleText(initial!.end_date)}<br />New: {scheduleText(form.start_date)} to {scheduleText(form.end_date)}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => void save()} disabled={saving} className="chigzo-btn chigzo-btn-primary disabled:opacity-50">Yes, reschedule</button>
+                <button type="button" onClick={() => setAskReschedule(false)} className="rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100">Go back</button>
+              </div>
+            </div>
+          )}
         </form>
       </div>
     </Dialog>

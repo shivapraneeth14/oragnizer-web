@@ -382,6 +382,21 @@ Deno.serve(async (req) => {
         if (attached?.error) throw new Error(attached.error)
         return attached?.expired ? null : attached.order.razorpay_order_id
       }
+      // PAY-18: nothing to pay, so nothing to ask Razorpay for.
+      if (Number(order.amount) === 0) {
+        const { data: booked, error: bookErr } = await supabase.rpc("confirm_payment_order", {
+          p_payment_id: paymentId,
+          p_razorpay_order_id: null,
+          p_expected_amount: 0,
+          p_expected_currency: "INR",
+          p_razorpay_payment_id: `zero_${order.id}`,
+        })
+        if (bookErr) throw bookErr
+        if (booked?.action !== "confirmed" && booked?.action !== "skipped") {
+          return json({ error: "This booking could not be completed. Nothing was charged. Please try again.", code: booked?.reason ?? booked?.code ?? "checkout_failed" }, 409)
+        }
+        return json({ exists: true, payment_status: "confirmed", registration_id: registrationId }, 200)
+      }
       // The same live quote, already checked against Razorpay above.
       if (order.razorpay_order_id) return payable(order.razorpay_order_id)
 

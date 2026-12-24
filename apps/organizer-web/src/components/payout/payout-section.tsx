@@ -952,7 +952,10 @@ export default function PayoutSection({ communityId }: Props) {
                   <p className="text-xs text-amber-950 leading-relaxed bg-amber-100/60 rounded-xl p-3 border border-amber-200/80">
                     ℹ️ <strong>Action Required:</strong> The platform admin has recorded an offline settlement transfer of{" "}
                     <strong>{formatCurrency(payout.money_out || payout.gross_amount || 0)}</strong> to your account.
-                    Please check your bank account or UPI app. Confirming will verify receipt and reconcile your community wallet balance.
+                    {/cheque|draft/i.test(payout.payment_method || "")
+                      ? "Confirm only after the cheque or draft has cleared and the money is in your bank account. Having received the paper is not enough."
+                      : "Please check your bank account or UPI app."}{" "}
+                    Confirming will verify receipt and reconcile your community wallet balance.
                   </p>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-white/70 rounded-xl p-3 border border-amber-200/60">

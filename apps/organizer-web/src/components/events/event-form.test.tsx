@@ -99,6 +99,30 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     expect(picker).toHaveAttribute("data-lng", "77.5946")
   })
 
+  it("asks before rescheduling an event people have booked, and only then", async () => {
+    const user = userEvent.setup()
+    const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 16)
+    const initial: EventFormData = {
+      title: "Concert", description: "A show", image_url: "", video_url: "", category: "Music", start_date: day(3), end_date: day(4),
+      location: "Hall", latitude: "12.9", longitude: "77.6", capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+    const { unmount } = render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    const save = () => user.click(screen.getByRole("button", { name: "Save changes" }))
+    fireEvent.change(document.getElementById("event-start-date")!, { target: { value: day(3.5) } })
+    await save(); await save() // a double click must not count as the answer
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("3 tickets stay valid")
+    expect(mockOnSave).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Go back" })); expect(screen.queryByRole("alertdialog")).toBeNull()
+    await save(); await user.click(screen.getByRole("button", { name: "Yes, reschedule" }))
+    await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(1))
+    expect(mockOnSave).toHaveBeenCalledWith(expect.objectContaining({ start_date: day(3.5) }))
+    unmount(); mockOnSave.mockClear()
+    // Nobody booked, or the schedule is the same: no question.
+    render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    await save(); await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(1))
+  })
+
   it("saves the exact coordinates of a selected place search result", async () => {
     const user = userEvent.setup()
     const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)

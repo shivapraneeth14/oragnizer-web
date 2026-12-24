@@ -102,6 +102,9 @@ export default function CancellationProgressModal({
         </div>
 
         <p className="mt-1 text-sm text-neutral-500 truncate">"{event.title}"</p>
+        {isFinished && succeeded > 0 && (
+          <p className="mt-2 text-xs text-neutral-500">Every refund has been sent. Banks can still take some days to credit customers.</p>
+        )}
 
         {/* Progress Bar */}
         <div className="mt-4">
@@ -122,7 +125,7 @@ export default function CancellationProgressModal({
         {/* Breakdown Stats */}
         <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
           <div className="rounded-lg bg-neutral-50 p-3">
-            <span className="text-xs text-neutral-500">Processed</span>
+            <span className="text-xs text-neutral-500">Sent to Razorpay</span>
             <p className="text-base font-semibold text-neutral-900">
               {succeeded} <span className="text-xs font-normal text-neutral-500">/ {total}</span>
             </p>

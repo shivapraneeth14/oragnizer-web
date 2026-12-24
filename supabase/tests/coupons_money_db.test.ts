@@ -240,3 +240,50 @@ t("refund finished: a refunded late or second payment stops blocking account del
   await side("update payment_orders set local_status='duplicate_capture', razorpay_payment_id=$2, captured_amount=106000 where payment_id=$1", [o.pay, second])
   assertEquals(await codes(), { person: ["refund_outstanding"], community: ["refunds_outstanding"] })
 })
+
+t("1-99 paise: the database refuses the checkout, keeps the coupon and seat free, and never shrinks the discount", async () => {
+  const w = await world()
+  // [price, coupon off, code expected]; fee is 6%
+  for (const [price, off, want] of [[900, 899, "below_minimum_payment"], [1000, 1000, "below_minimum_payment"], [2000, 1999, "below_minimum_ticket"], [2000, 1901, "below_minimum_ticket"], [2000, 1900, null], [2000, 2000, null]] as const) {
+    const e = await w.ev("published", price), u = await user()
+    const cp = (await save(w.owner, "organizer", { code: code(), discount_type: "flat", discount_value: off }, comm(w))).coupon
+    const o = await order(w, e, u, cp, off)
+    assertEquals(o.r.code ?? null, want, `${price}-${off}: ${JSON.stringify(o.r)}`)
+    const n = await one("select (select count(*) from payment_orders where payment_id=$1) o, (select count(*) from coupon_redemptions where payment_id=$1) c", [o.pay])
+    assertEquals(n, want ? { o: 0, c: 0 } : { o: 1, c: 1 })
+    if (!want) assertEquals([o.r.order.discount_amount, o.r.order.customer_ticket_amount], [off, price - off])
+  }
+  await denied(q("insert into events(community_id,title,start_date,end_date,status,price) values ($1,'x',now()+interval '1 day',now()+interval '2 days','draft',99)", [w.c]), "at least ₹1")
+  const e = await w.ev("published", 100); await denied(q("update events set price=50 where id=$1", [e]), "at least ₹1")
+})
+
+t("1-99 paise: a booking and a checkout made before the rule are still honoured", async () => {
+  const w = await world(), e = await w.ev("published", 2000), u = await user(); const o = await order(w, e, u)
+  await side("update payment_orders set discount_amount=1950, customer_ticket_amount=50, organizer_share=50, amount=170 where payment_id=$1", [o.pay])
+  assertEquals((await capture(o)).action, "confirmed")
+  const r = await cancel(o.pay, u); assertEquals([r.ok, r.amount], [true, 50]) // still owed in full
+})
+
+t("nothing to pay: booked without Razorpay, paid by whoever funds the coupon, cancelled without a refund", async () => {
+  const a = await admin()
+  for (const kind of ["admin", "organizer"]) {
+    const w = await world(), e = await w.ev("published", 50000), u = await user(); await side("update communities set commission_percent=0 where id=$1", [w.c])
+    const cp = (await save(kind === "admin" ? a : w.owner, kind, { code: code(), discount_type: "percentage", discount_value: 100 }, comm(w))).coupon
+    const o = await order(w, e, u, cp, 50000); assertEquals(o.r.order.amount, 0)
+    const id = o.r.order.id, book = async (ref: string) => (await one("select confirm_payment_order($1,null,0,'INR',$2) r", [o.pay, ref])).r
+    for (const bad of [`pay_${crypto.randomUUID()}`, `zero_${crypto.randomUUID()}`]) assertEquals((await book(bad)).code, "amount_mismatch")
+    const all = await Promise.all(Array.from({ length: 5 }, () => book(`zero_${id}`)))
+    assertEquals(all.map((x) => x.action).sort(), ["confirmed", "skipped", "skipped", "skipped", "skipped"])
+    const earns = kind === "admin" ? 50000 : 0
+    assertEquals(await wallet(w), earns); await zeroSum(o.pay)
+    assertEquals(await one("select gross_amount g, ticket_amount t, platform_coupon_cost c from payment_sales where payment_id=$1", [o.pay]), { g: 0, t: earns, c: earns })
+    const audit = JSON.stringify((await as(a, "select run_financial_reconciliation($1) r", [w.c], "aal2")).rows[0].r)
+    assert(audit.includes('"stored_vs_primary_diff":0') && audit.includes('"stored_vs_ledger_diff":0'), audit.slice(0, 500))
+    const r = await cancel(o.pay, u); assertEquals([r.ok, r.settled_zero, r.amount], [true, true, 0]); assertEquals(await wallet(w), 0); await zeroSum(o.pay)
+    // The same person books again: a new order, not a clash with the first one.
+    const o2 = await order(w, e, u); assertEquals([o2.r.error, o2.r.order?.amount], [undefined, 50000])
+  }
+  // A real payment can never be replaced by the marker.
+  const w = await world(), e = await w.ev("published", 50000), u = await user(), o = await order(w, e, u)
+  assertEquals((await one("select confirm_payment_order($1,null,0,'INR',$2) r", [o.pay, `zero_${o.r.order.id}`])).r.code, "amount_mismatch")
+})

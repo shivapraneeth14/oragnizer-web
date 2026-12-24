@@ -13,7 +13,7 @@ export function isValidConsentSource(source: unknown): source is "mobile" | "web
 // Version of the per-transaction cancellation/refund wording. Different from
 // CONSENT_VERSION (the one-time sign-in agreement): this is re-confirmed on
 // every payment and cancellation, and stored against that transaction.
-export const TRANSACTION_POLICY_VERSION = "2026-12-22"
+export const TRANSACTION_POLICY_VERSION = "2026-12-24"
 
 export type PolicyAckCheck =
   | { ok: true; source: "mobile" | "web" }

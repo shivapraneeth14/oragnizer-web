@@ -23,7 +23,6 @@ describe("WalletCorrectionCard", () => {
   it("sends exact paise after a new code, and retries a lost answer under the same identity", async () => {
     const sent: { p_request_id: string; p_amount: number }[] = []
     server.use(
-      http.get(`${REST}/payment_chargebacks`, () => HttpResponse.json([])),
       http.post(`${REST}/rpc/admin_record_correction`, async ({ request }) => {
         sent.push((await request.json()) as (typeof sent)[number])
         return sent.length === 1 ? HttpResponse.json({ message: "x" }, { status: 500 }) : HttpResponse.json({ ok: true })
@@ -45,24 +44,17 @@ describe("WalletCorrectionCard", () => {
     expect(verify).toHaveBeenCalledTimes(2); expect(done).toHaveBeenCalledOnce()
   })
 
-  it("assigns a lost dispute, never above what was lost, and stops at a wrong code", async () => {
+  it("stops at a wrong code and offers no way to charge an organizer for a lost dispute", async () => {
     const sent: unknown[] = []
-    server.use(
-      http.get(`${REST}/payment_chargebacks`, () => HttpResponse.json([{ dispute_id: "disp_1", deducted_amount: 106000 }])),
-      http.post(`${REST}/rpc/admin_record_correction`, async ({ request }) => { sent.push(await request.json()); return HttpResponse.json({ ok: true }) }),
-    )
+    server.use(http.post(`${REST}/rpc/admin_record_correction`, async ({ request }) => { sent.push(await request.json()); return HttpResponse.json({ ok: true }) }))
     verify.mockRejectedValueOnce(new Error("Invalid code. Try again."))
     render(<WalletCorrectionCard communityId="c1" onDone={() => {}} />)
-    await screen.findByText(/a lost customer dispute/)
+    expect(screen.getByText(/Chigzo's own cost/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "Correct wallet" }))
-    await fill("1060.01"); expect(screen.getByRole("button", { name: "Record correction" })).toBeDisabled()
-    await userEvent.clear(screen.getByLabelText(/authenticator/)); await fill("0")
-    expect(screen.getByText(/₹1,060.00\.$/)).toBeInTheDocument()
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Take from the wallet", "Add to the wallet"])
+    await fill("0"); expect(screen.getByRole("button", { name: "Record correction" })).toBeDisabled()
+    await userEvent.clear(screen.getByLabelText(/authenticator/)); await fill("10")
     await userEvent.click(screen.getByRole("button", { name: "Record correction" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid code"); expect(sent).toEqual([])
-    await userEvent.type(screen.getByLabelText(/authenticator/), "654321")
-    await userEvent.click(screen.getByRole("button", { name: "Record correction" }))
-    await screen.findByRole("status")
-    expect(sent[0]).toMatchObject({ p_amount: 0, p_dispute_id: "disp_1" })
   })
 })

@@ -13,7 +13,8 @@ const PAYMENT_METHODS = [
   { id: "IMPS", label: "IMPS (Immediate Payment Service - Instant)" },
   { id: "NEFT", label: "NEFT (National Electronic Fund Transfer)" },
   { id: "RTGS", label: "RTGS (Real Time Gross Settlement)" },
-  { id: "UPI", label: "UPI / Other" },
+  { id: "UPI", label: "UPI" },
+  { id: "Cheque", label: "Cheque" },
 ]
 
 // Controlled vocabulary of external proof the admin must have reviewed. Mirrors

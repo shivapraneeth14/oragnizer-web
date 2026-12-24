@@ -230,7 +230,6 @@ describe("FinancialsPage (Admin Financial Observability & Control)", () => {
           },
         ])
       }),
-      http.get(`${BASE_URL}/rest/v1/payment_chargebacks`, () => HttpResponse.json([])),
       http.get(`${BASE_URL}/rest/v1/payments`, () => {
         return HttpResponse.json([
           {

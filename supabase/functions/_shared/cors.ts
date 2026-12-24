@@ -2,14 +2,9 @@ import { optionalEnv } from "./env.ts"
 
 // Used when ALLOWED_ORIGINS is not set. Local origins are allowed only outside production.
 export const DEFAULT_ALLOWED_ORIGINS = [
-  "https://cluvo.app",
-  "https://www.cluvo.app",
-  "https://org.cluvo.app",
-  "https://admin.cluvo.app",
   "https://chigzo.com",
   "https://www.chigzo.com",
   "*.chigzo.com",
-  "https://cluvo-org.vercel.app",
   ...(optionalEnv("APP_ENV") === "production" ? [] : [3000, 5173, 5174, 5175, 8080].flatMap((port) => [
     `http://localhost:${port}`,
     `http://127.0.0.1:${port}`,

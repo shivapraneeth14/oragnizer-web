@@ -40,7 +40,7 @@ export default function EventDetailPage() {
       const [eRes, rRes, pRes, jobRes, tasksRes, profiles] = await Promise.all([
         supabase.from("events").select("*").eq("id", id).single(),
         supabase.from("event_attendees").select("*").eq("event_id", id).order("registered_at"),
-        supabase.from("payments").select("*, event_attendees!inner(event_id)").eq("event_attendees.event_id", id),
+        supabase.from("payments").select("id, registration_id, amount, status, created_at, event_attendees!inner(event_id)").eq("event_attendees.event_id", id),
         supabase.from("event_cancellation_jobs").select("*").eq("event_id", id).maybeSingle(),
         supabase.from("refund_task_queue").select("*").eq("event_id", id).order("created_at", { ascending: false }),
         fetchAdminProfiles().catch(() => null),
@@ -56,7 +56,7 @@ export default function EventDetailPage() {
         setOrganizer(byId.get(ev.created_by) ?? null)
       }
       setRegistrations((rRes.data as any[] || []).map((r) => ({ ...r, user_email: byId.get(r.user_id)?.email })))
-      setPayments((pRes.data as Payment[]) || [])
+      setPayments((pRes.data as unknown as Payment[]) || [])
       setCancellationJob((jobRes.data as CancellationJob) || null)
 
       // Map attendee emails to refund tasks
@@ -196,7 +196,7 @@ export default function EventDetailPage() {
                   <span className="text-lg font-bold text-neutral-900">{totalEligible}</span>
                 </div>
                 <div className="rounded-lg bg-emerald-50/70 border border-emerald-100 p-2.5">
-                  <span className="text-[11px] font-medium text-emerald-800 uppercase block">Refunds Succeeded</span>
+                  <span className="text-[11px] font-medium text-emerald-800 uppercase block">Refunds Sent to Razorpay</span>
                   <span className="text-lg font-bold text-emerald-700">{cancellationJob.refunds_succeeded}</span>
                 </div>
                 <div className="rounded-lg bg-blue-50/70 border border-blue-100 p-2.5">

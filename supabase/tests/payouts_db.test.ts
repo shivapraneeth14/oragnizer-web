@@ -125,7 +125,7 @@ t("a chargeback names its payment after a rebooking, is posted once, reversed on
   const id = `disp_${crypto.randomUUID()}`
   const report = async (status: string) => (await one(
     `with c as materialized (select set_config('request.jwt.claims','{"role":"service_role"}',true)) select record_chargeback($1,$2,106000,$3,'test',null) r from c`, [id, cap, status])).r
-  const held = async () => (await one("select coalesce(sum(amount),0)::int n from financial_journal where payment_id=$1 and account_kind='clearing'", [s.pay])).n
+  const held = async () => (await one("select coalesce(sum(amount),0)::int n from financial_journal where payment_id=$1 and account_kind='platform' and entry_type='chargeback'", [s.pay])).n
   const row = () => one("select payment_id, community_id, status from payment_chargebacks where dispute_id=$1", [id])
   const first = await Promise.all(Array.from({ length: 6 }, () => report("open")))
   assertEquals(first.filter((r) => r.recorded).length, 1)
@@ -133,7 +133,7 @@ t("a chargeback names its payment after a rebooking, is posted once, reversed on
   assertEquals([await held(), await wallet(w)], [0, 100000]) // Razorpay takes nothing until it is lost
   const lost = await Promise.all(Array.from({ length: 6 }, () => report("lost")))
   assertEquals(lost.filter((r) => r.deducted).length, 1)
-  assertEquals([await held(), await wallet(w)], [-106000, 100000]) // money out: external +, clearing -
+  assertEquals([await held(), await wallet(w)], [-106000, 100000]) // money out: external +, Chigzo -
   const won = await Promise.all(Array.from({ length: 6 }, () => report("won")))
   assertEquals(won.filter((r) => r.reversed).length, 1)
   await report("open")
@@ -290,24 +290,22 @@ t("refund retry: one debt, one row, and the failed attempt's provider id is kept
   assertEquals((await one("select sum(amount)::int n from financial_journal where payment_id=$1 and entry_type='organizer_clawback'", [s.pay])).n, -100000)
 })
 
-t("a lost chargeback blocks payout until one admin assigns it with a fresh code, and a later win undoes that", async () => {
+t("Chigzo bears a lost chargeback: nobody can charge the organizer, payouts go on, and returned money is booked back once", async () => {
   const { w, e, s, a } = await ready(); await sell(w, e, 100000); await end(e)
   const cap = (await one("select razorpay_payment_id r from payment_sales where payment_id=$1", [s.pay])).r, id = `disp_${crypto.randomUUID()}`
   const report = (status: string, taken: number) => one(`with c as materialized (select set_config('request.jwt.claims','{"role":"service_role"}',true)) select record_chargeback($1,$2,106000,$3,'test',$4) r from c`, [id, cap, status, JSON.stringify({ amount_deducted: taken })])
   const acc = async () => Object.fromEntries((await q("select account_kind k, sum(amount)::int n from financial_journal where payment_id=$1 and entry_type in ('chargeback','correction') group by 1", [s.pay])).map((x) => [x.k, x.n]))
-  await report("open", 0); await denied(manual(a, w, 1000, e), "Unresolved chargebacks")
-  await report("lost", 106000); await denied(manual(a, w, 1000, e), "Unresolved chargebacks")
-  const req = crypto.randomUUID(), args = [req, w.c, -100000, "Organizer agreed the ticket was never honoured", "MAIL-2291", id]
-  const fix = (who: string, v: unknown[], aal: string) => as(who, "select admin_record_correction($1,$2,$3,$4,$5,$6) r", v, aal).then((x: { rows: any[] }) => x.rows[0].r)
-  await denied(fix(a, args, "aal1")); assertEquals(await wallet(w), 200000); await denied(fix(a, args, "aal2-old"), "mfa_fresh_required"); await denied(fix(w.owner, args, "aal2"), "administrator access")
-  for (const bad of [-106001, 1]) assertEquals((await fix(a, [req, w.c, bad, args[3], args[4], id], "aal2")).ok, false)
-  const all = await Promise.all(Array.from({ length: 5 }, () => fix(a, args, "aal2")))
-  assertEquals(all.filter((r: any) => r.ok && !r.already_recorded).length, 1)
-  assertEquals((await fix(a, [crypto.randomUUID(), ...args.slice(1)], "aal2")).ok, false)
-  assertEquals(await acc(), { external: 106000, clearing: 0, organizer_wallet: -100000, platform: -6000 }); assertEquals(await wallet(w), 100000)
-  assertEquals((await manual(a, w, 1000, e)).ok, true)
-  await report("won", 0); await report("won", 0)
-  assertEquals(await acc(), { external: 0, clearing: 0, organizer_wallet: 0, platform: 0 }); assertEquals(await wallet(w), 200000)
+  const alerts = async () => (await q("select title, status from admin_alerts where details->>'dispute_id'=$1 order by created_at", [id])).map((x) => `${x.title}: ${x.status}`)
+  await report("open", 0); await denied(manual(a, w, 1000, e), "Unresolved chargebacks"); assertEquals(await acc(), {})
+  await Promise.all(Array.from({ length: 5 }, () => report("lost", 104000)))
+  assertEquals(await acc(), { external: 104000, platform: -104000 }); assertEquals(await wallet(w), 200000)
+  assertEquals(await alerts(), ["Customer disputed a payment: resolved", "Chargeback lost: Chigzo bears it: open"])
+  const r = (await as(a, "select admin_record_correction($1,$2,-1000,$3,$4,$5) r", [crypto.randomUUID(), w.c, "Organizer should pay this dispute", "MAIL-2291", id], "aal2")).rows[0].r
+  assertEquals(r.ok, false); assert(r.error.includes("Chigzo bears")); assertEquals(await wallet(w), 200000)
+  assertEquals((await manual(a, w, 200000, e)).ok, true)
+  await Promise.all(Array.from({ length: 5 }, () => report("won", 0)))
+  assertEquals(await acc(), { external: 0, platform: 0 }); assertEquals(await wallet(w), 200000)
+  assertEquals((await alerts()).filter((x) => x.endsWith("open")), [])
 })
 
 t("wallet correction: needs a reason and evidence, may go negative, keeps the audit clean and cannot be edited", async () => {
@@ -326,6 +324,8 @@ t("wallet correction: needs a reason and evidence, may go negative, keeps the au
     if (who === w.owner) assert(!/platform_coupon_cost|platform_net_revenue/.test(JSON.stringify(rows)))
   }
   await denied(as(w.owner, "select platform_coupon_cost from payment_sales"), "permission denied"); assertEquals((await as(w.owner, "select ticket_amount from payment_sales")).rows.length, 1)
+  for (const x of ["payments", "payment_refund_history"]) await denied(as(w.owner, `select * from ${x}`), "permission denied")
+  assertEquals((await as(w.owner, "select amount, organizer_share from payments")).rows.length, 1)
   await denied(q("update wallet_corrections set amount=0 where id=$1", [id])); await denied(q("delete from wallet_corrections where id=$1", [id]))
   assertEquals((await one("select title from notifications where user_id=$1 and title='Wallet corrected'", [w.owner])).title, "Wallet corrected")
 })
