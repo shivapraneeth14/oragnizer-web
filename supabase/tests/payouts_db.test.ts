@@ -9,7 +9,10 @@ const wallet = async (w: W) => (await one("select wallet_balance b from communit
 const payouts = async (w: W) => (await one("select count(*) n from payout_items where community_id=$1", [w.c])).n
 const admin = async () => { const a = await user("Admin"); await side("update profiles set is_admin=true where id=$1", [a]); return a }
 const bank = (w: W) => q("insert into community_beneficiaries(community_id,account_holder,bank_account_number,bank_ifsc,label,is_active,cashfree_beneficiary_id) values ($1,'Owner','50100012345678','HDFC0001234','Main',true,$2)", [w.c, `b_${w.c}`])
-const end = (e: string) => side("update events set start_date=now()-interval '3 hours', end_date=now()-interval '1 minute' where id=$1", [e])
+const settle = (e: string) => q("insert into provider_settlements(razorpay_payment_id,settlement_id,settled_at,amount,fee) select razorpay_payment_id,'setl_test',now(),gross_amount,0 from payment_sales where event_id=$1 on conflict do nothing", [e])
+const over = (e: string) => side("update events set start_date=now()-interval '3 hours', end_date=now()-interval '1 minute' where id=$1", [e])
+// Ended, and Razorpay has sent its payments to the bank.
+const end = async (e: string) => { await over(e); await settle(e) }
 
 async function sell(w: W, e: string, price: number) {
   const u = await user()
@@ -241,4 +244,28 @@ t("three-way audit: clean through a sale, an open refund, a paid refund and a pa
   assertEquals(await row(), ["CLEAN", 80000, 80000, 80000, ""])
   await side("update communities set wallet_balance=wallet_balance+1 where id=$1", [w.c])
   assertEquals(await row(), ["DISCREPANCY", 80001, 80000, 80000, "STORED_VS_PRIMARY_MISMATCH"])
+})
+
+t("bank settlement: no payout before Razorpay has sent the money, and its charge is Chigzo's, once", async () => {
+  const { w, e, s, a } = await ready(); const second = await sell(w, e, 100000); await over(e)
+  await denied(manual(a, w, 1000, e), "has not sent all of this event")
+  await denied(combined(a, w, [{ event_id: e, amount: 1000 }]), "has not sent all of this event")
+  const id = async (pay: string) => (await one("select razorpay_payment_id r from payment_sales where payment_id=$1", [pay])).r
+  const item = async (pay: string, more = {}) => ({ entity_id: await id(pay), type: "payment", settled: true, settlement_id: "setl_1", settled_at: 1798011196, amount: 106000, fee: 2120, tax: 323, ...more })
+  const save = (items: unknown[]) => side("select set_config('request.jwt.claims','{\"role\":\"service_role\"}',false)", []).then(() => one("select record_provider_settlements($1) r", [JSON.stringify(items)]))
+  await save([await item(s.pay), await item(second.pay, { settled: false }), { ...(await item(s.pay)), entity_id: "pay_someone_else" }])
+  await denied(manual(a, w, 1000, e), "has not sent all of this event")
+  const one1 = await item(s.pay), two = await item(second.pay); await Promise.all([save([one1, two]), save([two, one1]), save([two])])
+  const j = await one("select count(*)::int n, sum(amount)::int total, sum(amount) filter (where account_kind='platform')::int platform from financial_journal where entry_type='provider_fee' and payment_id in ($1,$2)", [s.pay, second.pay])
+  assertEquals(j, { n: 4, total: 0, platform: -4240 }); assertEquals(await wallet(w), 200000)
+  assertEquals((await manual(a, w, 200000, e)).ok, true)
+  await denied(q("update provider_settlements set fee=0 where razorpay_payment_id=$1", [await id(s.pay)]))
+})
+
+t("bank settlement: a sale refunded in full is not waited for", async () => {
+  const { w, e, s, a } = await ready(); const kept = await sell(w, e, 100000)
+  await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u])
+  await one("select complete_payment_refund($1,true,$2,'processed',100000) r", [s.pay, `rfnd_${crypto.randomUUID()}`])
+  await over(e); await q("insert into provider_settlements(razorpay_payment_id,settlement_id,settled_at,amount,fee) select razorpay_payment_id,'setl_test',now(),gross_amount,0 from payment_sales where payment_id=$1", [kept.pay])
+  assertEquals((await manual(a, w, 100000, e)).ok, true)
 })

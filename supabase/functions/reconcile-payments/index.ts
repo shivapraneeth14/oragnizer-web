@@ -1,6 +1,7 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { rupees } from "../_shared/fees.ts"
 import { sweepUnexpectedRefunds } from "../_shared/unexpected-refunds.ts"
+import { importSettlements } from "../_shared/settlements.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { recordAlert } from "../_shared/alerts.ts"
@@ -799,6 +800,40 @@ Deno.serve(async (req) => {
           category: "ops",
           title: "Refund sweep at Razorpay failed",
           details: { error: err instanceof Error ? err.message : String(err) },
+        })
+      }
+    }
+
+    // --- Step 5d: Payments Razorpay has sent to the bank, and what it charged ---
+    if (new Date().getMinutes() % 10 === 3) {
+      try {
+        const { data: due, error: dueErr } = await supabase.rpc("settlements_outstanding")
+        if (dueErr) throw dueErr
+        if (due?.since) {
+          await importSettlements(due.since, {
+            get: (path) => razorpayGet(path),
+            save: async (items) => {
+              const { data, error } = await supabase.rpc("record_provider_settlements", { p_items: items })
+              if (error) throw error
+              totalActions += Number(data?.settled ?? 0)
+            },
+          })
+        }
+        if (Number(due?.overdue ?? 0) > 0) {
+          await recordAlert(supabase, {
+            severity: "warning",
+            category: "payment",
+            title: "Razorpay has not settled a payment for over 7 days",
+            details: { payments: due.overdue, since: due.since },
+          })
+        }
+      } catch (err) {
+        console.error("settlement import failed:", err)
+        await recordAlert(supabase, {
+          severity: "warning",
+          category: "ops",
+          title: "Reading Razorpay settlements failed",
+          details: { error: err instanceof Error ? err.message : String((err as { message?: string })?.message ?? err) },
         })
       }
     }
