@@ -584,11 +584,12 @@ export default function FinancialsPage() {
           organizerClawed += tx.organizer_clawed ?? tx.money_out ?? 0
         } else if (tx.transaction_type.startsWith("payout")) {
           if (tx.status === "success" || tx.status === "processed") {
-            settled += tx.money_out || 0
+            settled += tx.wallet_debit_amount ?? tx.money_out ?? 0
           } else if (tx.status === "pending_confirmation") {
-            pending += tx.money_out || 0
+            // Money on its way is reserved_amount; money_out stays 0 until it is confirmed.
+            pending += tx.reserved_amount ?? tx.money_out ?? 0
           } else if (tx.status === "disputed") {
-            disputed += tx.money_out || 0
+            disputed += tx.reserved_amount ?? tx.money_out ?? 0
           }
         }
       }

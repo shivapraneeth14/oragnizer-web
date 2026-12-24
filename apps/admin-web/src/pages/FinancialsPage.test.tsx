@@ -157,6 +157,20 @@ describe("FinancialsPage (Admin Financial Observability & Control)", () => {
     expect(screen.queryByText(/\+₹250\.00 pending/i)).not.toBeInTheDocument()
   })
 
+  it("takes a payout on its way off the event's remaining due (WAL-2)", async () => {
+    const row = { id: "x", event_id: "event_mock_admin_1", event_title: "Admin Super Event", platform_fee: 0, running_balance: 0, created_at: new Date().toISOString() }
+    server.use(
+      http.post(`${BASE_URL}/rest/v1/rpc/get_admin_financial_statement`, () => HttpResponse.json([
+        { ...row, transaction_id: "sale", transaction_type: "ticket_sale", gross_amount: 64000, organizer_share: 64000, money_in: 64000, money_out: 0, wallet_debit_amount: 0, reserved_amount: 0, status: "success" },
+        // As the server sends it: nothing has left the wallet yet, the amount is reserved.
+        { ...row, transaction_id: "payout", transaction_type: "payout_pending", gross_amount: 30000, organizer_share: 30000, money_in: 0, money_out: 0, wallet_debit_amount: 0, reserved_amount: 30000, status: "pending_confirmation" },
+      ]))
+    )
+    render(<FinancialsPage />)
+    expect(await screen.findByText(/\+₹300\.00 pend\./)).toBeInTheDocument()
+    expect(screen.getAllByText("₹340.00").length).toBeGreaterThan(0)
+  })
+
   it("shows refund money_out even when wallet_debit_amount is 0", async () => {
     server.use(
       http.post(`${BASE_URL}/rest/v1/rpc/get_admin_financial_statement`, () => {
