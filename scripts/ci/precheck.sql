@@ -18,4 +18,10 @@ union all
 select 'event with an impossible price or dates', id::text
   from public.events where price < 0 or start_date is null or end_date is null or end_date <= start_date
 union all
+select 'sale whose amounts do not add up', id::text
+  from public.payment_sales where source = 'live' and base_ticket_amount is not null
+   and (customer_ticket_amount <> base_ticket_amount - discount_amount or gross_amount <> customer_ticket_amount + platform_fee
+     or ticket_amount <> customer_ticket_amount + platform_coupon_cost
+     or platform_coupon_cost <> case when coupon_funding_source = 'platform' then discount_amount else 0 end)
+union all
 select 'more than one administrator', string_agg(id::text, ', ') from public.profiles where is_admin having count(*) > 1;
