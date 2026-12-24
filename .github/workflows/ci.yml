@@ -121,6 +121,17 @@ jobs:
           version: v2.111.0
       - name: Start ephemeral local database
         run: supabase start
+      - name: Upgrade production's version, with old sales in it
+        env:
+          DB: postgresql://supabase_admin:postgres@127.0.0.1:54322/postgres
+        run: |
+          # The version production runs before this release. The pre-check must work there too.
+          supabase db reset --local --version 202612180001
+          psql "$DB" -q -f supabase/tests/upgrade/before.sql
+          problems="$(psql "$DB" -qAt -v ON_ERROR_STOP=1 -f scripts/ci/precheck.sql)"
+          [[ -z "$problems" ]] || { echo "$problems"; exit 1; }
+          supabase migration up --local --include-all
+          psql "$DB" -q -f supabase/tests/upgrade/after.sql
       - name: Apply all migrations to ephemeral local database
         run: supabase db reset --local
       - name: Lint local schema after migrations

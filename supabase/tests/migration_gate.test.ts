@@ -511,3 +511,16 @@ Deno.test("202611060001 restores valid statement CTEs and additive payout ledger
 
 
 
+
+Deno.test("the release holds back only migrations that purely remove things", async () => {
+  // A held migration runs last. If it defined anything, it would replace what
+  // later migrations made of it, as 202612220011 did in the production rehearsal.
+  const script = await Deno.readTextFile(new URL("../../scripts/ci/release-supabase.sh", import.meta.url))
+  const rule = /grep -qiE '([^']+)' "supabase\/migrations\/\$file" && continue/.exec(script)?.[1]
+  assert(rule, "release-supabase.sh no longer keeps defining migrations in place")
+  const defines = new RegExp(rule.replaceAll("[[:space:]]", "\\s"), "im")
+  const retire = (await Array.fromAsync(Deno.readDir(dir))).map((e) => e.name).filter((n) => /_retire_/.test(n)).sort()
+  const held = []
+  for (const n of retire) if (!defines.test(await read(n))) held.push(n)
+  assertEquals(held, ["202612230026_retire_manual_upi_refund.sql", "202612240046_retire_unused_functions.sql"])
+})

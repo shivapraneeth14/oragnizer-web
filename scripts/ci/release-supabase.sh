@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Releases the database and the edge functions in the order add -> switch -> remove
 # (DEP-04). Migrations named *_retire_* remove things the running functions may
-# still use, so they are applied only after the new functions are live.
+# still use, so those that only remove are applied after the new functions are live.
 # Usage: release-supabase.sh --project-ref <ref>   (the project must be linked)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -37,7 +37,11 @@ HELD="$(mktemp -d)"
 restore() { find "$HELD" -name '*.sql' -exec mv {} supabase/migrations/ \;; }
 trap restore EXIT
 while read -r file; do
-  [[ -n "$file" ]] && mv "supabase/migrations/$file" "$HELD/"
+  [[ -n "$file" ]] || continue
+  # One that also defines something must keep its place: applied last, it would
+  # put an old version back over what later migrations made of it.
+  grep -qiE '^[[:space:]]*(create|alter|update|insert)[[:space:]]' "supabase/migrations/$file" && continue
+  mv "supabase/migrations/$file" "$HELD/"
 done < <(grep -oE '[0-9]{12}_retire_[a-z0-9_]+\.sql' <<<"$PLAN" | sort -u)
 
 supabase db push --include-all --linked --yes
