@@ -6,6 +6,7 @@ import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { razorpayGet, RazorpayClientError } from "../_shared/razorpay.ts"
 import { logError } from "../_shared/logger.ts"
 import { refundAmountForPayment } from "../_shared/refunds.ts"
+import { closeUnexpectedRefundAlert } from "../_shared/unexpected-refunds.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -249,6 +250,9 @@ Deno.serve(async (req) => {
         { status, headers: { "Content-Type": "application/json", ...corsHeaders } },
       )
     }
+
+    // The refund now belongs to this booking, so nobody has to decide about it any more.
+    await closeUnexpectedRefundAlert(supabase, cleanRefundId)
 
     return new Response(
       JSON.stringify({

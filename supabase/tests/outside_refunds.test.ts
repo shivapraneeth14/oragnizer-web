@@ -92,3 +92,17 @@ Deno.test("the whole sum made of two refunds: both recorded under their own id, 
   assertEquals(noted(d), [["rfnd_a", 10000, "processed"], ["rfnd_b", 55000, "pending"]])
   assertEquals([r.refund_id, r.refund_status], ["rfnd_b", "pending"]) // not complete before the last part arrives
 })
+
+Deno.test("adopting a refund closes its alert, and only after the adoption was saved", async () => {
+  const src = await Deno.readTextFile(new URL("../functions/admin-adopt-refund/index.ts", import.meta.url))
+  const at = (s: string) => src.indexOf(s)
+  assert(at('rpc("admin_adopt_provider_refund"') > 0 && at("if (adoptRes?.error)") > at('rpc("admin_adopt_provider_refund"'))
+  assert(at("await closeUnexpectedRefundAlert(supabase, cleanRefundId)") > at("if (adoptRes?.error)"))
+
+  const { closeUnexpectedRefundAlert } = await import("../functions/_shared/unexpected-refunds.ts")
+  const seen: unknown[][] = []
+  const c: any = new Proxy({}, { get: (_t, k) => k === "then" ? (ok: any) => ok({ error: null }) : (...a: unknown[]) => { seen.push([k, ...a]); return c } })
+  await closeUnexpectedRefundAlert(c, "rfnd_adopted")
+  assert(seen.some((x) => x[0] === "eq" && x[1] === "details->>dedupe_key" && x[2] === "rfnd_adopted"))
+  assert(seen.some((x) => x[0] === "update" && (x[1] as { status: string }).status === "resolved"))
+})
