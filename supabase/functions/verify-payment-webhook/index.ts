@@ -10,7 +10,8 @@ import { settleCapture } from "../_shared/checkout-settlement.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { rupees } from "../_shared/fees.ts"
 import { recordAlert } from "../_shared/alerts.ts"
-import { reportUnexpectedRefund } from "../_shared/unexpected-refunds.ts"
+import { recordAndReport } from "../_shared/unexpected-refunds.ts"
+import { recordProviderRefund } from "../_shared/provider-refunds.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -114,6 +115,13 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
   const mappedStatus = REFUND_STATUS_MAP[entity.status]
   if (!mappedStatus) return
 
+  // A refund we hold as completed now reads as failed: it either really came back
+  // (verified at Razorpay, then owed again) or this notice is old. Nothing else applies.
+  if (mappedStatus === "failed") {
+    const known = await recordProviderRefund(supabase, entity)
+    if (known?.returned || known?.needs_verification || known?.state === "returned") return
+  }
+
   // Capture-only refund obligations (duplicate / mismatch captures) never
   // touch the booking payment row or wallet. Sync them through their own RPC.
   const { data: extraObligation } = await supabase
@@ -172,7 +180,7 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
   }
 
   if (!paymentRow?.id) {
-    await reportUnexpectedRefund(supabase, entity)
+    await recordAndReport(supabase, entity)
     return
   }
 
@@ -183,7 +191,7 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
       && paymentRow.razorpay_refund_id
       && paymentRow.razorpay_refund_id !== entity.id) {
     console.warn(`[refund-webhook] ignoring stale refund ${entity.id} for payment ${paymentRow.id} (current ${paymentRow.razorpay_refund_id})`)
-    await reportUnexpectedRefund(supabase, entity)
+    await recordAndReport(supabase, entity)
     return
   }
 
@@ -342,6 +350,8 @@ Deno.serve(async (req) => {
       // Every step is safe to repeat, so the delivery is recorded only after it
       // has succeeded: a crash answers 500 and Razorpay's retry finishes the work.
       await syncRefundState(eventEntity, eventType)
+      // Whatever the booking made of it, the movement itself is in the journal once.
+      await recordProviderRefund(supabase, eventEntity)
       const { error: recordErr } = await supabase.rpc("try_process_webhook", {
         p_webhook_id: razorpayEventId,
         p_provider: "razorpay",

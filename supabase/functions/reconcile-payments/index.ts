@@ -1,6 +1,8 @@
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { rupees } from "../_shared/fees.ts"
 import { sweepUnexpectedRefunds } from "../_shared/unexpected-refunds.ts"
+import { comparePayments } from "../_shared/provider-comparison.ts"
+import { resendReturnedRefunds } from "../_shared/provider-refunds.ts"
 import { importSettlements } from "../_shared/settlements.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
@@ -807,6 +809,27 @@ Deno.serve(async (req) => {
           title: "Refund sweep at Razorpay failed",
           details: { error: err instanceof Error ? err.message : String(err) },
         })
+      }
+    }
+
+    // --- Step 5c2: Every payment at Razorpay against the journal (LED 14, REC 1),
+    // and refunds that came back after the customer had booked again (REF 17) ---
+    if (new Date().getMinutes() % 10 === 7) {
+      for (const [what, run] of [
+        ["Comparing payments with Razorpay failed", async () => void await comparePayments(supabase)],
+        ["Sending a returned refund again failed", async () => { totalActions += await resendReturnedRefunds(supabase) }],
+      ] as const) {
+        try {
+          await run()
+        } catch (err) {
+          console.error(what, err)
+          await recordAlert(supabase, {
+            severity: "warning",
+            category: "ops",
+            title: what,
+            details: { error: err instanceof Error ? err.message : String((err as { message?: string })?.message ?? err) },
+          })
+        }
       }
     }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { platformFeeForTicket } from "shared"
+import { couponPreview } from "shared"
 import {
   couponDetail,
   couponOptions,
@@ -159,24 +159,17 @@ export default function CouponsPage() {
     const firstEvent = events.find((e) => form.eventIds.includes(e.id))
       ?? events.find((e) => form.communityIds.includes(e.community_id))
       ?? events[0]
-    const base = firstEvent?.price ?? 50000
-    const fee = platformFeeForTicket(base, 6, 0)
-    const value = Number(form.discount_value || 0)
-    let raw = form.discount_type === "percentage" ? Math.floor(base * Math.min(Math.max(value, 0), 100) / 100) : Math.round(value * 100)
-    if (form.max_discount_amount) raw = Math.min(raw, Math.round(Number(form.max_discount_amount) * 100))
-    // Razorpay cannot collect less than ₹1, so checkout reduces the discount to leave ₹1 to pay.
-    const maxSafe = Math.min(base, base + fee.total - 100)
-    const discount = Math.max(0, Math.min(raw, maxSafe))
-    const customerTicket = base - discount
-    const funding = form.id ? form.funding : "platform"
     return {
       eventTitle: firstEvent?.title ?? "Example ticket",
-      base, discount, customerTicket, feeTotal: fee.total, feeNet: fee.net, gst: fee.gst,
-      customerPays: customerTicket + fee.total,
-      organizerShare: funding === "platform" ? base : customerTicket,
-      promoCost: funding === "platform" ? discount : 0,
-      platformNet: fee.net - (funding === "platform" ? discount : 0),
-      valid: discount > 0 && base > 0,
+      ...couponPreview({
+        base: firstEvent?.price ?? 50000,
+        commissionPercent: firstEvent?.commission_percent,
+        gstPercent: firstEvent?.gst_percent,
+        type: form.discount_type,
+        value: form.discount_value,
+        maxDiscount: form.max_discount_amount,
+        funding: form.id ? form.funding : "platform",
+      }),
     }
   }, [events, form])
 
@@ -561,6 +554,7 @@ export default function CouponsPage() {
                     <div className="flex justify-between gap-2"><dt className="text-neutral-500">Platform promo cost</dt><dd>{inr(preview.promoCost)}</dd></div>
                     <div className="flex justify-between gap-2"><dt className="text-neutral-500">Platform net revenue</dt><dd className={preview.platformNet < 0 ? "font-semibold text-red-700" : "font-semibold text-neutral-900"}>{inr(preview.platformNet)}</dd></div>
                   </dl>
+                  {preview.refused && <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{preview.refused}</p>}
                   <p className="mt-3 text-[11px] leading-relaxed text-neutral-500">Estimate only. Final amounts are always calculated by the backend and locked when checkout starts.</p>
                 </div>
               </aside>

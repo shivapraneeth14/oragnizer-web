@@ -40,6 +40,7 @@ function db(rows: Record<string, unknown[]> = {}) {
   } } as any
 }
 const pay = { id: "p1", razorpay_payment_id: "pay_1" }
+const noted = (d: any) => d.calls.filter((c: any) => c.name === "record_provider_refund").map((c: any) => [c.args.p_refund_id, c.args.p_amount, c.args.p_status])
 const done = (d: any) => d.calls.filter((c: any) => c.name === "complete_payment_refund").map((c: any) => [c.args.p_success, c.args.p_amount])
 
 Deno.test("nothing sent yet: the full amount is sent once", async () => {
@@ -54,7 +55,8 @@ Deno.test("already refunded in full at Razorpay: recorded, nothing sent", async 
 })
 Deno.test("part refunded outside: only the rest is sent, never treated as complete", async () => {
   const posts = provider([{ id: "rfnd_a", amount: 10000, status: "processed" }, { id: "rfnd_dead", amount: 9000, status: "failed" }]); const d = db()
-  await attemptRefund(d, pay, 65000, "x"); assertEquals(posts, [55000]); assertEquals(done(d), [[true, 65000]])
+  await attemptRefund(d, pay, 65000, "x"); assertEquals(posts, [55000]); assertEquals(done(d), [[true, 55000]])
+  assertEquals(noted(d), [["rfnd_a", 10000, "processed"]]) // under its own id, before the rest is sent
 })
 Deno.test("part refunded and the rest is refused: the debt stays open", async () => {
   provider([{ id: "rfnd_a", amount: 10000, status: "processed" }], 68900, "post"); const d = db()
@@ -83,4 +85,10 @@ Deno.test("our own, failed, foreign and already reported refunds raise nothing",
   assert(!await reportUnexpectedRefund(db(live), { ...out, status: "failed" }))
   assert(!await reportUnexpectedRefund(db({}), out))
   assert(!await reportUnexpectedRefund(db({ ...live, admin_alerts: [{ id: 1 }] }), out))
+})
+Deno.test("the whole sum made of two refunds: both recorded under their own id, nothing sent", async () => {
+  const posts = provider([{ id: "rfnd_a", amount: 10000, status: "processed" }, { id: "rfnd_b", amount: 55000, status: "pending" }]); const d = db()
+  const r = await attemptRefund(d, pay, 65000, "x"); assertEquals(posts, [])
+  assertEquals(noted(d), [["rfnd_a", 10000, "processed"], ["rfnd_b", 55000, "pending"]])
+  assertEquals([r.refund_id, r.refund_status], ["rfnd_b", "pending"]) // not complete before the last part arrives
 })

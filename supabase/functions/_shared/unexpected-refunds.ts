@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { recordAlert } from "./alerts.ts"
 import { razorpayGet } from "./razorpay.ts"
+import { recordProviderRefund } from "./provider-refunds.ts"
 
 // LED-3: a refund made outside this system (the Razorpay Dashboard) leaves the
 // customer with their money and a valid ticket, and the organizer with the sale.
@@ -65,11 +66,17 @@ export async function reportUnexpectedRefund(supabase: SupabaseClient, refund: P
       payment_id: sale.payment_id,
       ...(stillSold ? { action: "record_refund" } : {}),
       hint: stillSold
-        ? "The ticket is still valid. Cancel it here to match: the refund already made is counted, and only an unpaid remainder is sent."
+        ? "The ticket is still valid. Cancel it to match (only an unpaid remainder is sent), or keep it and let Chigzo bear the refund. Payouts of this event wait until then."
         : "This booking was already refunded, so the customer may have been paid twice.",
     },
   })
   return true
+}
+
+/** Records the movement, then tells an admin when nothing here explains it. */
+export async function recordAndReport(supabase: SupabaseClient, refund: ProviderRefundEntity): Promise<boolean> {
+  const r = await recordProviderRefund(supabase, refund)
+  return (r?.unresolved || Number(r?.excess ?? 0) > 0) ? await reportUnexpectedRefund(supabase, refund) : false
 }
 
 /** Closes the alert once the refund has been recorded against the booking. */
@@ -92,7 +99,7 @@ export async function sweepUnexpectedRefunds(supabase: SupabaseClient, now = Dat
     const items = page?.items ?? []
     for (const r of items) {
       if (Number(r.created_at ?? 0) * 1000 > now - 3 * 60_000) continue
-      if (await reportUnexpectedRefund(supabase, r)) found++
+      if (await recordAndReport(supabase, r)) found++
     }
     if (items.length < 100) break
   }

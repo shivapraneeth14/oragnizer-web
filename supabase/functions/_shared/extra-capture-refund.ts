@@ -1,4 +1,5 @@
 import { razorpayPost, RazorpayClientError } from "./razorpay.ts"
+import { recordProviderRefund } from "./provider-refunds.ts"
 import { fetchProviderRefunds, mapRefundStatus, sentSoFar, sentSoFarOrNothing } from "./refunds.ts"
 
 /**
@@ -48,6 +49,9 @@ export async function refundExtraCapture(
   const sent = sentSoFar(await fetchProviderRefunds(captureId))
   const existing = sent.refund
   const remaining = refundAmount - sent.total
+  if ((sent.live?.length ?? 0) > 1 || (existing && remaining > 0)) {
+    for (const r of sent.live ?? []) await recordProviderRefund(supabase, { ...r, payment_id: captureId })
+  }
   if (existing?.id && remaining <= 0) {
     const status = mapRefundStatus(existing.status)
     const { data, error } = await supabase.rpc("complete_capture_refund", {
@@ -55,7 +59,7 @@ export async function refundExtraCapture(
       p_success: status !== "failed",
       p_refund_id: existing.id,
       p_status: status,
-      p_amount: sent.total,
+      p_amount: Number(existing.amount ?? sent.total),
     })
     if (error) throw error
     if (data?.error) return { ok: false, error: String(data.error) }
@@ -67,7 +71,7 @@ export async function refundExtraCapture(
     refund = await razorpayPost(
       `payments/${captureId}/refund`,
       { amount: remaining, notes: { reason: input.reason, payment_order_id: input.paymentOrderId } },
-      { idempotencyKey: `extra_${obligationId.replaceAll("-", "")}${sent.total ? `_${remaining}` : ""}` },
+      { idempotencyKey: `extra_${obligationId.replaceAll("-", "")}${sent.total ? `_${remaining}` : ""}${claim.returned ? `_r${claim.returned}` : ""}` },
     )
   } catch (err) {
     if (err instanceof RazorpayClientError) {
@@ -92,7 +96,7 @@ export async function refundExtraCapture(
         p_success: status !== "failed",
         p_refund_id: recovered.id,
         p_status: status,
-        p_amount: after.total,
+        p_amount: Number(recovered.amount ?? after.total),
       })
       return { ok: true, refundId: recovered.id, status }
     }
@@ -108,7 +112,7 @@ export async function refundExtraCapture(
     p_success: true,
     p_refund_id: refund.id,
     p_status: status,
-    p_amount: refundAmount,
+    p_amount: Number(refund.amount ?? remaining),
   })
   if (error) throw error
   if (data?.error) return { ok: false, error: String(data.error) }

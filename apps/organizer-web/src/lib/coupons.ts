@@ -41,6 +41,8 @@ export interface CouponOptionEvent {
   community_id: string
   status: string
   price: number
+  commission_percent?: number
+  gst_percent?: number
   start_date: string | null
 }
 

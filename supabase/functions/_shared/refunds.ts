@@ -2,6 +2,7 @@ import { razorpayGet, razorpayPost, RazorpayUncertainOutcomeError, RazorpayClien
 
 import { recordAlert } from "./alerts.ts"
 import { closeUnexpectedRefundAlert } from "./unexpected-refunds.ts"
+import { recordProviderRefund } from "./provider-refunds.ts"
 
 export { razorpayGet, razorpayPost, RazorpayUncertainOutcomeError, RazorpayClientError }
 
@@ -47,14 +48,20 @@ export async function fetchProviderRefunds(razorpayPaymentId: string): Promise<P
 }
 
 // Everything Razorpay has already sent back for this capture, whoever started it.
-export function sentSoFar(items: ProviderRefund[]): { refund: ProviderRefund | null; total: number } {
+// `refund` is one that is still on its way, if any: the whole is not complete before it is.
+export interface SentSoFar { refund: ProviderRefund | null; total: number; live?: ProviderRefund[] }
+export function sentSoFar(items: ProviderRefund[]): SentSoFar {
   const live = items.filter((r) => !DEAD_REFUND_STATUSES.has(String(r.status ?? "")))
-  return { refund: live[0] ?? null, total: live.reduce((sum, r) => sum + Number(r.amount ?? 0), 0) }
+  return {
+    refund: live.find((r) => mapRefundStatus(r.status) !== "processed") ?? live[0] ?? null,
+    total: live.reduce((sum, r) => sum + Number(r.amount ?? 0), 0),
+    live,
+  }
 }
 
 // Best-effort provider lookup used after a failed refund POST, when the
 // original error matters more than the lookup error.
-export async function sentSoFarOrNothing(razorpayPaymentId: string): Promise<{ refund: ProviderRefund | null; total: number }> {
+export async function sentSoFarOrNothing(razorpayPaymentId: string): Promise<SentSoFar> {
   try {
     return sentSoFar(await fetchProviderRefunds(razorpayPaymentId))
   } catch {
@@ -271,13 +278,19 @@ export async function attemptRefund(
     return { status: "issued", refund_id: null, refund_status: "processed", amount: 0, attempt: claim?.attempt }
   }
 
+  // Several refunds make up the whole: each is recorded under its own id first.
+  const recordParts = async (sent: SentSoFar) => {
+    for (const r of sent.live ?? []) await recordProviderRefund(supabase, { ...r, payment_id: payment.razorpay_payment_id })
+  }
+
+  // The amount is what this one refund moved, not what was owed in total.
   const completeIssued = async (refund: any, issuedAmount: number) => {
     const { data, error } = await supabase.rpc("complete_payment_refund", {
       p_payment_id: payment.id,
       p_success: true,
       p_refund_id: refund.id,
       p_status: mapRefundStatus(refund.status),
-      p_amount: issuedAmount,
+      p_amount: Number(refund.amount ?? issuedAmount),
       p_wallet_reason: walletReason,
       // Never debit at issuance — the organizer is debited once the refund
       // reaches 'processed' (see settle_payment_refund).
@@ -314,7 +327,7 @@ export async function attemptRefund(
   // The claim is held now, so no other flow here can issue a refund. Razorpay is
   // still asked first, every time: an earlier attempt may have reached it before
   // a crash, or someone may have refunded from the Razorpay Dashboard.
-  let before: { refund: ProviderRefund | null; total: number }
+  let before: SentSoFar
   try {
     before = sentSoFar(await fetchProviderRefunds(payment.razorpay_payment_id))
   } catch (err) {
@@ -324,8 +337,9 @@ export async function attemptRefund(
   }
 
   // The customer already has everything they are owed: record it, send nothing.
-  const adopt = async (sent: { refund: ProviderRefund | null; total: number }): Promise<RefundOutcome> => {
+  const adopt = async (sent: SentSoFar): Promise<RefundOutcome> => {
     const existing = sent.refund!
+    if ((sent.live?.length ?? 0) > 1) await recordParts(sent)
     await completeIssued(existing, sent.total)
     await closeUnexpectedRefundAlert(supabase, existing.id)
     if (sent.total > amount) {
@@ -358,6 +372,14 @@ export async function attemptRefund(
 
   // Part of it was already sent outside this system: only the rest is owed.
   const remaining = amount - before.total
+  if (before.refund) {
+    try {
+      await recordParts(before)
+    } catch (err) {
+      await releaseClaim()
+      throw err
+    }
+  }
 
   let refund: any
   // The idempotency key MUST be unique per captured payment, not just per
@@ -377,7 +399,7 @@ export async function attemptRefund(
       },
       { idempotencyKey: receipt },
     )
-    await completeIssued(refund, amount)
+    await completeIssued(refund, remaining)
     if (before.refund) await closeUnexpectedRefundAlert(supabase, before.refund.id)
     return { status: "issued", refund_id: refund.id, refund_status: mapRefundStatus(refund.status), amount, attempt: claim.attempt }
   } catch (err) {

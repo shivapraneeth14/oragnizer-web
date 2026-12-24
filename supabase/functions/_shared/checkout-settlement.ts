@@ -1,6 +1,7 @@
 import { recordAlert } from "./alerts.ts"
 import { refundExtraCapture } from "./extra-capture-refund.ts"
-import { attemptRefund } from "./refunds.ts"
+import { attemptRefund, fetchProviderRefunds } from "./refunds.ts"
+import { recordProviderRefund } from "./provider-refunds.ts"
 import { razorpayGet } from "./razorpay.ts"
 
 // The one path from "Razorpay says something about this order" to local state.
@@ -43,6 +44,7 @@ export interface SettlementDeps {
   }): Promise<unknown>
   refundBooking(paymentId: string, amount: number, reason: string): Promise<unknown>
   alert(input: Parameters<typeof recordAlert>[1]): Promise<void>
+  recordOutside?(order: CheckoutOrder, capture: ProviderCapture): Promise<void>
 }
 
 export type ProviderVerdict = "captured" | "inflight" | "unpaid"
@@ -68,6 +70,14 @@ export function defaultSettlementDeps(supabase: any): SettlementDeps {
       return outcome
     },
     alert: (input) => recordAlert(supabase, input),
+    // The money still moved, in and out: it is recorded even though nothing is decided.
+    recordOutside: async (order, capture) => {
+      const { error } = await supabase.rpc("record_unbooked_capture", {
+        p_capture: capture.id, p_amount: Number(capture.amount ?? 0), p_payment_id: order.payment_id, p_event_id: null,
+      })
+      if (error) throw error
+      for (const r of await fetchProviderRefunds(capture.id)) await recordProviderRefund(supabase, { ...r, payment_id: capture.id })
+    },
   }
 }
 
@@ -200,6 +210,7 @@ export async function checkCheckoutOrder(
 
   const captures = payments.filter((p) => p.status === "captured")
   if (captures.some((c) => Number(c.amount_refunded ?? 0) > 0)) {
+    for (const c of captures) await deps.recordOutside?.(order, c)
     // Someone already moved part of this money back at Razorpay. Issuing a
     // ticket or another refund on top would be a guess.
     await record("unreachable")

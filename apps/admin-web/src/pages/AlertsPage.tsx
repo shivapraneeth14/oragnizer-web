@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { supabase } from "../supabase"
+import AcceptRefundLossForm from "../components/AcceptRefundLossForm"
 
 interface AdminAlert {
   id: string
@@ -29,6 +30,7 @@ export default function AlertsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [actionError, setActionError] = useState<string | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
+  const [lossFor, setLossFor] = useState<AdminAlert | null>(null)
 
   const load = async () => {
     const { data, error: err } = await supabase
@@ -123,6 +125,16 @@ export default function AlertsPage() {
         <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{actionError}</p>
       )}
 
+      {lossFor && (
+        <AcceptRefundLossForm
+          key={lossFor.id}
+          razorpayPaymentId={String(lossFor.details?.razorpay_payment_id)}
+          refunded={Number(lossFor.details?.refunded ?? 0)}
+          onClose={() => setLossFor(null)}
+          onDone={() => { setLossFor(null); void load() }}
+        />
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-20">
           <svg className="h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
@@ -199,6 +211,15 @@ export default function AlertsPage() {
                         className="flex-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
                       >
                         Cancel ticket and record
+                      </button>
+                    )}
+                    {canRecord(a) && typeof a.details?.razorpay_payment_id === "string" && (
+                      <button
+                        onClick={() => setLossFor(a)}
+                        disabled={pendingId === a.id}
+                        className="flex-1 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+                      >
+                        Keep ticket, Chigzo pays
                       </button>
                     )}
                     {a.status !== "resolved" && (
@@ -291,6 +312,15 @@ export default function AlertsPage() {
                               className="rounded-lg bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
                             >
                               Cancel ticket and record
+                            </button>
+                          )}
+                          {canRecord(a) && typeof a.details?.razorpay_payment_id === "string" && (
+                            <button
+                              onClick={() => setLossFor(a)}
+                              disabled={pendingId === a.id}
+                              className="rounded-lg border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+                            >
+                              Keep ticket, Chigzo pays
                             </button>
                           )}
                           {a.status !== "resolved" && (

@@ -247,7 +247,7 @@ Deno.test("a first refund does not pay for a provider pre-check", async () => {
 Deno.test("failed, cancelled and reversed refunds are not treated as live", async () => {
   const { sentSoFar } = await importRefunds()
   const dead = ["failed", "cancelled", "reversed"].map((status) => ({ id: `ref_${status}`, status, amount: 1000 }))
-  assertEquals(sentSoFar(dead), { refund: null, total: 0 })
+  assertEquals(sentSoFar(dead), { refund: null, total: 0, live: [] })
   assertEquals(sentSoFar([...dead, { id: "ref_ok", status: "processed", amount: 700 }]).total, 700)
 })
 

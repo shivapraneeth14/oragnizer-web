@@ -23,7 +23,9 @@ export function platformFeeForTicket(
   const parsedGst = Number(rawGst)
   const gstPct = Number.isFinite(parsedGst) ? Math.min(Math.max(parsedGst, 0), 100) : DEFAULT_GST_PERCENT
   const base = Number.isFinite(Number(baseTicketPaise)) ? Math.max(0, Math.trunc(Number(baseTicketPaise))) : 0
-  const net = Math.round((base * pct) / 100)
-  const gst = Math.round((net * gstPct) / 100)
+  // Rates have two decimals, so whole numbers give the exact half-up result the database charges.
+  const share = (paise: number, percent: number) => Math.floor((paise * Math.round(percent * 100) + 5000) / 10000)
+  const net = share(base, pct)
+  const gst = share(net, gstPct)
   return { net, gst, total: net + gst }
 }
