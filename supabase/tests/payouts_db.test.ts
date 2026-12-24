@@ -269,3 +269,15 @@ t("bank settlement: a sale refunded in full is not waited for", async () => {
   await over(e); await q("insert into provider_settlements(razorpay_payment_id,settlement_id,settled_at,amount,fee) select razorpay_payment_id,'setl_test',now(),gross_amount,0 from payment_sales where payment_id=$1", [kept.pay])
   assertEquals((await manual(a, w, 100000, e)).ok, true)
 })
+
+t("refund retry: one debt, one row, and the failed attempt's provider id is kept", async () => {
+  const { s } = await ready(); const first = `rfnd_${crypto.randomUUID()}`, second = `rfnd_${crypto.randomUUID()}`
+  await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u])
+  await one("select complete_payment_refund($1,true,$2,'pending',100000) r", [s.pay, first])
+  await one("select complete_payment_refund($1,false,$2,'failed',100000) r", [s.pay, first])
+  assertEquals((await one("select claim_payment_refund($1,'registration_cancellation',100000) r", [s.pay])).r.ok, true)
+  await one("select complete_payment_refund($1,true,$2,'processed',100000) r", [s.pay, second])
+  assertEquals(await one("select count(*)::int n, min(razorpay_refund_id) id, min(refund_status) st from payment_refund_history where payment_id=$1", [s.pay]), { n: 1, id: second, st: "processed" })
+  assertEquals(await one("select details->>'refund_id' id, details->>'refund_status' st, details->>'replaced_by' next from payment_audit_log where payment_id=$1 and action='refund_attempt_replaced'", [s.pay]), { id: first, st: "requested", next: second })
+  assertEquals((await one("select sum(amount)::int n from financial_journal where payment_id=$1 and entry_type='organizer_clawback'", [s.pay])).n, -100000)
+})
