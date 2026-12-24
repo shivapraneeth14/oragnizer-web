@@ -132,6 +132,10 @@ jobs:
           [[ -z "$problems" ]] || { echo "$problems"; exit 1; }
           supabase migration up --local --include-all
           psql "$DB" -q -f supabase/tests/upgrade/after.sql
+          # A closed community has no owner; that must not stop the next release.
+          psql "$DB" -q -v ON_ERROR_STOP=1 -c "update public.communities set closed_at = now(), owner_id = null"
+          problems="$(psql "$DB" -qAt -v ON_ERROR_STOP=1 -f scripts/ci/precheck.sql)"
+          [[ -z "$problems" ]] || { echo "$problems"; exit 1; }
       - name: Apply all migrations to ephemeral local database
         run: supabase db reset --local
       - name: Lint local schema after migrations

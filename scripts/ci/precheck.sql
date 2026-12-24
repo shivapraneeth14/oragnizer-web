@@ -6,7 +6,7 @@ union all
 select 'username used twice', string_agg(id::text, ', ')
   from public.profiles where username is not null group by lower(username) having count(*) > 1
 union all
-select 'live community without an owner', id::text from public.communities where owner_id is null and deleted_at is null
+select 'live community without an owner', id::text from public.communities where owner_id is null and deleted_at is null and closed_at is null
 union all
 select 'two payments for one provider payment', string_agg(id::text, ', ')
   from public.payments where razorpay_payment_id is not null group by razorpay_payment_id having count(*) > 1
