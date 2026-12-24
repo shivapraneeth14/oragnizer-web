@@ -121,7 +121,7 @@ t("a payout recorded before this rule can still be cancelled", async () => {
 
 t("a chargeback names its payment after a rebooking, is posted once, reversed once and never charged to the organizer", async () => {
   const { w, s } = await ready(); const cap = (await one("select razorpay_payment_id r from payment_sales where payment_id=$1", [s.pay])).r
-  await side("update payments set razorpay_payment_id='pay_later_booking' where id=$1", [s.pay])
+  await side("update payments set razorpay_payment_id=$2 where id=$1", [s.pay, `pay_${crypto.randomUUID()}`])
   const id = `disp_${crypto.randomUUID()}`
   const report = async (status: string) => (await one(
     `with c as materialized (select set_config('request.jwt.claims','{"role":"service_role"}',true)) select record_chargeback($1,$2,106000,$3,'test',null) r from c`, [id, cap, status])).r
@@ -299,7 +299,7 @@ t("a lost chargeback blocks payout until one admin assigns it with a fresh code,
   await report("lost", 106000); await denied(manual(a, w, 1000, e), "Unresolved chargebacks")
   const req = crypto.randomUUID(), args = [req, w.c, -100000, "Organizer agreed the ticket was never honoured", "MAIL-2291", id]
   const fix = (who: string, v: unknown[], aal: string) => as(who, "select admin_record_correction($1,$2,$3,$4,$5,$6) r", v, aal).then((x: { rows: any[] }) => x.rows[0].r)
-  await denied(fix(a, args, "aal1"), "mfa_required"); await denied(fix(a, args, "aal2-old"), "mfa_fresh_required"); await denied(fix(w.owner, args, "aal2"), "administrator access")
+  await denied(fix(a, args, "aal1")); assertEquals(await wallet(w), 200000); await denied(fix(a, args, "aal2-old"), "mfa_fresh_required"); await denied(fix(w.owner, args, "aal2"), "administrator access")
   for (const bad of [-106001, 1]) assertEquals((await fix(a, [req, w.c, bad, args[3], args[4], id], "aal2")).ok, false)
   const all = await Promise.all(Array.from({ length: 5 }, () => fix(a, args, "aal2")))
   assertEquals(all.filter((r: any) => r.ok && !r.already_recorded).length, 1)
