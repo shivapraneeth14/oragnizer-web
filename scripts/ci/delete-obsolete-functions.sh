@@ -17,7 +17,7 @@ command -v jq >/dev/null 2>&1 || fail "jq not available"
 
 OBSOLETE=(create-signed-upload request-refund-upi withdraw-wallet cashfree-webhook sync-payout-status create-booking create-payment-order geocode
   login register verify-otp forgot-password change-password check-account
-  complete-google-profile check-ownership get-wallet-statement cancel-community-deletion admin-list-profiles)
+  complete-google-profile register-free-event check-ownership get-wallet-statement cancel-community-deletion admin-list-profiles)
 
 # Read-only listing must succeed and emit JSON array. No fallback/skip on listing failure.
 if ! LIST_JSON="$(supabase functions list --project-ref "$PROJECT_REF" --output json)"; then
