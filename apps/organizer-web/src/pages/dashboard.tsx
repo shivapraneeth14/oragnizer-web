@@ -661,7 +661,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Navigation */}
-        <nav className="chigzo-scrollbar flex-1 space-y-1 overflow-y-auto px-3.5 py-3">
+        <nav className={`chigzo-scrollbar flex-1 space-y-1 overflow-y-auto overflow-x-hidden py-3 ${sidebarOpen ? "px-3.5" : "px-2"}`}>
           {visibleNavItems.map((item) => (
             <button
               key={item.id}
@@ -824,7 +824,7 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              <div className="mt-5 grid gap-5 lg:grid-cols-[1.55fr_1fr]">
+              <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
                 <section className="chigzo-card p-6 sm:p-7">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <h3 className="font-display text-[17px] font-bold text-neutral-800">Upcoming events</h3>

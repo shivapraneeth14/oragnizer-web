@@ -101,7 +101,7 @@ export default function EventList({
 
           <span className="mx-1 text-neutral-300">|</span>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="events-from-date" className="text-xs text-neutral-500">From</label>
             <input
               id="events-from-date"
@@ -216,9 +216,9 @@ export default function EventList({
       ) : (
         <div className="space-y-3">
           {events.map((event) => (
-            <div key={event.id} className="chigzo-card relative flex items-start gap-4 p-4 transition hover:border-neutral-300">
-              <div className="flex min-w-0 flex-1 items-start gap-4">
-                <div className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-100">
+            <div key={event.id} className="chigzo-card relative flex flex-col gap-2 p-4 transition hover:border-neutral-300 sm:flex-row sm:items-start sm:gap-4">
+              <div className="flex w-full min-w-0 flex-1 items-start gap-3 sm:gap-4">
+                <div className="flex h-14 w-20 shrink-0 items-center sm:h-16 sm:w-24 justify-center overflow-hidden rounded-lg bg-neutral-100">
                   {event.image_url ? (
                     <img
                       src={cloudinaryImageUrl(event.image_url, { width: 240, height: 160, crop: "fill" })}
@@ -234,9 +234,9 @@ export default function EventList({
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h4 className="text-sm font-semibold text-neutral-900">
+                  <div className="flex flex-col-reverse items-start gap-1 sm:flex-row sm:justify-between sm:gap-2">
+                    <div className="w-full min-w-0 sm:w-auto">
+                      <h4 className="break-words text-sm font-semibold text-neutral-900">
                         <button
                           type="button"
                           onClick={() => onView(event)}
@@ -279,7 +279,7 @@ export default function EventList({
                 </div>
               </div>
 
-              <div className="relative z-10 flex shrink-0 gap-1">
+              <div className="relative z-10 flex shrink-0 gap-1 self-end sm:self-auto">
                 <button
                   type="button"
                   onClick={async (e) => {

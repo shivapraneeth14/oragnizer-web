@@ -45,7 +45,7 @@ export default function SettingsPage({ communityId }: Props) {
   return (
     <div className="flex flex-col gap-4 md:flex-row md:gap-6">
       <aside className="w-full md:w-56 md:shrink-0">
-        <nav className="chigzo-card flex gap-2 overflow-x-auto p-2 md:flex-col md:gap-1 md:overflow-visible">
+        <nav className="chigzo-card flex flex-wrap gap-2 p-2 md:flex-nowrap md:flex-col md:gap-1 md:overflow-visible">
           {visibleTabs.map((tab) => (
             <button
               key={tab.id}

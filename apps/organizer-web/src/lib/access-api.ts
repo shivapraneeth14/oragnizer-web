@@ -141,7 +141,9 @@ export async function fetchCheckInEvents(communityId: string): Promise<CheckInEv
     community_id: communityId,
     action: "events",
   })
-  return data.events ?? []
+  // The list holds only events that have not ended, so by start time the ones
+  // running now come first, then the next to start.
+  return (data.events ?? []).sort((a, b) => Date.parse(a.start_date) - Date.parse(b.start_date))
 }
 
 export interface CheckInAttendee {

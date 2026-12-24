@@ -176,7 +176,7 @@ export default function AlertsPage() {
                       {a.status}
                     </span>
                   </div>
-                  <p className="mt-2 font-medium text-neutral-900">{a.title}</p>
+                  <p className="mt-2 font-medium text-neutral-900 [overflow-wrap:anywhere]">{a.title}</p>
                   <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-neutral-500">
                     {a.category}
                   </span>

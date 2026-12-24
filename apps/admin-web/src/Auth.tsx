@@ -236,7 +236,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}/dashboard` },
+        options: { redirectTo: `${window.location.origin}/dashboard`, queryParams: { prompt: "select_account" } },
       })
     } catch {
       dispatch({ type: "SET_ERROR", error: "Google sign-in failed. Try again." })

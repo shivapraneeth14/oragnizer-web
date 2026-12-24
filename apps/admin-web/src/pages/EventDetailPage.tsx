@@ -4,6 +4,7 @@ import { supabase } from "../supabase"
 import { fetchAdminProfiles, type AdminProfile } from "../lib/admin-profiles"
 import RefundManualReviewModal, { type RefundTaskItem } from "../components/RefundManualReviewModal"
 import { formatCurrency } from "../components/TransactionDetailDrawer"
+import { EventDescription } from "../components/EventDescription"
 import CancellationRequestCard from "../components/CancellationRequestCard"
 import type { Event, Registration, Payment } from "shared"
 
@@ -115,9 +116,9 @@ export default function EventDetailPage() {
 
       <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-soft sm:p-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h3 className="text-xl font-semibold text-neutral-900">{event.title}</h3>
-            <p className="mt-1 text-sm text-neutral-500">{event.description || "No description"}</p>
+          <div className="min-w-0">
+            <h3 className="break-words text-xl font-semibold text-neutral-900">{event.title}</h3>
+            <EventDescription text={event.description} />
           </div>
           <span className={`shrink-0 self-start rounded-full px-3 py-1 text-xs font-medium ${
             event.status === "published" ? "bg-green-100 text-green-700" :

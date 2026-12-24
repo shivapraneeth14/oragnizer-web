@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
 
     const { data: eventInfo, error: eventError } = await supabase
       .from("events")
-      .select("id, community_id, status, title")
+      .select("id, community_id, status, title, start_date, end_date")
       .eq("id", event_id)
       .single()
 
@@ -81,8 +81,9 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({ error: "We could not check your booking. Your ticket is unchanged. Please try again." }), { status: 503, headers: { "Content-Type": "application/json", ...corsHeaders } })
       }
       if (terms.in_time !== true) {
+        const ended = new Date(eventInfo.end_date ?? eventInfo.start_date).getTime() <= Date.now()
         return new Response(JSON.stringify({
-          error: terms.closed_message,
+          error: ended ? "This event has ended, so the booking can no longer be cancelled." : terms.closed_message,
           code: "cancellation_closed",
         }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
       }
