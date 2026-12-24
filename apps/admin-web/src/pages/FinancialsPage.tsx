@@ -513,6 +513,8 @@ export default function FinancialsPage() {
         promoReversed += tx.platform_coupon_cost_reversed || 0
         organizerNet -= tx.organizer_clawed ?? tx.money_out ?? 0
         if (tx.status !== "processed") pendingRefunds += refundedToCustomer(tx)
+      } else if (tx.transaction_type === "wallet_correction") {
+        organizerNet += tx.organizer_share || 0
       } else if (tx.transaction_type.startsWith("payout")) {
         if (tx.status === "success" || tx.status === "processed") {
           payoutsSettled += tx.wallet_debit_amount ?? tx.money_out ?? 0
@@ -2225,7 +2227,7 @@ export default function FinancialsPage() {
                               {tx.description}
                             </p>
                             <p className="text-[11px] text-neutral-500 truncate max-w-[200px]">
-                              {tx.attendee_name || tx.event_title || "General Ledger"}
+                              {(tx.transaction_type === "wallet_correction" && tx.refund_reason) || tx.attendee_name || tx.event_title || "General Ledger"}
                             </p>
                             {tx.replaces_payout_id && (
                               <span className="mt-0.5 inline-flex rounded-full bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 ring-1 ring-inset ring-indigo-600/20">

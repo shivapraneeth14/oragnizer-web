@@ -319,6 +319,13 @@ t("wallet correction: needs a reason and evidence, may go negative, keeps the au
   assertEquals((await fix([id, w.c, -1, "Venue damage agreed in writing", "MAIL-2291"])).ok, false)
   const audit = (await as(a, "select run_financial_reconciliation($1) r", [w.c], "aal2")).rows[0].r
   const c = JSON.stringify(audit); assert(c.includes('"stored_vs_primary_diff":0') && c.includes('"stored_vs_ledger_diff":0'), c.slice(0, 600))
+  // Both statements explain the balance; the organizer sees the reason, not the evidence or Chigzo's own costs.
+  for (const [who, f, ref] of [[a, "get_admin_financial_statement", "MAIL-2291"], [w.owner, "get_organizer_financial_statement", null]] as const) {
+    const rows = (await as(who, `select ${f}($1) r`, [w.c], "aal2")).rows[0].r as any[], c = rows.find((x) => x.transaction_type === "wallet_correction")
+    assertEquals([c.money_out, c.money_in, c.organizer_share, c.reference_id, c.refund_reason, rows[0].running_balance], [130000, 0, -130000, ref, "Venue damage agreed in writing", -30000])
+    if (who === w.owner) assert(!/platform_coupon_cost|platform_net_revenue/.test(JSON.stringify(rows)))
+  }
+  await denied(as(w.owner, "select platform_coupon_cost from payment_sales"), "permission denied"); assertEquals((await as(w.owner, "select ticket_amount from payment_sales")).rows.length, 1)
   await denied(q("update wallet_corrections set amount=0 where id=$1", [id])); await denied(q("delete from wallet_corrections where id=$1", [id]))
   assertEquals((await one("select title from notifications where user_id=$1 and title='Wallet corrected'", [w.owner])).title, "Wallet corrected")
 })

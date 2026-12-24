@@ -315,6 +315,24 @@ describe("PayoutSection (Organizer Financial Observability & Payout Reconciliati
     })
   })
 
+  it("lists a wallet correction with its reason, and shows the original price of a discounted sale", async () => {
+    const at = "2026-12-24T05:00:00Z"
+    server.use(
+      http.post(`${BASE_URL}/rest/v1/rpc/get_organizer_financial_statement`, () =>
+        HttpResponse.json([
+          { transaction_id: "c1", created_at: at, transaction_type: "wallet_correction", status: "success", description: "Wallet correction", refund_reason: "Venue damage agreed", attendee_name: "Chigzo", money_in: 0, money_out: 5000, wallet_debit_amount: 5000, organizer_share: -5000 },
+          { transaction_id: "s1", created_at: at, transaction_type: "ticket_sale", status: "success", description: "Ticket Purchase", gross_amount: 96000, base_ticket_amount: 100000, discount_amount: 10000, coupon_funding_source: "platform", platform_fee: 6000, organizer_share: 100000, money_in: 100000, money_out: 0 },
+        ])
+      )
+    )
+    render(<PayoutSection communityId="comm_mock_123" />)
+    const row = (await screen.findByText("Venue damage agreed")).closest("tr") as HTMLElement
+    expect(row).toHaveTextContent("Wallet correction"); expect(row).toHaveTextContent("-₹50")
+    await userEvent.click(within(screen.getByText("Ticket sold").closest("tr") as HTMLElement).getByRole("button", { name: "Details" }))
+    expect((await screen.findByText("Original Ticket Price")).parentElement).toHaveTextContent("₹1,000")
+    expect(screen.queryByText(/Promo Cost/i)).not.toBeInTheDocument()
+  })
+
   it("keeps refunds out of the Payouts (Out) filter", async () => {
     const user = userEvent.setup()
     server.use(

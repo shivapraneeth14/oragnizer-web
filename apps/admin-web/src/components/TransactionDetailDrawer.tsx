@@ -5,7 +5,7 @@ import ReissuePayoutModal from "./ReissuePayoutModal"
 export interface FinancialTransaction {
   transaction_id: string
   created_at: string
-  transaction_type: "ticket_sale" | "refund" | "payout_confirmed" | "payout_pending" | "payout_disputed" | "payout_cancelled"
+  transaction_type: "ticket_sale" | "refund" | "payout_confirmed" | "payout_pending" | "payout_disputed" | "payout_cancelled" | "wallet_correction"
   status: string
   description: string
   reference_id: string | null

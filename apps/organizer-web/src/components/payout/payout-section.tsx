@@ -21,7 +21,7 @@ interface Beneficiary {
 export interface OrganizerFinancialTransaction {
   created_at: string
   transaction_id: string
-  transaction_type: "ticket_sale" | "refund" | "payout_confirmed" | "payout_pending" | "payout_disputed" | "payout_cancelled" | "credit" | "debit"
+  transaction_type: "ticket_sale" | "refund" | "payout_confirmed" | "payout_pending" | "payout_disputed" | "payout_cancelled" | "wallet_correction" | "credit" | "debit"
   status: string
   description: string
   reference_id: string | null
@@ -39,8 +39,7 @@ export interface OrganizerFinancialTransaction {
   platform_fee_gst?: number
   organizer_share?: number
   organizer_clawed?: number
-  platform_coupon_cost?: number
-  platform_coupon_cost_reversed?: number
+  base_ticket_amount?: number
   discount_amount?: number
   coupon_code_snapshot?: string | null
   coupon_funding_source?: string | null
@@ -209,6 +208,10 @@ function describeTransaction(tx: OrganizerFinancialTransaction): {
       return { primary: "Payout cancelled", party: beneficiary || undefined }
     }
     return { primary: "Payout settled", party: beneficiary || undefined }
+  }
+
+  if (type === "wallet_correction") {
+    return { primary: tx.description || "Wallet correction", party: party || undefined, secondary: tx.refund_reason?.trim() || undefined }
   }
 
   return { primary: tx.description || "Transaction" }
@@ -491,6 +494,8 @@ export default function PayoutSection({ communityId }: Props) {
         netEarned += (tx.organizer_share ?? (tx.money_in ?? 0))
       } else if (tx.transaction_type === "refund") {
         netEarned -= (tx.organizer_clawed ?? tx.money_out ?? 0)
+      } else if (tx.transaction_type === "wallet_correction") {
+        netEarned += tx.organizer_share ?? 0
       } else if (tx.transaction_type.startsWith("payout")) {
         if (tx.status === "success" || tx.status === "processed" || tx.transaction_type === "payout_confirmed") {
           confirmedReceived += (tx.wallet_debit_amount ?? tx.money_out ?? tx.gross_amount ?? 0)
@@ -1221,6 +1226,9 @@ export default function PayoutSection({ communityId }: Props) {
                           return (
                             <>
                               <div>{desc.primary}</div>
+                              {tx.transaction_type === "wallet_correction" && desc.secondary && (
+                                <div className="text-[11px] font-normal text-neutral-500">{desc.secondary}</div>
+                              )}
                               {tx.reference_id && (
                                 <div className="text-[10px] font-mono text-neutral-500 mt-0.5">
                                   Ref: {tx.reference_id}
@@ -1528,7 +1536,7 @@ export default function PayoutSection({ communityId }: Props) {
                   <div className="flex justify-between py-1 border-b border-neutral-100">
                     <span className="text-neutral-500">Original Ticket Price</span>
                     <span className="font-medium text-neutral-800">
-                      {formatCurrency(inspectedTx.gross_amount ?? 0)}
+                      {formatCurrency(inspectedTx.base_ticket_amount ?? inspectedTx.gross_amount ?? 0)}
                     </span>
                   </div>
                   {(inspectedTx.discount_amount ?? 0) > 0 && (
@@ -1554,14 +1562,6 @@ export default function PayoutSection({ communityId }: Props) {
                         : (inspectedTx.platform_fee ?? 0))}
                     </span>
                   </div>
-                  {(inspectedTx.platform_coupon_cost ?? 0) > 0 && (
-                    <div className="flex justify-between py-1 border-b border-neutral-100">
-                      <span className="text-neutral-500">Platform Promo Cost</span>
-                      <span className="font-semibold text-amber-700">
-                        {formatCurrency(inspectedTx.platform_coupon_cost ?? 0)}
-                      </span>
-                    </div>
-                  )}
                   <div className="flex justify-between py-1 border-b border-neutral-100">
                     <span className="text-neutral-500">Organizer Share</span>
                     <span className="font-semibold text-cluvo-primary">
@@ -1578,14 +1578,6 @@ export default function PayoutSection({ communityId }: Props) {
                       {formatCurrency(inspectedTx.organizer_clawed ?? inspectedTx.money_out ?? 0)}
                     </span>
                   </div>
-                  {(inspectedTx.platform_coupon_cost_reversed ?? 0) > 0 && (
-                    <div className="flex justify-between py-1 border-b border-neutral-100">
-                      <span className="text-neutral-500">Platform Promo Reversed</span>
-                      <span className="font-semibold text-emerald-700">
-                        {formatCurrency(inspectedTx.platform_coupon_cost_reversed ?? 0)}
-                      </span>
-                    </div>
-                  )}
                 </>
               )}
               <div className="flex justify-between py-1 border-b border-neutral-100">
