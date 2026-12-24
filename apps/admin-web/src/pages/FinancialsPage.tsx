@@ -5,6 +5,7 @@ import TransactionDetailDrawer, {
   formatCurrency,
   formatDateTime,
 } from "../components/TransactionDetailDrawer"
+import WalletCorrectionCard from "../components/WalletCorrectionCard"
 import ManualPayoutModal from "../components/ManualPayoutModal"
 import RefundManualReviewModal, { type RefundTaskItem } from "../components/RefundManualReviewModal"
 
@@ -2358,6 +2359,29 @@ export default function FinancialsPage() {
           </div>
         )}
       </div>
+
+      {selectedCommunity && (
+        <WalletCorrectionCard
+          key={selectedCommunity.id}
+          communityId={selectedCommunity.id}
+          onDone={() => {
+            loadStatement()
+            if (selectedCommunityId) {
+              supabase
+                .rpc("get_community_financials", { p_community_id: selectedCommunityId })
+                .then((res) => {
+                  if (res.data?.[0]) {
+                    const bal = res.data[0].wallet_balance ?? 0
+                    setSelectedCommunityBalance(bal)
+                    setCommunities((prev) =>
+                      prev.map((c) => (c.id === selectedCommunityId ? { ...c, wallet_balance: bal } : c))
+                    )
+                  }
+                })
+            }
+          }}
+        />
+      )}
 
       {/* Slide-over Inspection Drawer */}
       <TransactionDetailDrawer

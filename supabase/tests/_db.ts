@@ -14,9 +14,11 @@ export const one = async (sql: string, a: unknown[] = []) => (await q(sql, a))[0
 /** Runs statements exactly as PostgREST would for this signed-in person. */
 export async function as(sub: string | null, sql: string, a: unknown[] = [], aal = "aal1") {
   const c = await pool!.connect()
+  // "aal2-old": signed in with the authenticator, but an hour ago.
+  const amr = aal === "aal1" ? [] : [{ method: "totp", timestamp: Math.floor(Date.now() / 1000) - (aal === "aal2-old" ? 3600 : 0) }]
   try {
     await c.query("begin")
-    await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(sub ? { sub, role: "authenticated", aal } : { role: "anon" })])
+    await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(sub ? { sub, role: "authenticated", aal: aal.slice(0, 4), amr } : { role: "anon" })])
     await c.query(`set local role ${sub ? "authenticated" : "anon"}`)
     const r = await c.query(sql, a)
     await c.query("commit")

@@ -130,7 +130,10 @@ t("a chargeback names its payment after a rebooking, is posted once, reversed on
   const first = await Promise.all(Array.from({ length: 6 }, () => report("open")))
   assertEquals(first.filter((r) => r.recorded).length, 1)
   assertEquals(await row(), { payment_id: s.pay, community_id: w.c, status: "open" })
-  assertEquals([await held(), await wallet(w)], [106000, 100000])
+  assertEquals([await held(), await wallet(w)], [0, 100000]) // Razorpay takes nothing until it is lost
+  const lost = await Promise.all(Array.from({ length: 6 }, () => report("lost")))
+  assertEquals(lost.filter((r) => r.deducted).length, 1)
+  assertEquals([await held(), await wallet(w)], [-106000, 100000]) // money out: external +, clearing -
   const won = await Promise.all(Array.from({ length: 6 }, () => report("won")))
   assertEquals(won.filter((r) => r.reversed).length, 1)
   await report("open")
@@ -267,6 +270,11 @@ t("bank settlement: a sale refunded in full is not waited for", async () => {
   await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u])
   await one("select complete_payment_refund($1,true,$2,'processed',100000) r", [s.pay, `rfnd_${crypto.randomUUID()}`])
   await over(e); await q("insert into provider_settlements(razorpay_payment_id,settlement_id,settled_at,amount,fee) select razorpay_payment_id,'setl_test',now(),gross_amount,0 from payment_sales where payment_id=$1", [kept.pay])
+  await side("update payment_sales set captured_at='2020-01-01' where payment_id=$1", [s.pay]) // older than the 30 days its fee is looked for
+  const since = async () => (await one("select settlements_outstanding()->>'since' s")).s
+  assert(!(await since())?.startsWith("2020"))
+  await side("update payment_sales set captured_at=now()-interval '29 days' where payment_id=$1", [s.pay])
+  assert(new Date(await since()).getTime() < Date.now() - 28 * 864e5)
   assertEquals((await manual(a, w, 100000, e)).ok, true)
 })
 
@@ -280,4 +288,37 @@ t("refund retry: one debt, one row, and the failed attempt's provider id is kept
   assertEquals(await one("select count(*)::int n, min(razorpay_refund_id) id, min(refund_status) st from payment_refund_history where payment_id=$1", [s.pay]), { n: 1, id: second, st: "processed" })
   assertEquals(await one("select details->>'refund_id' id, details->>'refund_status' st, details->>'replaced_by' next from payment_audit_log where payment_id=$1 and action='refund_attempt_replaced'", [s.pay]), { id: first, st: "requested", next: second })
   assertEquals((await one("select sum(amount)::int n from financial_journal where payment_id=$1 and entry_type='organizer_clawback'", [s.pay])).n, -100000)
+})
+
+t("a lost chargeback blocks payout until one admin assigns it with a fresh code, and a later win undoes that", async () => {
+  const { w, e, s, a } = await ready(); await sell(w, e, 100000); await end(e)
+  const cap = (await one("select razorpay_payment_id r from payment_sales where payment_id=$1", [s.pay])).r, id = `disp_${crypto.randomUUID()}`
+  const report = (status: string, taken: number) => one(`with c as materialized (select set_config('request.jwt.claims','{"role":"service_role"}',true)) select record_chargeback($1,$2,106000,$3,'test',$4) r from c`, [id, cap, status, JSON.stringify({ amount_deducted: taken })])
+  const acc = async () => Object.fromEntries((await q("select account_kind k, sum(amount)::int n from financial_journal where payment_id=$1 and entry_type in ('chargeback','correction') group by 1", [s.pay])).map((x) => [x.k, x.n]))
+  await report("open", 0); await denied(manual(a, w, 1000, e), "Unresolved chargebacks")
+  await report("lost", 106000); await denied(manual(a, w, 1000, e), "Unresolved chargebacks")
+  const req = crypto.randomUUID(), args = [req, w.c, -100000, "Organizer agreed the ticket was never honoured", "MAIL-2291", id]
+  const fix = (who: string, v: unknown[], aal: string) => as(who, "select admin_record_correction($1,$2,$3,$4,$5,$6) r", v, aal).then((x: { rows: any[] }) => x.rows[0].r)
+  await denied(fix(a, args, "aal1"), "mfa_required"); await denied(fix(a, args, "aal2-old"), "mfa_fresh_required"); await denied(fix(w.owner, args, "aal2"), "administrator access")
+  for (const bad of [-106001, 1]) assertEquals((await fix(a, [req, w.c, bad, args[3], args[4], id], "aal2")).ok, false)
+  const all = await Promise.all(Array.from({ length: 5 }, () => fix(a, args, "aal2")))
+  assertEquals(all.filter((r: any) => r.ok && !r.already_recorded).length, 1)
+  assertEquals((await fix(a, [crypto.randomUUID(), ...args.slice(1)], "aal2")).ok, false)
+  assertEquals(await acc(), { external: 106000, clearing: 0, organizer_wallet: -100000, platform: -6000 }); assertEquals(await wallet(w), 100000)
+  assertEquals((await manual(a, w, 1000, e)).ok, true)
+  await report("won", 0); await report("won", 0)
+  assertEquals(await acc(), { external: 0, clearing: 0, organizer_wallet: 0, platform: 0 }); assertEquals(await wallet(w), 200000)
+})
+
+t("wallet correction: needs a reason and evidence, may go negative, keeps the audit clean and cannot be edited", async () => {
+  const { w, a } = await ready(); const id = crypto.randomUUID()
+  const fix = async (v: unknown[]) => (await as(a, "select admin_record_correction($1,$2,$3,$4,$5) r", v, "aal2")).rows[0].r
+  for (const v of [[id, w.c, -5000, "short", "MAIL-2291"], [id, w.c, -5000, "A long enough reason", ""], [id, w.c, 0, "A long enough reason", "MAIL-2291"]]) assertEquals((await fix(v)).ok, false)
+  assertEquals(await wallet(w), 100000)
+  assertEquals((await fix([id, w.c, -130000, "Venue damage agreed in writing", "MAIL-2291"])).ok, true); assertEquals(await wallet(w), -30000)
+  assertEquals((await fix([id, w.c, -1, "Venue damage agreed in writing", "MAIL-2291"])).ok, false)
+  const audit = (await as(a, "select run_financial_reconciliation($1) r", [w.c], "aal2")).rows[0].r
+  const c = JSON.stringify(audit); assert(c.includes('"stored_vs_primary_diff":0') && c.includes('"stored_vs_ledger_diff":0'), c.slice(0, 600))
+  await denied(q("update wallet_corrections set amount=0 where id=$1", [id])); await denied(q("delete from wallet_corrections where id=$1", [id]))
+  assertEquals((await one("select title from notifications where user_id=$1 and title='Wallet corrected'", [w.owner])).title, "Wallet corrected")
 })

@@ -8,7 +8,7 @@ type Deps = {
 
 const PAGE = 100
 const MAX_PAGES = 20
-const MAX_MONTHS = 6
+const MAX_MONTHS = 6 // the oldest three and the newest three, so one lost payment cannot hide the rest
 
 /** Calendar months, in India time, from `since` to now: the oldest first. */
 export function monthsSince(since: string, now = Date.now()): Array<{ year: number; month: number }> {
@@ -18,7 +18,7 @@ export function monthsSince(since: string, now = Date.now()): Array<{ year: numb
   for (let n = from.getUTCFullYear() * 12 + from.getUTCMonth(); n <= to.getUTCFullYear() * 12 + to.getUTCMonth(); n++) {
     out.push({ year: Math.floor(n / 12), month: (n % 12) + 1 })
   }
-  return out.slice(0, MAX_MONTHS)
+  return out.length <= MAX_MONTHS ? out : [...out.slice(0, MAX_MONTHS / 2), ...out.slice(-MAX_MONTHS / 2)]
 }
 
 export async function importSettlements(since: string, deps: Deps, now = Date.now()): Promise<number> {
