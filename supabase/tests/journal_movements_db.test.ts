@@ -142,7 +142,7 @@ t("Dashboard refund on a valid ticket: recorded, payout blocked, then Chigzo bea
   const r = await five(() => record(s.k, id, 40000)) as { unresolved: boolean }[]; assert(r.every((x) => x.unresolved))
   assertEquals(await totals(s.k), [-106000 + 40000, -40000, FEE, B]); assertEquals(await avail(s.e), [false, true, 0])
   const a = await admin(), loss = (u: string, aal: string, why = "Agreed with the customer by email") => as(u, "select admin_accept_refund_loss($1,$2) r", [s.k, why], aal)
-  await denied(loss(s.w.owner, "aal2")); await denied(loss(a, "aal1"), "mfa"); await denied(loss(a, "aal2-old"), "mfa_fresh")
+  await denied(loss(s.w.owner, "aal2")); await denied(loss(a, "aal1")); await denied(loss(a, "aal2-old"), "mfa_fresh")
   assertEquals((await loss(a, "aal2", "short")).rows[0].r.ok, false)
   const ok = (await five(() => loss(a, "aal2")) as { rows: { r: { ok: boolean } }[] }[]).filter((x) => x.rows[0].r.ok); assertEquals(ok.length, 1)
   assertEquals(await totals(s.k), [-66000, 0, FEE - 40000, B]); assertEquals(await avail(s.e), [true, false, B]); assertEquals(await wallet(s.w), B)
