@@ -226,3 +226,19 @@ t("exhausted refund: one notice per refund, and a later refund gets its own", as
   const all = await Promise.allSettled(Array.from({ length: 6 }, () => say(k))); assertEquals(all.filter((r) => r.status === "fulfilled").length, 1)
   await say(crypto.randomUUID())
 })
+
+t("three-way audit: clean through a sale, an open refund, a paid refund and a payout; a wrong wallet is named", async () => {
+  const { w, e, s, a } = await ready(); await sell(w, e, 100000)
+  const row = async () => { const c = (await as(a, "select run_financial_reconciliation($1) r", [w.c], "aal2")).rows[0].r.three_way_wallet_reconciliation[0]
+    return [c.status, c.stored_wallet_balance, c.audit_ledger_balance, c.primary_transaction_balance, c.discrepancy_types.join()] }
+  assertEquals(await row(), ["CLEAN", 200000, 200000, 200000, ""])
+  await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u])
+  assertEquals(await row(), ["CLEAN", 200000, 200000, 200000, ""], "an open refund alone is no discrepancy")
+  await one("select complete_payment_refund($1,true,$2,'processed',100000) r", [s.pay, `rfnd_${crypto.randomUUID()}`])
+  assertEquals(await row(), ["CLEAN", 100000, 100000, 100000, ""])
+  await end(e); await manual(a, w, 20000, e); assertEquals((await row())[0], "CLEAN")
+  await as(w.owner, "select organizer_confirm_manual_payout($1) r", [(await one("select id from payout_items where community_id=$1", [w.c])).id])
+  assertEquals(await row(), ["CLEAN", 80000, 80000, 80000, ""])
+  await side("update communities set wallet_balance=wallet_balance+1 where id=$1", [w.c])
+  assertEquals(await row(), ["DISCREPANCY", 80001, 80000, 80000, "STORED_VS_PRIMARY_MISMATCH"])
+})
