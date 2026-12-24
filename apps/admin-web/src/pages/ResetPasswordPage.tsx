@@ -22,8 +22,8 @@ export default function ResetPasswordPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLocalError("")
-    if (password.length < 8) {
-      setLocalError("Password must be at least 8 characters.")
+    if (password.length < 12) {
+      setLocalError("Password must be at least 12 characters.")
       return
     }
     if (!/[A-Z]/.test(password)) {
@@ -74,7 +74,7 @@ export default function ResetPasswordPage() {
                       type={showPassword ? "text" : "password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Min. 8 characters, 1 capital"
+                      placeholder="Min. 12 characters, 1 capital"
                       className="block w-full rounded-lg border border-neutral-300 px-3 py-2.5 pr-10 text-sm text-neutral-900 placeholder-neutral-400 focus:border-cluvo-primary focus:outline-none focus:ring-1 focus:ring-cluvo-primary"
                     />
                     <button

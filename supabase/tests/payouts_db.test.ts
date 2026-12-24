@@ -322,3 +322,14 @@ t("wallet correction: needs a reason and evidence, may go negative, keeps the au
   await denied(q("update wallet_corrections set amount=0 where id=$1", [id])); await denied(q("delete from wallet_corrections where id=$1", [id]))
   assertEquals((await one("select title from notifications where user_id=$1 and title='Wallet corrected'", [w.owner])).title, "Wallet corrected")
 })
+
+t("journal: the same posting again changes nothing, a different one under the same identity is refused", async () => {
+  const { w } = await ready(); const g = crypto.randomUUID()
+  const legs = (amount: number, k = "b") => JSON.stringify([
+    { entry_type: "correction", account_kind: "organizer_wallet", community_id: w.c, amount, idempotency_key: `${g}:a` },
+    { entry_type: "correction", account_kind: "platform", amount: -amount, idempotency_key: `${g}:${k}` }])
+  const post = (l: string) => one("select post_journal($1,$2) r", [g, l])
+  assertEquals((await post(legs(500))).r.legs_inserted, 2); assertEquals((await post(legs(500))).r.legs_inserted, 0)
+  await denied(post(legs(700)), "different contents"); await denied(post(legs(500, "c")), "different contents")
+  assertEquals(await wallet(w), 100500)
+})

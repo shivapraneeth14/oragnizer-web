@@ -21,6 +21,7 @@ Deno.serve(async (req) => {
     const email = optionalEnv("ADMIN_EMAIL")
     const password = optionalEnv("ADMIN_PASSWORD")
     if (!email || !password) return json(req, 500, { error: "Admin credentials not configured." })
+    if (password.length < 12) return json(req, 500, { error: "The admin password must be at least 12 characters." })
     const { data: existing, error: lookupError } = await service.rpc("get_user_id_by_email", { p_email: email })
     if (lookupError) throw lookupError
     if (existing) return json(req, 409, { error: "An account with the administrator's address already exists." })
