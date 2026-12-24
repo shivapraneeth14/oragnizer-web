@@ -334,6 +334,21 @@ export default function ManualPayoutModal({
           })
 
       if (rpcErr) {
+        // A refusal carries the amount the server would accept in its details.
+        let refusal: { error?: string; event_available_payable?: number } = {}
+        try {
+          refusal = JSON.parse(rpcErr.details || "{}") ?? {}
+        } catch {
+          // Not a business refusal: the message alone is shown.
+        }
+        if (
+          refusal.error === "insufficient_event_payable_balance" &&
+          refusal.event_available_payable != null &&
+          scope === "specific_event" &&
+          selectedEventId
+        ) {
+          setServerEventAvailable({ eventId: selectedEventId, amount: Number(refusal.event_available_payable) })
+        }
         throw new Error(rpcErr.message)
       }
 

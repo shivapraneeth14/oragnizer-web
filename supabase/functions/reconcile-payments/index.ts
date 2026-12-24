@@ -442,7 +442,8 @@ Deno.serve(async (req) => {
     const { data: uncertainOrders, error: uncertainErr } = await supabase
       .from("payment_orders")
       .select("id, payment_id, receipt, created_at")
-      .eq("provider_status", "uncertain")
+      // "unknown" and still without an id: the request died before Razorpay answered.
+      .or(`provider_status.eq.uncertain,and(provider_status.eq.unknown,razorpay_order_id.is.null,created_at.lt.${new Date(Date.now() - 2 * 60 * 1000).toISOString()})`)
       .in("local_status", ["creating", "active", "provider_uncertain", "expired"])
       .order("created_at", { ascending: true })
       .limit(50)

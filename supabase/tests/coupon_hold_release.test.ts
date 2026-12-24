@@ -38,7 +38,7 @@ Deno.test("capacity release does not wipe a newer active payment order", async (
 Deno.test("reconcile expires local reservations and recovers uncertain orders", async () => {
   const ts = await Deno.readTextFile(new URL("index.ts", reconcileDir))
   assert(ts.includes('rpc("expire_checkout_reservations"'))
-  assert(ts.includes('.eq("provider_status", "uncertain")'))
+  assert(ts.includes('provider_status.eq.uncertain,and(provider_status.eq.unknown,razorpay_order_id.is.null'))
   assert(ts.includes("orders?receipt="))
   assert(ts.includes('p_reason: "recovery_not_found"'))
 })

@@ -391,12 +391,14 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
   it("refreshes selected event remaining due after server reports fresh availability", async () => {
     server.use(
       http.post(`${BASE_URL}/rest/v1/rpc/admin_record_manual_payout`, () => {
+        // The shape the server really sends: an error whose details hold the refusal.
+        const message = "Requested payout amount (₹564.00) exceeds available uncommitted event balance (₹200.00)."
         return HttpResponse.json({
-          ok: false,
-          error: "insufficient_event_payable_balance",
-          message: "Requested payout amount (₹564.00) exceeds available uncommitted event balance (₹200.00).",
-          event_available_payable: 20000,
-        })
+          code: "P0001",
+          message,
+          hint: null,
+          details: JSON.stringify({ ok: false, error: "insufficient_event_payable_balance", message, event_available_payable: 20000 }),
+        }, { status: 400 })
       })
     )
 

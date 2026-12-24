@@ -47,6 +47,7 @@ export interface ReconciliationReport {
     total_refunds_audited: number
     total_payouts_audited: number
     total_discrepancies_found: number
+    truncated?: boolean
   }
   settlement_overview: {
     gross_revenue_paise: number
@@ -1165,7 +1166,7 @@ export default function FinancialsPage() {
                         }`}
                       />
                       {reconReport.summary.total_discrepancies_found === 0
-                        ? "100% CLEAN"
+                        ? reconReport.summary.truncated ? "Clean so far, not all communities checked" : "100% CLEAN"
                         : `${reconReport.summary.total_discrepancies_found} Discrepancies`}
                     </span>
                   )}

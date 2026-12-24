@@ -175,3 +175,47 @@ t("records: the money log names who cancelled, and a settled dispute carries the
   assertEquals((await one("select confirmed_at > now()-interval '1 minute' ok from payout_transfers where community_id=$1", [w.c])).ok, true)
   assertEquals((await one("select title from notifications where user_id=$1 and type='payout_update' order by created_at desc, title limit 1", [w.owner])).title, "Payout dispute settled")
 })
+
+t("audit totals: a refund that failed or is still open is owed, not refunded", async () => {
+  const { w, s, a } = await ready()
+  const totals = async () => { const o = (await as(a, "select run_financial_reconciliation($1) r", [w.c], "aal2")).rows[0].r.settlement_overview
+    return [o.customer_refunds_paise, o.organizer_refund_debits_paise, o.pending_refunds_liability_paise] }
+  assertEquals(await totals(), [0, 0, 0])
+  await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u])
+  assertEquals(await totals(), [0, 0, 100000])
+  await one("select complete_payment_refund($1,false,null,'failed',100000) r", [s.pay])
+  assertEquals((await one("select refund_status from payment_refund_history where payment_id=$1", [s.pay])).refund_status, "failed")
+  assertEquals(await totals(), [0, 0, 100000])
+})
+
+t("audit totals: a paid refund counts once, and nothing stays owed", async () => {
+  const { w, s, a } = await ready()
+  await q("select customer_cancel_registration_and_claim_refund($1,$2)", [s.pay, s.u])
+  await one("select complete_payment_refund($1,true,$2,'processed',100000) r", [s.pay, `rfnd_${crypto.randomUUID()}`])
+  const o = (await as(a, "select run_financial_reconciliation($1) r", [w.c], "aal2")).rows[0].r.settlement_overview
+  assertEquals([o.customer_refunds_paise, o.organizer_refund_debits_paise, o.pending_refunds_liability_paise], [100000, 100000, 0])
+})
+
+t("bank references: spacing, dashes and case are the same transfer, and a stub is refused", async () => {
+  const { w, e, a } = await ready(); await end(e); const n = crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()
+  assertEquals((await manual(a, w, 1000, e, `utr ${n}`)).ok, true)
+  assertEquals((await one("select utr from payout_transfers where community_id=$1", [w.c])).utr, `UTR${n}`)
+  for (const same of [`UTR-${n}`, `UTR${n}`, ` utr/${n} `, `UTR.${n.slice(0, 4)} ${n.slice(4)}`]) await denied(manual(a, w, 1000, e, same), "already exists")
+  await denied(q("insert into payout_transfers(community_id,total_amount,status,utr,payment_method) values ($1,1000,'pending_confirmation',$2,'IMPS')", [w.c, `UTR ${n}`]), "payout_transfers_utr_global_unique")
+  for (const stub of ["1", "- - -", "A1-B2"]) await denied(manual(a, w, 1000, e, stub))
+  assertEquals(await payouts(w), 1)
+})
+
+t("health: an open critical alert or a failed refund prevents HEALTHY, and one short community is critical", async () => {
+  const { w, e, s, a } = await ready()
+  const kpi = async () => (await as(a, "select get_financial_observability_kpis() r", [], "aal2")).rows[0].r
+  const before = await kpi()
+  const alert = (await one("insert into admin_alerts(severity,category,title) values ('critical','ops',$1) returning id", [`test ${crypto.randomUUID()}`])).id
+  const during = await kpi(); assert(during.system_health !== "HEALTHY"); assertEquals(during.critical_alerts_count, before.critical_alerts_count + 1)
+  await q("update admin_alerts set resolved_at=now() where id=$1", [alert])
+  await end(e); await manual(a, w, 100000, e); assertEquals((await kpi()).short_communities_count, before.short_communities_count)
+  await side("update payout_items set amount=amount+1 where community_id=$1", [w.c])
+  const short = await kpi(); assertEquals([short.short_communities_count, short.system_health], [before.short_communities_count + 1, "CRITICAL"])
+  await side("update payout_items set amount=amount-1 where community_id=$1", [w.c]); assert(s.pay)
+  assertEquals((await as(a, "select run_financial_reconciliation(null,1) r", [], "aal2")).rows[0].r.summary.truncated, true)
+})

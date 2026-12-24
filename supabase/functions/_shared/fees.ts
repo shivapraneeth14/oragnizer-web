@@ -46,3 +46,10 @@ export function rupees(paise: number): string {
     maximumFractionDigits: 2,
   })}`
 }
+
+/** The rate to print beside a fee that was fixed earlier: today's rate if it gives that fee, else the one that does. */
+export function shownRate(basePaise: number, feePaise: number, currentPercent: number | null | undefined): number {
+  const current = Number(currentPercent ?? DEFAULT_COMMISSION_PERCENT)
+  if (!(basePaise > 0) || platformFeeForTicket(basePaise, current, 0).net === feePaise) return current
+  return Math.round((feePaise * 10000) / basePaise) / 100
+}

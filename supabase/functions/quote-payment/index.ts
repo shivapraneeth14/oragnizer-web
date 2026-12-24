@@ -2,6 +2,7 @@ import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
+import { shownRate } from "../_shared/fees.ts"
 import {
   CouponValidationError,
   calculatePricing,
@@ -57,6 +58,8 @@ Deno.serve(async (req) => {
       return json({ error: "Free events do not require a coupon or online payment." }, 400)
     }
 
+    const communityRel = Array.isArray(event.communities) ? event.communities[0] : event.communities
+
     // A customer retrying the SAME live checkout keeps its locked snapshot,
     // even if the coupon was paused/archived, edited, or now hits a limit.
     const { data: registration } = await supabase
@@ -92,7 +95,7 @@ Deno.serve(async (req) => {
             platform_coupon_cost: Number(lockedOrder.platform_coupon_cost),
             amount: Number(lockedOrder.amount),
             gst_percent: 0,
-            commission_percent: 0,
+            commission_percent: shownRate(Number(lockedOrder.base_ticket_amount), Number(lockedOrder.platform_fee_net), communityRel?.commission_percent),
             coupon: lockedOrder.coupon_id ? {
               id: lockedOrder.coupon_id,
               code: String(lockedOrder.coupon_code_snapshot ?? ""),
@@ -147,7 +150,6 @@ Deno.serve(async (req) => {
       }
     }
 
-    const communityRel = Array.isArray(event.communities) ? event.communities[0] : event.communities
     const commission = communityRel?.commission_percent ?? 6
     const snapshot = calculatePricing({
       baseTicket: Number(event.price),

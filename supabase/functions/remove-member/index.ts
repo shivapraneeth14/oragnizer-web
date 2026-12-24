@@ -121,11 +121,12 @@ Deno.serve(async (req) => {
     }
 
     // 5. Perform member removal
-    await supabase
+    const { error: removeError } = await supabase
       .from("community_members")
       .delete()
       .eq("community_id", community_id)
       .eq("user_id", user_id)
+    if (removeError) throw removeError
 
     await logOrganizerActivity(supabase, {
       communityId: community_id,

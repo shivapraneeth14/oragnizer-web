@@ -107,6 +107,9 @@ export default function DashboardPage() {
                 <h4 className="text-base font-bold text-neutral-900">
                   Financial Reconciliation & Health
                 </h4>
+                {!loadingKpis && !financialKpis && (
+                  <span className="inline-flex items-center rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-semibold text-neutral-700 ring-1 ring-neutral-500/20">UNKNOWN</span>
+                )}
                 {financialKpis && (
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${

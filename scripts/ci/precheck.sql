@@ -11,4 +11,8 @@ union all
 select 'two payments for one provider payment', string_agg(id::text, ', ')
   from public.payments where razorpay_payment_id is not null group by razorpay_payment_id having count(*) > 1
 union all
+select 'one bank reference on two payouts', string_agg(id::text, ', ')
+  from public.payout_transfers where regexp_replace(coalesce(utr, ''), '[^A-Za-z0-9]', '', 'g') <> ''
+  group by upper(regexp_replace(utr, '[^A-Za-z0-9]', '', 'g')) having count(*) > 1
+union all
 select 'more than one administrator', string_agg(id::text, ', ') from public.profiles where is_admin having count(*) > 1;
