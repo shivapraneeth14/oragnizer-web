@@ -1,5 +1,9 @@
 import { razorpayGet, razorpayPost, RazorpayUncertainOutcomeError, RazorpayClientError } from "./razorpay.ts"
 
+import { recordAlert } from "./alerts.ts"
+import { closeUnexpectedRefundAlert } from "./unexpected-refunds.ts"
+import { recordProviderRefund } from "./provider-refunds.ts"
+
 export { razorpayGet, razorpayPost, RazorpayUncertainOutcomeError, RazorpayClientError }
 
 // Razorpay refund entity status -> our payments.refund_status domain.
@@ -38,26 +42,30 @@ interface ProviderRefund {
 // be mistaken for an already-issued refund; retrying is the correct action.
 const DEAD_REFUND_STATUSES = new Set(["failed", "cancelled", "reversed"])
 
-async function fetchProviderRefunds(razorpayPaymentId: string): Promise<ProviderRefund[]> {
+export async function fetchProviderRefunds(razorpayPaymentId: string): Promise<ProviderRefund[]> {
   const body = await razorpayGet(`payments/${razorpayPaymentId}/refunds`)
   return body?.items ?? []
 }
 
-function pickLiveRefund(items: ProviderRefund[]): ProviderRefund | null {
-  return items.find((r) => !DEAD_REFUND_STATUSES.has(String(r.status ?? ""))) ?? null
+// Everything Razorpay has already sent back for this capture, whoever started it.
+// `refund` is one that is still on its way, if any: the whole is not complete before it is.
+export interface SentSoFar { refund: ProviderRefund | null; total: number; live?: ProviderRefund[] }
+export function sentSoFar(items: ProviderRefund[]): SentSoFar {
+  const live = items.filter((r) => !DEAD_REFUND_STATUSES.has(String(r.status ?? "")))
+  return {
+    refund: live.find((r) => mapRefundStatus(r.status) !== "processed") ?? live[0] ?? null,
+    total: live.reduce((sum, r) => sum + Number(r.amount ?? 0), 0),
+    live,
+  }
 }
 
 // Best-effort provider lookup used after a failed refund POST, when the
-// original error matters more than the lookup error. Only a refund that may
-// have moved money is returned.
-export async function firstExistingRefund(
-  _supabase: any,
-  razorpayPaymentId: string,
-): Promise<ProviderRefund | null> {
+// original error matters more than the lookup error.
+export async function sentSoFarOrNothing(razorpayPaymentId: string): Promise<SentSoFar> {
   try {
-    return pickLiveRefund(await fetchProviderRefunds(razorpayPaymentId))
+    return sentSoFar(await fetchProviderRefunds(razorpayPaymentId))
   } catch {
-    return null
+    return { refund: null, total: 0 }
   }
 }
 
@@ -97,15 +105,28 @@ export function refundAmountForPayment(payment: {
   amount: number | null | undefined
   platform_fee?: number | null
   organizer_share?: number | null
+  customer_ticket_amount?: number | null
 }): number {
-  if (payment.organizer_share != null) return Math.max(Number(payment.organizer_share), 0)
+  // Confirmed booking (organizer_share set) refunds the discounted ticket
+  // amount the customer actually paid, never the organizer's credited share
+  // (platform-funded coupons credit the organizer the full base price).
+  if (payment.organizer_share != null) {
+    if (payment.customer_ticket_amount != null) {
+      return Math.max(Number(payment.customer_ticket_amount), 0)
+    }
+    return Math.max(Number(payment.amount ?? 0) - Number(payment.platform_fee ?? 0), 0)
+  }
   return Math.max(Number(payment.amount ?? 0), 0)
 }
 
 export function customerOwedAmount(payment: {
   amount: number | null | undefined
   platform_fee?: number | null
+  customer_ticket_amount?: number | null
 }): number {
+  if (payment.customer_ticket_amount != null) {
+    return Math.max(Number(payment.customer_ticket_amount), 0)
+  }
   const fee = Math.max(Number(payment.platform_fee ?? 0), 0)
   return Math.max(Number(payment.amount ?? 0) - fee, 0)
 }
@@ -113,7 +134,9 @@ export function customerOwedAmount(payment: {
 // How a failed/in-flight refund must be RETRIED: the persisted owed amount
 // and the persisted cancellation type — never re-derived. A failed
 // customer-cancellation refund retries exactly refund_amount_due (ticket
-// only, fee kept); an organizer-cancellation refund retries the full amount.
+// only, fee kept); organizer-cancellation refunds retry the persisted owed
+// amount (ticket only, fee kept for a confirmed booking; full amount for a
+// never-confirmed capture).
 // The old `refunded_amount ?? amount` fallback retried the FULL amount for
 // failed self-cancels — handing back the fee the platform is entitled to
 // keep. Legacy rows without persisted due/reason keep the historical
@@ -247,13 +270,27 @@ export async function attemptRefund(
     return { status: "conflict" }
   }
 
+  // A 100% coupon leaves nothing to send back. The provider cannot refund zero,
+  // so the obligation (and the organizer/promo reversal) completes here. The
+  // database refuses this unless the recorded debt really is zero.
+  if (amount === 0) {
+    await settleRefund(supabase, payment.id, null, "processed", 0)
+    return { status: "issued", refund_id: null, refund_status: "processed", amount: 0, attempt: claim?.attempt }
+  }
+
+  // Several refunds make up the whole: each is recorded under its own id first.
+  const recordParts = async (sent: SentSoFar) => {
+    for (const r of sent.live ?? []) await recordProviderRefund(supabase, { ...r, payment_id: payment.razorpay_payment_id })
+  }
+
+  // The amount is what this one refund moved, not what was owed in total.
   const completeIssued = async (refund: any, issuedAmount: number) => {
     const { data, error } = await supabase.rpc("complete_payment_refund", {
       p_payment_id: payment.id,
       p_success: true,
       p_refund_id: refund.id,
       p_status: mapRefundStatus(refund.status),
-      p_amount: issuedAmount,
+      p_amount: Number(refund.amount ?? issuedAmount),
       p_wallet_reason: walletReason,
       // Never debit at issuance — the organizer is debited once the refund
       // reaches 'processed' (see settle_payment_refund).
@@ -268,42 +305,79 @@ export async function attemptRefund(
   }
 
   const releaseClaim = async () => {
-    await supabase.rpc("complete_payment_refund", {
-      p_payment_id: payment.id,
-      p_success: false,
-    }).catch(() => {})
+    // Best-effort release: never mask the original provider error and never
+    // chain a catch handler on the PostgREST thenable (it has no catch method).
+    try {
+      const { data, error } = await supabase.rpc("complete_payment_refund", {
+        p_payment_id: payment.id,
+        p_success: false,
+      })
+      if (error) {
+        console.error(`[refund] failed to release claim for ${payment.id}:`, error)
+        return
+      }
+      if (data?.error) {
+        console.error(`[refund] failed to release claim for ${payment.id}:`, data.error)
+      }
+    } catch (releaseErr) {
+      console.error(`[refund] failed to release claim for ${payment.id}:`, releaseErr)
+    }
   }
 
-  // The claim is held now, so no other flow can issue a refund while we ask
-  // the provider. A stale claim means the previous attempt may have reached
-  // Razorpay before crashing; attempt > 1 also covers a claim released as
-  // failed after a lost provider response.
-  const isRetry = claim?.stale_reclaimed === true || Number(claim?.attempt ?? 1) > 1
-  if (isRetry) {
-    let existing: ProviderRefund | null
+  // The claim is held now, so no other flow here can issue a refund. Razorpay is
+  // still asked first, every time: an earlier attempt may have reached it before
+  // a crash, or someone may have refunded from the Razorpay Dashboard.
+  let before: SentSoFar
+  try {
+    before = sentSoFar(await fetchProviderRefunds(payment.razorpay_payment_id))
+  } catch (err) {
+    // Fail closed: we cannot prove no refund was sent, so send nothing.
+    await releaseClaim()
+    throw err
+  }
+
+  // The customer already has everything they are owed: record it, send nothing.
+  const adopt = async (sent: SentSoFar): Promise<RefundOutcome> => {
+    const existing = sent.refund!
+    if ((sent.live?.length ?? 0) > 1) await recordParts(sent)
+    await completeIssued(existing, sent.total)
+    await closeUnexpectedRefundAlert(supabase, existing.id)
+    if (sent.total > amount) {
+      await recordAlert(supabase, {
+        severity: "critical",
+        category: "payment",
+        title: "Customer was refunded more than they were owed",
+        dedupeKey: `excess:${payment.id}`,
+        details: {
+          payment_id: payment.id,
+          razorpay_payment_id: payment.razorpay_payment_id,
+          razorpay_refund_id: existing.id,
+          owed: amount,
+          refunded: sent.total,
+          excess: sent.total - amount,
+        },
+      })
+    }
+    console.warn(`[refund] recovered existing refund ${existing.id} for payment ${payment.id} (attempt ${claim.attempt})`)
+    return {
+      status: "issued",
+      refund_id: existing.id,
+      refund_status: mapRefundStatus(existing.status),
+      amount: sent.total,
+      attempt: claim.attempt,
+      recovered: true,
+    }
+  }
+  if (before.refund && before.total >= amount) return await adopt(before)
+
+  // Part of it was already sent outside this system: only the rest is owed.
+  const remaining = amount - before.total
+  if (before.refund) {
     try {
-      existing = pickLiveRefund(await fetchProviderRefunds(payment.razorpay_payment_id))
+      await recordParts(before)
     } catch (err) {
-      // Fail closed: we cannot prove no refund was sent, so send nothing.
       await releaseClaim()
       throw err
-    }
-
-    if (existing) {
-      // The provider already moved the money. Record its truth and return
-      // without issuing a second refund.
-      await completeIssued(existing, existing.amount ?? amount)
-      console.warn(
-        `[refund] recovered existing refund ${existing.id} for payment ${payment.id} (attempt ${claim.attempt})`,
-      )
-      return {
-        status: "issued",
-        refund_id: existing.id,
-        refund_status: mapRefundStatus(existing.status),
-        amount: existing.amount ?? amount,
-        attempt: claim.attempt,
-        recovered: true,
-      }
     }
   }
 
@@ -320,46 +394,30 @@ export async function attemptRefund(
     refund = await razorpayPost(
       `payments/${payment.razorpay_payment_id}/refund`,
       {
-        amount,
+        amount: remaining,
         receipt,
       },
       { idempotencyKey: receipt },
     )
-    await completeIssued(refund, amount)
+    await completeIssued(refund, remaining)
+    if (before.refund) await closeUnexpectedRefundAlert(supabase, before.refund.id)
     return { status: "issued", refund_id: refund.id, refund_status: mapRefundStatus(refund.status), amount, attempt: claim.attempt }
   } catch (err) {
+    // The refund may exist at Razorpay although the call failed. Ask first, and
+    // accept it only when the customer has received the whole amount: adopting a
+    // part as if it were everything would leave them short.
+    const after = await sentSoFarOrNothing(payment.razorpay_payment_id)
+    if (after.refund && after.total >= amount) return await adopt(after)
+
     if (err instanceof RazorpayUncertainOutcomeError) {
-      // UNCERTAINTY PROTOCOL:
-      // A refund POST encountered a timeout or 5xx server error.
-      // Check if Razorpay immediately lists the refund.
-      const existing = await firstExistingRefund(supabase, payment.razorpay_payment_id)
-      if (existing) {
-        await completeIssued(existing, existing.amount ?? amount)
-        return {
-          status: "issued",
-          refund_id: existing.id,
-          refund_status: mapRefundStatus(existing.status),
-          amount: existing.amount ?? amount,
-          attempt: claim.attempt,
-          recovered: true,
-        }
-      }
-      // If NOT yet visible at provider, keep claim in place (do NOT call releaseClaim()).
-      // Releasing the claim immediately would allow a concurrent caller to claim and fire
-      // a second refund POST while this one is in flight at Razorpay.
-      // Reconcile or stale reclaim will safely handle it after the quiet period.
+      // UNCERTAINTY PROTOCOL: a timeout or 5xx, and the refund is not visible
+      // yet. Keep the claim: releasing it would let a second caller send another
+      // refund while this one is in flight. Reconcile or the stale reclaim
+      // handles it after the quiet period.
       console.warn(
         `[refund] Uncertain outcome for payment ${payment.id}: ${err.message}. Claim preserved for reconciliation.`,
       )
       throw err
-    }
-
-    // Crash between claim and provider call that was recovered as stale, or a
-    // provider failure: the refund may still exist at Razorpay. Ask first.
-    const existing = await firstExistingRefund(supabase, payment.razorpay_payment_id)
-    if (existing) {
-      await completeIssued(existing, existing.amount ?? amount)
-      return { status: "issued", refund_id: existing.id, refund_status: mapRefundStatus(existing.status), amount: existing.amount ?? amount, attempt: claim.attempt }
     }
     // Release the claim as 'failed' so a later retry may claim again.
     await releaseClaim()

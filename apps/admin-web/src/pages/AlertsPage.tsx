@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { supabase } from "../supabase"
+import AcceptRefundLossForm from "../components/AcceptRefundLossForm"
 
 interface AdminAlert {
   id: string
@@ -27,7 +28,9 @@ export default function AlertsPage() {
   const [error, setError] = useState<string | null>(null)
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all")
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
+  const [actionError, setActionError] = useState<string | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
+  const [lossFor, setLossFor] = useState<AdminAlert | null>(null)
 
   const load = async () => {
     const { data, error: err } = await supabase
@@ -57,6 +60,24 @@ export default function AlertsPage() {
       .eq("id", a.id)
     setPendingId(null)
     if (err) setError(err.message)
+    else await load()
+  }
+
+  // A refund made on the Razorpay Dashboard: cancel the ticket here so the booking
+  // and the ledger match. The server counts what Razorpay already sent.
+  const canRecord = (a: AdminAlert) => a.status !== "resolved" && a.details?.action === "record_refund" && typeof a.details.payment_id === "string"
+  const recordRefund = async (a: AdminAlert) => {
+    if (!window.confirm("Cancel this ticket and record its refund? Money already refunded at Razorpay is counted; only an unpaid remainder is sent.")) return
+    setPendingId(a.id)
+    setActionError(null)
+    const { data, error: err } = await supabase.functions.invoke("issue-refund", { body: { payment_id: a.details!.payment_id } })
+    let message = data?.error as string | undefined
+    if (err && !message) {
+      const body = await (err as { context?: Response }).context?.clone().json().catch(() => null)
+      message = body?.error ?? "The refund could not be recorded. Please try again."
+    }
+    setPendingId(null)
+    if (message) setActionError(message)
     else await load()
   }
 
@@ -100,6 +121,20 @@ export default function AlertsPage() {
         </select>
       </div>
 
+      {actionError && (
+        <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{actionError}</p>
+      )}
+
+      {lossFor && (
+        <AcceptRefundLossForm
+          key={lossFor.id}
+          razorpayPaymentId={String(lossFor.details?.razorpay_payment_id)}
+          refunded={Number(lossFor.details?.refunded ?? 0)}
+          onClose={() => setLossFor(null)}
+          onDone={() => { setLossFor(null); void load() }}
+        />
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-20">
           <svg className="h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
@@ -141,7 +176,7 @@ export default function AlertsPage() {
                       {a.status}
                     </span>
                   </div>
-                  <p className="mt-2 font-medium text-neutral-900">{a.title}</p>
+                  <p className="mt-2 font-medium text-neutral-900 [overflow-wrap:anywhere]">{a.title}</p>
                   <span className="mt-1 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-neutral-500">
                     {a.category}
                   </span>
@@ -167,6 +202,24 @@ export default function AlertsPage() {
                         className="flex-1 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100 disabled:opacity-50"
                       >
                         {pendingId === a.id ? "..." : "Acknowledge"}
+                      </button>
+                    )}
+                    {canRecord(a) && (
+                      <button
+                        onClick={() => void recordRefund(a)}
+                        disabled={pendingId === a.id}
+                        className="flex-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        Cancel ticket and record
+                      </button>
+                    )}
+                    {canRecord(a) && typeof a.details?.razorpay_payment_id === "string" && (
+                      <button
+                        onClick={() => setLossFor(a)}
+                        disabled={pendingId === a.id}
+                        className="flex-1 rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+                      >
+                        Keep ticket, Chigzo pays
                       </button>
                     )}
                     {a.status !== "resolved" && (
@@ -250,6 +303,24 @@ export default function AlertsPage() {
                               className="rounded-lg border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-100 disabled:opacity-50"
                             >
                               {pendingId === a.id ? "..." : "Acknowledge"}
+                            </button>
+                          )}
+                          {canRecord(a) && (
+                            <button
+                              onClick={() => void recordRefund(a)}
+                              disabled={pendingId === a.id}
+                              className="rounded-lg bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              Cancel ticket and record
+                            </button>
+                          )}
+                          {canRecord(a) && typeof a.details?.razorpay_payment_id === "string" && (
+                            <button
+                              onClick={() => setLossFor(a)}
+                              disabled={pendingId === a.id}
+                              className="rounded-lg border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+                            >
+                              Keep ticket, Chigzo pays
                             </button>
                           )}
                           {a.status !== "resolved" && (

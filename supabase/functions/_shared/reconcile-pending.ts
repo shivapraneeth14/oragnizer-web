@@ -3,7 +3,7 @@
 // G-01: a payment is never given up on (marked failed, registration cancelled)
 // until Razorpay proves no money was captured. Age alone is not proof. The
 // same resolver now covers every stale pending payment, so a paid order can no
-// longer fall through a ">2h, assume unpaid" gap.
+// longer fall through a stale ">2h, assume unpaid" gap.
 
 export const PENDING_GIVE_UP_AFTER_MS = 10 * 60 * 1000
 
@@ -67,6 +67,7 @@ export interface PendingDeps {
   confirmPayment(
     paymentId: string,
     captured: ProviderPayment,
+    orderId: string,
   ): Promise<{ action?: string; error?: string; skipped?: boolean } | null>
   /** Guarded: true only when the row was still 'pending' and became 'failed'. */
   markExpired(paymentId: string): Promise<boolean>
@@ -125,7 +126,7 @@ export async function resolvePendingPayment(
 
   if (decision.action === "confirm" && captured) {
     await deps.setCapturedPaymentId(pay.id, captured.id)
-    const result = await deps.confirmPayment(pay.id, captured)
+    const result = await deps.confirmPayment(pay.id, captured, pay.razorpay_order_id)
 
     if (result?.error) {
       return { action: "manual", reason: "confirm_failed", error: result.error }
@@ -148,9 +149,11 @@ export async function resolvePendingPayment(
   if (!expired) return { action: "wait", reason: "race_lost" }
 
   if (pay.registration_id) await deps.cancelRegistration(pay.registration_id)
-  if (pay.coupon_id) await deps.releaseCoupon(pay.coupon_id)
+  // Coupon and capacity reservations are released by the central checkout
+  // expiry sweep (linked to payment_orders.expires_at), never by an ad-hoc
+  // mutable coupon counter.
   await deps.audit("payment_reconcile_gave_up", pay.id, {
-    note: "Pending >2h — Razorpay confirms no payment was captured; registration cancelled",
+    note: `Pending >${Math.round(PENDING_GIVE_UP_AFTER_MS / 60000)}m — Razorpay confirms no payment was captured; registration cancelled`,
   })
   return { action: "expired" }
 }

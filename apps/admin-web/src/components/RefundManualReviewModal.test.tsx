@@ -122,32 +122,10 @@ describe("RefundManualReviewModal (Financial Recovery & Invariants)", () => {
     expect(mockOnResolved).not.toHaveBeenCalled()
   })
 
-  it("requires settlement reference and notes when selecting manual offline settlement", async () => {
-    const user = userEvent.setup()
-
-    render(
-      <RefundManualReviewModal
-        isOpen={true}
-        task={sampleTask}
-        onClose={mockOnClose}
-        onResolved={mockOnResolved}
-      />
-    )
-
-    const form = screen.getByRole("button", { name: /Confirm & Resolve Task/i }).closest("form")!
-    form.noValidate = true
-
-    // Select Option 3: Manual Offline Settlement
-    const manualRadio = screen.getByRole("radio", { name: /Record Offline \/ Direct Settlement/i })
-    await user.click(manualRadio)
-
-    const submitBtn = screen.getByRole("button", { name: /Confirm & Resolve Task/i })
-    await user.click(submitBtn)
-
-    expect(
-      await screen.findByText(/A valid settlement reference \/ UTR is required/i)
-    ).toBeInTheDocument()
-    expect(mockOnResolved).not.toHaveBeenCalled()
+  it("offers no way to record a refund paid outside Razorpay", () => {
+    render(<RefundManualReviewModal isOpen={true} task={sampleTask} onClose={mockOnClose} onResolved={mockOnResolved} />)
+    expect(screen.getAllByRole("radio")).toHaveLength(2)
+    expect(screen.queryByText(/UPI|IMPS|cash|offline/i)).not.toBeInTheDocument()
   })
 
   it("successfully adopts provider refund with valid Razorpay Refund ID via Edge Function", async () => {
@@ -188,57 +166,6 @@ describe("RefundManualReviewModal (Financial Recovery & Invariants)", () => {
       task_id: "task-refund-999",
       razorpay_refund_id: "rfnd_Success123456",
       notes: "Verified in Razorpay dashboard",
-    })
-  })
-
-  it("successfully records manual settlement with reference number and structured evidence", async () => {
-    const user = userEvent.setup()
-
-    let capturedPayload: Record<string, unknown> | null = null
-    server.use(
-      http.post(`${BASE_URL}/rest/v1/rpc/admin_resolve_refund_task`, async ({ request }) => {
-        capturedPayload = (await request.json()) as Record<string, unknown>
-        return HttpResponse.json({ ok: true, task_id: "task-refund-999" })
-      })
-    )
-
-    render(
-      <RefundManualReviewModal
-        isOpen={true}
-        task={sampleTask}
-        onClose={mockOnClose}
-        onResolved={mockOnResolved}
-      />
-    )
-
-    const manualRadio = screen.getByRole("radio", { name: /Record Offline \/ Direct Settlement/i })
-    await user.click(manualRadio)
-
-    const refInput = screen.getByPlaceholderText(/UTR429381028481/i)
-    await user.type(refInput, "UTR429381028481")
-
-    const notesInput = screen.getByPlaceholderText(/Direct IMPS transfer to customer/i)
-    await user.type(notesInput, "Direct IMPS transfer confirmed with recipient on 2026-10-31")
-
-    const submitBtn = screen.getByRole("button", { name: /Confirm & Resolve Task/i })
-    await user.click(submitBtn)
-
-    await waitFor(() => {
-      expect(mockOnResolved).toHaveBeenCalledTimes(1)
-      expect(mockOnClose).toHaveBeenCalledTimes(1)
-    })
-
-    expect(capturedPayload).toEqual({
-      p_task_id: "task-refund-999",
-      p_resolution_type: "manual_settlement",
-      p_admin_id: "admin-auth-uuid-456",
-      p_razorpay_refund_id: "UTR429381028481",
-      p_notes: "Direct IMPS transfer confirmed with recipient on 2026-10-31",
-      p_evidence: {
-        settlement_method: "bank_transfer",
-        reference_number: "UTR429381028481",
-        notes: "Direct IMPS transfer confirmed with recipient on 2026-10-31",
-      },
     })
   })
 

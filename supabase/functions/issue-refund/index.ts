@@ -1,54 +1,25 @@
+import { adminMfaRequiredResponse, adminMfaSatisfied } from "../_shared/admin-mfa.ts"
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund, refundAmountForPayment } from "../_shared/refunds.ts"
 import { logError } from "../_shared/logger.ts"
+import { logOrganizerActivity } from "../_shared/authz.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-// Authorize: community owner, MODERATOR/ORGANIZER member, or platform admin.
-async function isAuthorized(userId: string, communityId: string): Promise<boolean> {
-  const { data: community } = await supabase
-    .from("communities")
-    .select("owner_id")
-    .eq("id", communityId)
-    .maybeSingle()
-  if (community?.owner_id === userId) return true
-
-  const { data: member } = await supabase
-    .from("community_members")
-    .select("role")
-    .eq("community_id", communityId)
-    .eq("user_id", userId)
-    .in("role", ["MODERATOR", "ORGANIZER"])
-    .maybeSingle()
-  if (member) return true
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("is_admin")
-    .eq("id", userId)
-    .maybeSingle()
-  return profile?.is_admin === true
-}
-
-// Organizer-initiated refund (e.g. member support, special case resolved
-// outside the 24h window). FULL amount goes back to the customer — fee
-// included, exactly like an organizer-cancelled event — because the
-// organizer is the one choosing to cancel this booking.
+// Manual single-booking refunds are platform-admin only. Community owners,
+// legacy team members, and delegated access grants must not issue them.
+// For a confirmed booking the ticket price is refunded and the platform fee is kept.
 // Refund issuance is claim-guarded by _shared/refunds.attemptRefund so two
 // concurrent requests cannot refund the same payment twice; the loser gets a
 // clean 409.
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
   if (req.method !== "POST") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
@@ -61,7 +32,21 @@ Deno.serve(async (req) => {
     if (userError || !user) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     const rl = await checkRateLimit(user.id, "issue-refund")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
+
+    const { data: callerProfile, error: callerProfileErr } = await supabase
+      .from("profiles")
+      .select("is_admin")
+      .eq("id", user.id)
+      .maybeSingle()
+    if (callerProfileErr) throw callerProfileErr
+    if (callerProfile?.is_admin !== true) {
+      return new Response(JSON.stringify({ error: "Only platform administrators can issue refunds." }), {
+        status: 403,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
+    }
+    if (!(await adminMfaSatisfied(supabase, req))) return adminMfaRequiredResponse(req)
 
     const { payment_id } = await req.json()
     if (!payment_id) return new Response(JSON.stringify({ error: "Payment ID required" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
@@ -97,10 +82,6 @@ Deno.serve(async (req) => {
       .eq("id", registration.event_id)
       .maybeSingle()
     if (!event) return new Response(JSON.stringify({ error: "Event not found" }), { status: 404, headers: { "Content-Type": "application/json", ...corsHeaders } })
-
-    if (!await isAuthorized(user.id, event.community_id)) {
-      return new Response(JSON.stringify({ error: "Not authorized to refund this payment" }), { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } })
-    }
 
     // REF-001 & REF-002: Atomically cancel registration (releasing ticket & QR, decrementing
     // capacity exactly once) and acquire the refund claim in one database transaction.
@@ -162,8 +143,7 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: `Refund already ${outcome.refund_status || "issued"} for this payment` }), { status: 409, headers: { "Content-Type": "application/json", ...corsHeaders } })
     }
 
-    const baseAmount = Number(payment.amount)
-    // Split persisted at order creation — read it, never recompute a %.
+    const refundedAmount = Math.max(Number(cancelClaimResult.amount ?? refundAmountForPayment(payment)), 0)
     const platformFee = Math.max(Number(payment.platform_fee ?? 0), 0)
     if (platformFee > 0) {
       await supabase.from("payment_audit_log").insert({
@@ -172,10 +152,20 @@ Deno.serve(async (req) => {
         details: {
           fee_amount: platformFee,
           reason: "organizer_issue_refund",
-          note: `Platform fee kept — organizer-initiated refund of ₹${(baseAmount / 100).toFixed(0)} refunds the ticket price only; the ₹${(platformFee / 100).toFixed(0)} fee is not refunded`,
+          note: `Platform fee kept — ₹${(refundedAmount / 100).toFixed(2)} is refunded to the customer and the ₹${(platformFee / 100).toFixed(2)} platform fee is retained.`,
         },
       })
     }
+
+    await logOrganizerActivity(supabase, {
+      communityId: event.community_id,
+      actorId: user.id,
+      action: "refund.issued",
+      targetType: "registration",
+      targetId: registration.id,
+      summary: `Issued refund for "${event.title}"`,
+      details: { payment_id: payment.id, refund_amount: refundedAmount, payment_amount: payment.amount, fee_kept: platformFee },
+    })
 
     await supabase.from("audit_log").insert({
       actor_id: user.id,
@@ -194,12 +184,12 @@ Deno.serve(async (req) => {
         user_id: registration.user_id,
         type: "refund_initiated",
         title: "Refund Initiated",
-        body: `Refund of ₹${(baseAmount / 100).toFixed(0)} for "${event.title}" has been initiated by the organizer.`,
-        payload: { event_id: event.id, payment_id: payment.id, registration_id: registration.id, amount: baseAmount },
+        body: `Refund of ₹${(refundedAmount / 100).toFixed(2)} for "${event.title}" has been initiated.`,
+        payload: { event_id: event.id, payment_id: payment.id, registration_id: registration.id, amount: refundedAmount },
       })
     }
 
-    return new Response(JSON.stringify({ success: true, refund_id: outcome.refund_id, amount: payment.amount, status: outcome.refund_status }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
+    return new Response(JSON.stringify({ success: true, refund_id: outcome.refund_id, amount: refundedAmount, fee_kept: platformFee, status: outcome.refund_status }), { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } })
   } catch (err) {
     logError("issue-refund", err)
     return new Response(JSON.stringify({ error: "Something went wrong. Please try again." }), { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } })

@@ -193,13 +193,11 @@ Deno.test("an unpaid 3h payment is expired only after the provider check", async
     "getOrder",
     "markExpired",
     "cancelRegistration",
-    "releaseCoupon",
     "audit:payment_reconcile_gave_up",
   ])
   assertEquals(h.writes, [
     "payment_failed",
     "registration_cancelled",
-    "coupon_released",
     "payment_reconcile_gave_up",
   ])
 })

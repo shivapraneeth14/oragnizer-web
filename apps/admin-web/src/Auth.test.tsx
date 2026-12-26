@@ -130,9 +130,9 @@ describe("AuthContext (Admin Web Authentication & RBAC Gate)", () => {
   it("blocks non-admin users even with valid Supabase auth tokens", async () => {
     const user = userEvent.setup()
 
-    // Override is_admin_user RPC to return false
+    // Override is_admin_account RPC to return false
     server.use(
-      http.post(`${BASE_URL}/rest/v1/rpc/is_admin_user`, () => {
+      http.post(`${BASE_URL}/rest/v1/rpc/is_admin_account`, () => {
         return HttpResponse.json(false)
       })
     )

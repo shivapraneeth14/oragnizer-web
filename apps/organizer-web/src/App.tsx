@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react"
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom"
 import { AuthProvider } from "./auth-context"
+import { AccessProvider } from "./access-context"
 import LandingPage from "./pages/landing"
 import PrivacyPolicyPage from "./pages/privacy-policy"
 import TermsPage from "./pages/terms"
@@ -25,9 +26,11 @@ export default function App() {
             path="/dashboard/*"
             element={
               <ProtectedRoute>
-                <Suspense fallback={<PageLoader label="Loading your dashboard..." />}>
-                  <DashboardPage />
-                </Suspense>
+                <AccessProvider>
+                  <Suspense fallback={<PageLoader label="Loading your dashboard..." />}>
+                    <DashboardPage />
+                  </Suspense>
+                </AccessProvider>
               </ProtectedRoute>
             }
           />

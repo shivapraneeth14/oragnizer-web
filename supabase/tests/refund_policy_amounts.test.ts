@@ -16,6 +16,7 @@
 
 import { assert, assertEquals } from "jsr:@std/assert"
 
+Deno.env.set("APP_ENV", "test")
 Deno.env.set("RAZORPAY_KEY_ID", "rzp_test_id")
 Deno.env.set("RAZORPAY_KEY_SECRET", "rzp_test_secret")
 Deno.env.set("SUPABASE_URL", "https://example.supabase.co")
@@ -41,7 +42,7 @@ function makeProvider(opts: { failIssues?: number } = {}) {
       state.bodies.push(body)
       if (state.failed < (opts.failIssues ?? 0)) {
         state.failed++
-        throw new Error("provider unreachable") // request may still have landed
+        return new Response(JSON.stringify({ error: { description: "refund refused" } }), { status: 400 })
       }
       state.issued++
       const refund = { id: `ref_${state.issued}`, status: "processed", amount: body.amount }

@@ -7,6 +7,7 @@
 
 import { assert, assertEquals } from "jsr:@std/assert"
 
+Deno.env.set("APP_ENV", "test")
 Deno.env.set("RAZORPAY_KEY_ID", "rzp_test_id")
 Deno.env.set("RAZORPAY_KEY_SECRET", "rzp_test_secret")
 Deno.env.set("SUPABASE_URL", "https://example.supabase.co")

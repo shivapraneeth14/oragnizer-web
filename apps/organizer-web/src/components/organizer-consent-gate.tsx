@@ -1,3 +1,4 @@
+import { CONSENT_VERSION } from "../legal/consent-version"
 import { useState } from "react"
 import { supabase } from "../supabase"
 import { useAuth } from "../auth-context"
@@ -16,12 +17,17 @@ interface Props {
 export default function OrganizerConsentGate({ onBack }: Props) {
   const { signOut } = useAuth()
   const [accepted, setAccepted] = useState(false)
+  const [isAdult, setIsAdult] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState("")
 
   const handleAccept = async () => {
     if (!accepted) {
       setSubmitError("Please accept the Privacy Policy and Terms of Service to continue.")
+      return
+    }
+    if (!isAdult) {
+      setSubmitError("Please confirm you are 18 years or older to continue.")
       return
     }
     setSubmitting(true)
@@ -34,9 +40,9 @@ export default function OrganizerConsentGate({ onBack }: Props) {
         return
       }
       const { supabaseFetch } = await import("../supabase-fetch")
-      const res = await supabaseFetch("/functions/v1/record-consent", token, { source: "web" })
+      const res = await supabaseFetch("/functions/v1/record-consent", token, { source: "web", consent_version: CONSENT_VERSION })
       if (!res.ok) {
-        setSubmitError("Could not record your agreement. Check your connection and try again.")
+        setSubmitError("Could not record your agreement. Refresh the page and try again.")
         return
       }
       window.location.href = takePostLoginPath()
@@ -64,6 +70,15 @@ export default function OrganizerConsentGate({ onBack }: Props) {
 
       <div className="mt-6">
         <TermsCheckbox value={accepted} onChange={setAccepted} />
+        <label className="mt-3 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
+          <input
+            type="checkbox"
+            checked={isAdult}
+            onChange={(e) => setIsAdult(e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-cluvo-primary"
+          />
+          <span>I confirm I am 18 years or older</span>
+        </label>
       </div>
 
       {submitError && (
@@ -73,7 +88,7 @@ export default function OrganizerConsentGate({ onBack }: Props) {
       <button
         type="button"
         onClick={handleAccept}
-        disabled={submitting || !accepted}
+        disabled={submitting || !accepted || !isAdult}
         className="chigzo-btn chigzo-btn-primary mt-6 w-full"
       >
         {submitting ? "Saving..." : "I Agree & Continue"}

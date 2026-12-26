@@ -4,7 +4,7 @@
 // history) while new signups record the new version. Keep in sync with:
 //   apps/mobile/lib/legal_content.dart (consentVersion)
 //   apps/organizer-web/src/legal/consent-version.ts
-export const CONSENT_VERSION = "2026-11-20"
+export const CONSENT_VERSION = "2026-12-27"
 
 export function isValidConsentSource(source: unknown): source is "mobile" | "web" {
   return source === "mobile" || source === "web"
@@ -13,7 +13,7 @@ export function isValidConsentSource(source: unknown): source is "mobile" | "web
 // Version of the per-transaction cancellation/refund wording. Different from
 // CONSENT_VERSION (the one-time sign-in agreement): this is re-confirmed on
 // every payment and cancellation, and stored against that transaction.
-export const TRANSACTION_POLICY_VERSION = "2026-11-20"
+export const TRANSACTION_POLICY_VERSION = "2026-12-24"
 
 export type PolicyAckCheck =
   | { ok: true; source: "mobile" | "web" }

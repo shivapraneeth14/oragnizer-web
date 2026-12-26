@@ -33,6 +33,16 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
       pending: 0,
       remainingBalance: 56400,
     },
+    {
+      id: "event-2",
+      title: "Go Workshop",
+      gross: 0,
+      platformFee: 0,
+      refunds: 0,
+      settled: 0,
+      pending: 0,
+      remainingBalance: 0,
+    },
   ]
 
   const stableBeneficiary = {
@@ -89,6 +99,127 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
 
     expect(await screen.findByText(/Please enter a valid payout amount greater than ₹0/i)).toBeInTheDocument()
     expect(mockOnSuccess).not.toHaveBeenCalled()
+  })
+
+  it("auto-fills selected event remaining due and clears when switching to a zero-balance event", async () => {
+    const user = userEvent.setup()
+    render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={stableEvents}
+        eventSummaries={stableSummaries}
+        beneficiary={stableBeneficiary}
+      />
+    )
+
+    const amountInput = screen.getByPlaceholderText("0.00")
+    expect(amountInput).toHaveValue(564)
+
+    // First combobox is the event selector in specific-event scope
+    const eventSelect = screen.getAllByRole("combobox")[0]
+    await user.selectOptions(eventSelect, "event-2")
+
+    expect(amountInput).toHaveValue(null)
+    expect(await screen.findByText(/No unsettled amount is available for Go Workshop/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
+  })
+
+  it("blocks amounts above selected event remaining due and sends no RPC", async () => {
+    render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={stableEvents}
+        eventSummaries={stableSummaries}
+        beneficiary={stableBeneficiary}
+      />
+    )
+
+    const amountInput = screen.getByPlaceholderText("0.00")
+    fireEvent.change(amountInput, { target: { value: "565" } })
+
+    expect(
+      await screen.findByText(/Amount exceeds selected event remaining due \(₹564\.00\)/i)
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
+  })
+
+  it("blocks payout for an event that has not officially ended (WAL-7) and sends no RPC", async () => {
+    const notEndedSummaries: EventSettlementMeta[] = [
+      { id: "event-1", title: "React Meetup", gross: 60000, platformFee: 3600, refunds: 0, settled: 0, pending: 0, remainingBalance: 56400, eventEnded: false },
+    ]
+    const { container } = render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={[{ id: "event-1", title: "React Meetup" }]}
+        eventSummaries={notEndedSummaries}
+        beneficiary={stableBeneficiary}
+      />
+    )
+
+    expect(
+      await screen.findByText(/Payout unlocks after React Meetup officially ends/i)
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
+
+    const form = container.querySelector("form")!
+    form.noValidate = true
+    fireEvent.submit(form)
+    expect(mockOnSuccess).not.toHaveBeenCalled()
+  })
+
+  it("shows every part of the organizer share, including discounts chigzo pays for", async () => {
+    render(
+      <ManualPayoutModal
+        isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} community={stableCommunity}
+        events={[stableEvents[0]]} beneficiary={stableBeneficiary}
+        eventSummaries={[{ ...stableSummaries[0], gross: 470084, platformFee: 38376, promoCost: 105950, promoReversed: 0, netOrganizerTotal: 537658, remainingBalance: 537658 }]}
+      />,
+    )
+    expect((await screen.findByText("Discounts chigzo pays for")).parentElement).toHaveTextContent("+₹1,059.50")
+    expect(470084 - 38376 + 105950).toBe(537658)
+  })
+
+  it("Entire Wallet pays ended events by name and never sends a payout without one (WAL-1)", async () => {
+    let single = 0
+    let sent: { p_allocations: { event_id: string; amount: number }[] } | null = null
+    server.use(
+      http.post(`${BASE_URL}/rest/v1/rpc/admin_record_manual_payout`, () => { single++; return HttpResponse.json({ ok: true }) }),
+      http.post(`${BASE_URL}/rest/v1/rpc/admin_record_combined_payout`, async ({ request }) => {
+        sent = (await request.json()) as typeof sent
+        return HttpResponse.json({ ok: true, transfer_id: "t-1" })
+      })
+    )
+    const row = { platformFee: 0, refunds: 0, settled: 0, pending: 0 }
+    render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={stableEvents}
+        eventSummaries={[
+          { id: "event-1", title: "React Meetup", gross: 30000, remainingBalance: 30000, eventEnded: true, ...row },
+          { id: "event-2", title: "Go Workshop", gross: 70000, remainingBalance: 70000, eventEnded: false, ...row },
+        ]}
+        beneficiary={stableBeneficiary}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: /Entire Wallet/i }))
+    expect(screen.getByText("Payout unlocks after the event ends")).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText(/UTR1234567890/), { target: { value: "UTR99887766" } })
+    fireEvent.click(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i }))
+    await waitFor(() => expect(sent).not.toBeNull())
+    expect(sent!.p_allocations).toEqual([{ event_id: "event-1", amount: 30000 }])
+    expect(single).toBe(0)
   })
 
   it("warns administrator when payout amount exceeds available wallet balance", async () => {
@@ -245,7 +376,7 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
 
     const amountInput = screen.getByPlaceholderText("0.00")
     await user.clear(amountInput)
-    await user.type(amountInput, "900")
+    await user.type(amountInput, "500")
 
     const utrInput = screen.getByPlaceholderText("e.g. UTR1234567890")
     await user.type(utrInput, "UTR_OVER_ALLOCATION")
@@ -254,6 +385,44 @@ describe("ManualPayoutModal (Financial Invariants & Security)", () => {
     await user.click(submitBtn)
 
     expect(await screen.findByText(/Requested payout amount exceeds available uncommitted wallet balance/i)).toBeInTheDocument()
+    expect(mockOnSuccess).not.toHaveBeenCalled()
+  })
+
+  it("refreshes selected event remaining due after server reports fresh availability", async () => {
+    server.use(
+      http.post(`${BASE_URL}/rest/v1/rpc/admin_record_manual_payout`, () => {
+        // The shape the server really sends: an error whose details hold the refusal.
+        const message = "Requested payout amount (₹564.00) exceeds available uncommitted event balance (₹200.00)."
+        return HttpResponse.json({
+          code: "P0001",
+          message,
+          hint: null,
+          details: JSON.stringify({ ok: false, error: "insufficient_event_payable_balance", message, event_available_payable: 20000 }),
+        }, { status: 400 })
+      })
+    )
+
+    const user = userEvent.setup()
+    render(
+      <ManualPayoutModal
+        isOpen={true}
+        onClose={mockOnClose}
+        onSuccess={mockOnSuccess}
+        community={stableCommunity}
+        events={stableEvents}
+        eventSummaries={stableSummaries}
+        beneficiary={stableBeneficiary}
+      />
+    )
+
+    const utrInput = screen.getByPlaceholderText("e.g. UTR1234567890")
+    await user.type(utrInput, "UTR_STALE_AVAILABILITY")
+    const submitBtn = screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })
+    await user.click(submitBtn)
+
+    expect(await screen.findByText(/Requested payout amount \(₹564\.00\) exceeds available uncommitted event balance \(₹200\.00\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Amount exceeds selected event remaining due \(₹200\.00\)/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Record Payout & Notify Organizer/i })).toBeDisabled()
     expect(mockOnSuccess).not.toHaveBeenCalled()
   })
 

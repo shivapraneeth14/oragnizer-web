@@ -11,6 +11,7 @@ import {
 } from "../functions/_shared/razorpay.ts"
 
 // Setup test credentials
+Deno.env.set("APP_ENV", "test")
 Deno.env.set("RAZORPAY_KEY_ID", "rzp_test_key_123")
 Deno.env.set("RAZORPAY_KEY_SECRET", "rzp_test_secret_456")
 
@@ -297,4 +298,18 @@ Deno.test("Uncertainty Protocol: attemptRefund recovers when refund was accepted
   } finally {
     globalThis.fetch = originalFetch
   }
+})
+
+Deno.test("a connection dropped during a refund is uncertain and is never sent again blindly", async () => {
+  let attempts = 0
+  const dropped = (async () => { attempts++; throw new TypeError("connection reset") }) as unknown as typeof fetch
+  await assertRejects(
+    () => razorpayPost("payments/pay_123/refund", { amount: 100 }, { fetchFn: dropped, idempotencyKey: "refund_key_123", maxRetries: 3 }),
+    RazorpayUncertainOutcomeError,
+  )
+  assertEquals(attempts, 1)
+  // Reading is safe to repeat.
+  attempts = 0
+  await assertRejects(() => razorpayGet("payments/pay_123", { fetchFn: dropped, maxRetries: 2 }))
+  assertEquals(attempts, 2)
 })

@@ -1,19 +1,15 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -27,7 +23,7 @@ Deno.serve(async (req) => {
 
   const ip = getClientIp(req)
   const rl = await checkRateLimit(ip, "check-username")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   try {
     const { username } = await req.json()
@@ -49,21 +45,21 @@ Deno.serve(async (req) => {
       if (user) currentUserId = user.id
     }
 
-    let query = supabase
-      .from("profiles")
-      .select("id")
-      .eq("username", username.trim())
-      .is("deleted_at", null)
-
-    if (currentUserId) {
-      query = query.neq("id", currentUserId)
+    // The same rule the database enforces when the name is saved.
+    if (!/^[A-Za-z0-9_.]{3,30}$/.test(username.trim())) {
+      return new Response(JSON.stringify({
+        available: false,
+        error: "Use 3 to 30 letters, numbers, dots or underscores.",
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
     }
 
-    const { data, error } = await query.maybeSingle()
-
+    const { data, error } = await supabase.rpc("username_available", { p_username: username, p_for: currentUserId })
     if (error) throw error
 
-    return new Response(JSON.stringify({ available: !data }), {
+    return new Response(JSON.stringify({ available: data }), {
       status: 200,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     })

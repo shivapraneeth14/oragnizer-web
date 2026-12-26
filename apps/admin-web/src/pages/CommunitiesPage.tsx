@@ -39,6 +39,15 @@ export interface CommunityApplicationItem {
 
 type FilterKey = "all" | "active" | "approvals" | "scheduled"
 
+async function sendDecisionEmail(body: { application_id: string; action: "approved" | "rejected"; reason?: string }): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.functions.invoke("notify-community-approval", { body })
+    return !error && data?.email_sent === true
+  } catch {
+    return false
+  }
+}
+
 export default function CommunitiesPage() {
   const [communities, setCommunities] = useState<(Community & { owner_email?: string; deletion_grace_started_at?: string | null })[]>([])
   const [applications, setApplications] = useState<CommunityApplicationItem[]>([])
@@ -128,14 +137,9 @@ export default function CommunitiesPage() {
         throw new Error(data?.error || "Failed to approve application.")
       }
 
-      // Dispatch approval email
-      supabase.functions
-        .invoke("notify-community-approval", {
-          body: { application_id: app.id, action: "approved" },
-        })
-        .catch((e) => console.warn("Email dispatch error:", e))
-
-      setActionSuccess(`✓ "${app.community_name}" has been approved and activated! The organizer has been notified.`)
+      // The organizer is told inside the app by the database; the email is extra.
+      const emailed = await sendDecisionEmail({ application_id: app.id, action: "approved" })
+      setActionSuccess(`"${app.community_name}" is approved. The organizer has been notified in the app${emailed ? " and by email" : ", but the email could not be sent"}.`)
       setSelectedApplication(null)
       await loadData()
     } catch (err: any) {
@@ -168,17 +172,13 @@ export default function CommunitiesPage() {
       }
 
       // Dispatch rejection email with feedback
-      supabase.functions
-        .invoke("notify-community-approval", {
-          body: {
-            application_id: selectedApplication.id,
-            action: "rejected",
-            reason: rejectionReason.trim(),
-          },
-        })
-        .catch((e) => console.warn("Email dispatch error:", e))
+      const emailed = await sendDecisionEmail({
+        application_id: selectedApplication.id,
+        action: "rejected",
+        reason: rejectionReason.trim(),
+      })
 
-      setActionSuccess(`Application for "${selectedApplication.community_name}" has been rejected. Feedback sent to applicant.`)
+      setActionSuccess(`Application for "${selectedApplication.community_name}" was not approved. The applicant can see your feedback in the app${emailed ? " and by email" : "; the email could not be sent"}.`)
       setSelectedApplication(null)
       setIsRejecting(false)
       setRejectionReason("")

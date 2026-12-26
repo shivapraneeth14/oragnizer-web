@@ -63,6 +63,17 @@ export async function checkOrganizerSession(
           error: null,
         }
       }
+      if (res.status >= 500 || res.status === 429) {
+        // The server could not check the session. That says nothing about the
+        // session itself, so offer a retry instead of signing the user out.
+        return {
+          ok: false,
+          organizer: false,
+          networkError: true,
+          message: ORGANIZER_GATE_MESSAGE,
+          error: "We couldn't check your sign-in just now. Please try again.",
+        }
+      }
       // Reached the server but the session was rejected (e.g. invalid/expired).
       return {
         ok: false,

@@ -29,17 +29,24 @@ admin in the other — admin changes made in TEST never touch PROD and vice vers
 
 | Environment | Admin accounts (email / password) | Notes |
 |---|---|---|
-| TEST (`ofvfasdgdwkehdcjugnf`) | `shivapraneeth01@gmail.com` / `<set via seed-admin — never store in docs>` | also admin in PROD? No — plain user there |
-| TEST (`ofvfasdgdwkehdcjugnf`) | `admin@cluvo-test.app` / `<set via seed-admin — never store in docs>` | exists only in TEST |
+| TEST (`ofvfasdgdwkehdcjugnf`) | `shivapraneeth01@gmail.com` / `<set via seed-admin — never store in docs>` | the only admin on TEST |
 | PROD (`vdxspyumkvwawmqwfkzr`) | `shivakandala43@gmail.com` / `<set via PROD seed-admin — never store in docs>` | admin only in PROD |
 
 - Logging in locally or via a preview build (pointed at TEST) requires a TEST admin account.
 - Logging in on the production deployment requires a PROD admin account.
 - To add/change admins in one environment, use the `seed-admin` edge function against that project only
   (`supabase secrets set ADMIN_EMAIL=... ADMIN_PASSWORD=... --project-ref <ref>` then invoke the function).
-  Note: `seed-admin` hardcodes `username: "admin"`, so it cannot create a second account while
-  `admin@cluvo-test.app` exists — create additional admins via the auth admin API with a unique username,
-  then set `profiles.is_admin = true`.
+  `seed-admin` creates the first administrator of an empty project and refuses once one exists.
+
+## Release requirements
+
+- Every project needs the edge secret `APP_ENV` (`test` or `production`). Payments stop if the Razorpay key
+  mode does not match it (`rzp_test_` / `rzp_live_`).
+- `CANCELLATION_WORKER_SECRET` is optional; set it (and the matching Vault value used by the
+  `invoke-cancellation-worker` job) to stop sharing `RECONCILE_SECRET` between two workers.
+- Hosted production builds of the web apps need `VITE_APP_ENV=production` / `NEXT_PUBLIC_APP_ENV=production`
+  and both project refs, otherwise the build fails and the live version stays.
+- `scripts/ci/release-supabase.sh` releases in the order check, add, switch functions, remove, check.
 
 ## Auth redirect allow-list (Supabase Auth) — PERMANENT rule
 
@@ -52,8 +59,11 @@ instead of the admin dashboard (same for `/reset-password` links).
   (Supabase Dashboard → Auth → URL Configuration, or Management API `config/auth`).
 - **PROD** (`vdxspyumkvwawmqwfkzr`): must include `https://cluvo-admin-five.vercel.app/**` and
   `https://cluvo-admin-*.vercel.app/**` (preview deployments), plus the existing mobile
-  (`chigzo://login`, `com.chigzo.mobile://login`, `chigzo://signup`), organizer-web
-  (`cluvo-org.vercel.app/**`), and Flutter (`cluvo-nu.vercel.app/**`) entries — do not remove them.
+  (`chigzo://login`, `com.chigzo.mobile://login`, `chigzo://signup`) and Flutter
+  (`cluvo-nu.vercel.app/**`) entries — do not remove them.
+- **Retired 24 Dec 2026 (owner decision):** `cluvo.app` (and its subdomains) and `cluvo-org.vercel.app` must not be in
+  any allow list or `ALLOWED_ORIGINS`. In PROD, remove them as part of the approved release, after the organizer
+  app's current address has been added.
 - **TEST** (`ofvfasdgdwkehdcjugnf`): allow list includes `localhost:5173`, `localhost:3000`, plus the mobile
   deep-link schemes `chigzo://login`, `chigzo://signup`, `com.chigzo.mobile://login`. Google sign-in **is** enabled
   on TEST (existing accounts have linked Google identities) — recovery links for those accounts redirect to
@@ -147,7 +157,7 @@ columns and link out to Google Maps — they need no key.
 Browser calls are subject to the shared CORS list in `_shared/cors.ts` (production hosts plus
 `localhost:3000/5173/5174/5175`). A per-project `ALLOWED_ORIGINS` secret **replaces** that list entirely,
 so any extra dev port or preview domain must be added there too — a missing entry shows up as
-`Access-Control-Allow-Origin: https://cluvo.app` in the browser console.
+`Access-Control-Allow-Origin: https://chigzo.com` in the browser console.
 
 ### Deploying migration + edge functions (manual, per project)
 

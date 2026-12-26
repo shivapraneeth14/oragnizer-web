@@ -1,11 +1,17 @@
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { createHmac } from "node:crypto"
 import { safeEqual } from "../_shared/crypto.ts"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund, settleRefund, markRefundFailed } from "../_shared/refunds.ts"
 import { refundSyncRowTrustworthy } from "../_shared/payments.ts"
 import { logError } from "../_shared/logger.ts"
+import { settleCapture } from "../_shared/checkout-settlement.ts"
+import { getCorsHeaders } from "../_shared/cors.ts"
+import { rupees } from "../_shared/fees.ts"
+import { recordAlert } from "../_shared/alerts.ts"
+import { recordAndReport } from "../_shared/unexpected-refunds.ts"
+import { recordProviderRefund } from "../_shared/provider-refunds.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -58,7 +64,7 @@ async function processRefund(paymentId: string, amount: number, reason: string =
         details: {
           commission_amount: platformFee,
           reason,
-          note: `Platform commission zeroed — customer refunded the full ₹${(Number(payment.amount) / 100).toFixed(0)} including our fee`,
+          note: `Platform commission zeroed — customer refunded the full ${rupees(Number(payment.amount))} including our fee`,
         },
       })
     }
@@ -69,7 +75,7 @@ async function processRefund(paymentId: string, amount: number, reason: string =
         user_id: registration.user_id,
         type: "refund_initiated",
         title: "Refund Initiated",
-        body: `Refund of ₹${(Number(amount) / 100).toFixed(0)} for "${eventTitle ?? "your booking"}" is being processed.`,
+        body: `Refund of ${rupees(Number(amount))} for "${eventTitle ?? "your booking"}" is being processed.`,
         payload: { payment_id: paymentId, event_id: registration.event_id ?? null, amount, refund_id: outcome.refund_id ?? null },
       })
     }
@@ -88,8 +94,54 @@ async function processRefund(paymentId: string, amount: number, reason: string =
 // Keep payments.refund_status in sync with Razorpay refund webhooks so the
 // reconcile retry job can see the real state (pending/failed/queued instead
 // of a guessed "requested").
+async function reportRefundSyncError(e: unknown, paymentId: string, entity: any): Promise<void> {
+  // A database or network failure (it carries a code) may pass: let the request
+  // fail so Razorpay delivers again. A refusal by our own rules will not change
+  // on its own, so an admin has to look at it.
+  if (!(e instanceof Error) || "code" in e) throw e
+  logError("refund-webhook refused", e)
+  await recordAlert(supabase, {
+    severity: "critical",
+    category: "payment",
+    dedupeKey: entity.id,
+    title: "A refund update from Razorpay could not be recorded",
+    details: { payment_id: paymentId, razorpay_refund_id: entity.id, status: entity.status, reason: e.message },
+  })
+}
+
 async function syncRefundState(entity: any, _eventType: string): Promise<void> {
   if (!entity?.id) return
+
+  const mappedStatus = REFUND_STATUS_MAP[entity.status]
+  if (!mappedStatus) return
+
+  // A refund we hold as completed now reads as failed: it either really came back
+  // (verified at Razorpay, then owed again) or this notice is old. Nothing else applies.
+  if (mappedStatus === "failed") {
+    const known = await recordProviderRefund(supabase, entity)
+    if (known?.returned || known?.needs_verification || known?.state === "returned") return
+  }
+
+  // Capture-only refund obligations (duplicate / mismatch captures) never
+  // touch the booking payment row or wallet. Sync them through their own RPC.
+  const { data: extraObligation } = await supabase
+    .from("payment_refund_history")
+    .select("id, payment_id, refund_reason")
+    .eq("razorpay_refund_id", entity.id)
+    .eq("source", "extra_capture")
+    .maybeSingle()
+  if (extraObligation) {
+    const { data: syncResult, error: syncErr } = await supabase.rpc("complete_capture_refund", {
+      p_obligation_id: extraObligation.id,
+      p_success: mappedStatus !== "failed",
+      p_refund_id: entity.id,
+      p_status: mappedStatus,
+      p_amount: Number(entity.amount ?? 0),
+    })
+    if (syncErr) throw syncErr
+    if (syncResult?.error) throw new Error(syncResult.error)
+    return
+  }
 
   const paymentColumns = "id, refund_attempt_count, refund_claim_state, refund_status, status, razorpay_refund_id"
 
@@ -127,7 +179,10 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
     }
   }
 
-  if (!paymentRow?.id) return
+  if (!paymentRow?.id) {
+    await recordAndReport(supabase, entity)
+    return
+  }
 
   // A late event for an OLD (failed) refund id must never overwrite the state
   // of the current retry. Only accept the fallback match when the row has no
@@ -136,6 +191,7 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
       && paymentRow.razorpay_refund_id
       && paymentRow.razorpay_refund_id !== entity.id) {
     console.warn(`[refund-webhook] ignoring stale refund ${entity.id} for payment ${paymentRow.id} (current ${paymentRow.razorpay_refund_id})`)
+    await recordAndReport(supabase, entity)
     return
   }
 
@@ -149,7 +205,7 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
     try {
       await markRefundFailed(supabase, paymentRow.id, entity.id, entity.amount)
     } catch (e) {
-      console.error("[refund-webhook] failed to record refund failure:", e)
+      await reportRefundSyncError(e, paymentRow.id, entity)
     }
   } else {
     // processed -> debit the organizer once and close the debt.
@@ -157,15 +213,25 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
     try {
       await settleRefund(supabase, paymentRow.id, entity.id, refundStatus, entity.amount)
     } catch (e) {
-      console.error("[refund-webhook] settle_payment_refund failed:", e)
+      await reportRefundSyncError(e, paymentRow.id, entity)
     }
   }
 
-  await supabase.from("payment_audit_log").insert({
-    action: "refund_status_synced",
-    payment_id: paymentRow.id,
-    details: { razorpay_refund_id: entity.id, razorpay_status: entity.status, refund_status: refundStatus },
-  })
+  const { data: existingSyncAudit } = await supabase
+    .from("payment_audit_log")
+    .select("id")
+    .eq("action", "refund_status_synced")
+    .eq("payment_id", paymentRow.id)
+    .contains("details", { razorpay_refund_id: entity.id, refund_status: refundStatus })
+    .limit(1)
+    .maybeSingle()
+  if (!existingSyncAudit) {
+    await supabase.from("payment_audit_log").insert({
+      action: "refund_status_synced",
+      payment_id: paymentRow.id,
+      details: { razorpay_refund_id: entity.id, razorpay_status: entity.status, refund_status: refundStatus },
+    })
+  }
 
   // Money is back at the bank — tell the customer (with a rebook nudge when
   // the refund came from a cancellation: the gate will now let them rebook).
@@ -197,17 +263,18 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
         .maybeSingle()
 
       if (!alreadyNotified) {
-        const amountText = `₹${(Number(entity.amount ?? 0) / 100).toFixed(0)}`
+        const amountText = rupees(Number(entity.amount ?? 0))
         const titleText = eventTitle ? `"${eventTitle}"` : "your booking"
-        const cancelledRefund = regRow?.refund_reason === "registration_cancellation" ||
-          regRow?.refund_reason === "event_cancellation"
+        // A cancelled event cannot be booked again, so only a customer's own
+        // cancellation invites them back.
+        const cancelledRefund = regRow?.refund_reason === "registration_cancellation"
         await supabase.from("notifications").insert({
           user_id: reg.user_id,
           type: "refund_completed",
           title: "Refund Completed",
           body: cancelledRefund
             ? `Refund of ${amountText} for ${titleText} is complete — you can rebook your spot now.`
-            : `Refund of ${amountText} has been credited back to your account.`,
+            : `Refund of ${amountText} for ${titleText} has been sent back to your original payment method.`,
           payload: { payment_id: paymentRow.id, event_id: reg.event_id ?? null, amount: entity.amount ?? null, refund_id: entity.id, rebookable: cancelledRefund },
         })
       }
@@ -216,15 +283,19 @@ async function syncRefundState(entity: any, _eventType: string): Promise<void> {
 }
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*" } })
-  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { "Access-Control-Allow-Origin": "*" } })
+  const corsHeaders = getCorsHeaders(req, {
+    methods: "POST, OPTIONS",
+    headers: "Content-Type, Authorization, apikey, x-client-info",
+  })
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: corsHeaders })
 
   try {
     // Generous per-IP cap: pure abuse protection for the unauthenticated
     // endpoint, set high enough that real Razorpay bursts are never dropped.
     const ip = getClientIp(req)
     const rl = await checkRateLimit(ip, "verify-payment-webhook")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const body = await req.text()
 
@@ -236,7 +307,15 @@ Deno.serve(async (req) => {
       return new Response("Invalid signature", { status: 401 })
     }
 
-    const payload = JSON.parse(body)
+    let payload: any
+    try {
+      payload = JSON.parse(body)
+    } catch {
+      return new Response("Malformed JSON", { status: 400, headers: corsHeaders })
+    }
+    if (!payload || typeof payload !== "object") {
+      return new Response("Malformed JSON", { status: 400, headers: corsHeaders })
+    }
 
     const eventType: string = payload.event
     const isCaptured = eventType === "payment.captured"
@@ -264,16 +343,21 @@ Deno.serve(async (req) => {
     const razorpayEventId = razorpayHeaderId || `${eventEntity.id}_${eventType}`.replaceAll("_", "")
 
     if (isRefundSync) {
-      const { data: dedupResult } = await supabase
-        .rpc("try_process_webhook", {
-          p_webhook_id: razorpayEventId,
-          p_provider: "razorpay",
-          p_event_type: eventType,
-        })
-      if (dedupResult === false) {
-        return new Response("Already processed", { status: 200 })
-      }
+      const { data: seen, error: seenErr } = await supabase
+        .from("processed_webhooks").select("id").eq("id", razorpayEventId).maybeSingle()
+      if (seenErr) throw seenErr
+      if (seen) return new Response("Already processed", { status: 200 })
+      // Every step is safe to repeat, so the delivery is recorded only after it
+      // has succeeded: a crash answers 500 and Razorpay's retry finishes the work.
       await syncRefundState(eventEntity, eventType)
+      // Whatever the booking made of it, the movement itself is in the journal once.
+      await recordProviderRefund(supabase, eventEntity)
+      const { error: recordErr } = await supabase.rpc("try_process_webhook", {
+        p_webhook_id: razorpayEventId,
+        p_provider: "razorpay",
+        p_event_type: eventType,
+      })
+      if (recordErr) logError("verify-payment-webhook dedup record", recordErr)
       return new Response("OK", { status: 200 })
     }
 
@@ -286,70 +370,72 @@ Deno.serve(async (req) => {
       return new Response("Payment not in captured state or already refunded", { status: 200 })
     }
 
-    // Find payments row by razorpay_order_id
-    const { data: paymentRow } = await supabase
-      .from("payments")
-      .select("id, status, amount, currency")
+    // Prefer the immutable checkout-order record. This also finds captures on
+    // superseded/locally-expired orders, which must be revalidated or refunded.
+    const { data: orderRow } = await supabase
+      .from("payment_orders")
+      .select("id, payment_id, amount, currency, local_status, expires_at, coupon_id")
       .eq("razorpay_order_id", payment.order_id)
       .maybeSingle()
+
+    let paymentRow: any = null
+    if (orderRow?.payment_id) {
+      const { data } = await supabase
+        .from("payments")
+        .select("id, status, amount, currency, razorpay_payment_id, razorpay_order_id")
+        .eq("id", orderRow.payment_id)
+        .maybeSingle()
+      paymentRow = data
+    } else {
+      const { data } = await supabase
+        .from("payments")
+        .select("id, status, amount, currency, razorpay_payment_id, razorpay_order_id")
+        .eq("razorpay_order_id", payment.order_id)
+        .maybeSingle()
+      paymentRow = data
+    }
 
     if (!paymentRow) {
       return new Response("Order not found", { status: 404 })
     }
 
-    // Idempotency — already processed (confirmed, or auto-refunded)
-    if (paymentRow.status === "success" || paymentRow.status === "refunded") {
-      return new Response("Already processed", { status: 200 })
-    }
-
-    // Amount and currency security assertions (PAY-SEC-004)
-    if (payment.amount !== paymentRow.amount || (payment.currency && payment.currency !== (paymentRow.currency || "INR"))) {
-      await supabase.from("admin_alerts").insert({
-        severity: "critical",
-        alert_key: `webhook_amount_mismatch_${paymentRow.id}`,
-        message: `Webhook amount/currency mismatch for order ${payment.order_id}: expected ₹${paymentRow.amount/100} ${paymentRow.currency || "INR"}, got ₹${payment.amount/100} ${payment.currency}`
-      })
-      return new Response("Payment amount/currency mismatch", { status: 400 })
-    }
-
-    // Run atomic deduplication + confirmation RPC (PAY-REL-002)
-    const { data: confirmResult, error: confirmErr } = await supabase
-      .rpc("confirm_payment_from_webhook", {
-        p_payment_id: paymentRow.id,
-        p_webhook_id: razorpayEventId,
-        p_razorpay_payment_id: payment.id,
-        p_expected_amount: payment.amount,
-        p_expected_currency: payment.currency || "INR",
-      })
-
-    if (confirmErr) throw confirmErr
-
-    if (confirmResult?.action === "skipped") {
-      return new Response("Already processed", { status: 200 })
-    }
-
-    if (confirmResult?.action === "refund_required") {
-      const reason = confirmResult?.reason || "capacity_full"
-      try {
-        await processRefund(paymentRow.id, payment.amount, reason)
-        return new Response("Refund issued", { status: 200 })
-      } catch (refundErr) {
-        logError("verify-payment-webhook refund", refundErr)
-        return new Response("Refund failed, manual intervention required", { status: 200 })
+    if (!orderRow) {
+      // Legacy order not present in payment_orders history.
+      const { data: confirmResult, error: confirmErr } = await supabase
+        .rpc("confirm_payment_from_webhook", {
+          p_payment_id: paymentRow.id,
+          p_webhook_id: razorpayEventId,
+          p_razorpay_payment_id: payment.id,
+          p_expected_amount: payment.amount,
+          p_expected_currency: payment.currency || "INR",
+        })
+      if (confirmErr) throw confirmErr
+      if (confirmResult?.action === "refund_required") {
+        await processRefund(paymentRow.id, payment.amount, confirmResult?.reason || "payment_not_fulfillable")
       }
+      return new Response("OK", { status: 200 })
     }
 
-    if (confirmResult?.error) {
-      throw new Error(confirmResult.error)
-    }
+    // Confirms the booking, or refunds this capture in full. It is safe to
+    // repeat, so the delivery is recorded only after it has succeeded: a crash
+    // or lock timeout answers 500 and Razorpay's retry does the work again.
+    const outcome = await settleCapture(supabase, {
+      id: orderRow.id,
+      payment_id: paymentRow.id,
+      razorpay_order_id: payment.order_id,
+    }, payment)
+
+    const { error: dedupErr } = await supabase.rpc("try_process_webhook", {
+      p_webhook_id: razorpayEventId,
+      p_provider: "razorpay",
+      p_event_type: eventType,
+    })
+    if (dedupErr) logError("verify-payment-webhook dedup record", dedupErr)
+    if (outcome.state === "already_confirmed") return new Response("Already processed", { status: 200 })
+    if (outcome.state === "refund") return new Response("Refund issued", { status: 200 })
 
     return new Response("OK", { status: 200 })
   } catch (err) {
-    // NOTE: Do NOT delete the processed_webhooks dedup row here. A failed
-    // webhook must keep its claim so Razorpay's automatic retry is recognised
-    // as already-processed and cannot cause duplicate financial side effects.
-    // confirm_payment is idempotent (FOR UPDATE + status guard) and refunds are
-    // claim-guarded, so a retry of an already-completed step is a safe no-op.
     logError("verify-payment-webhook", err)
     return new Response("Internal error", { status: 500 })
   }

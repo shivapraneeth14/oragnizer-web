@@ -1,20 +1,17 @@
+import { adminMfaRequiredResponse, adminMfaSatisfied } from "../_shared/admin-mfa.ts"
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { razorpayGet, RazorpayClientError } from "../_shared/razorpay.ts"
 import { logError } from "../_shared/logger.ts"
 import { refundAmountForPayment } from "../_shared/refunds.ts"
+import { closeUnexpectedRefundAlert } from "../_shared/unexpected-refunds.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
 interface ProviderRefundEntity {
   id: string
@@ -29,6 +26,7 @@ interface ProviderRefundEntity {
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -69,9 +67,10 @@ Deno.serve(async (req) => {
         headers: { "Content-Type": "application/json", ...corsHeaders },
       })
     }
+    if (!(await adminMfaSatisfied(supabase, req))) return adminMfaRequiredResponse(req)
 
     const rl = await checkRateLimit(user.id, "admin-adopt-refund")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const body = await req.json().catch(() => ({}))
     const { task_id, razorpay_refund_id, notes } = body
@@ -251,6 +250,9 @@ Deno.serve(async (req) => {
         { status, headers: { "Content-Type": "application/json", ...corsHeaders } },
       )
     }
+
+    // The refund now belongs to this booking, so nobody has to decide about it any more.
+    await closeUnexpectedRefundAlert(supabase, cleanRefundId)
 
     return new Response(
       JSON.stringify({

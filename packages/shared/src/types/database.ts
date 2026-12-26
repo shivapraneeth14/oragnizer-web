@@ -77,6 +77,8 @@ export interface Event {
   price: number
   booked_count: number
   status: "draft" | "published" | "cancelling" | "cancelled" | "completed"
+  /** Set while an organizer cancellation request waits for an admin. */
+  cancellation_requested_at?: string | null
   created_by: string | null
   created_at: string
   updated_at: string

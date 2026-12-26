@@ -48,5 +48,5 @@ Deno.test("the refund queue only completes a task after the cancel call succeeds
   assert(rpcCalls.length === 1, `exactly one RPC call (inside the helper), found ${rpcCalls.length}`)
 
   const helperCalls = src.match(/await cancelTicket\(task, "/g) ?? []
-  assert(helperCalls.length === 4, `expected 4 helper call sites, found ${helperCalls.length}`)
+  assert(helperCalls.length === 5, `expected 5 helper call sites, found ${helperCalls.length}`)
 })

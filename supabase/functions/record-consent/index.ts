@@ -1,5 +1,7 @@
+import { authUnavailable, AUTH_UNAVAILABLE_MESSAGE } from "../_shared/access-utils.ts"
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { CONSENT_VERSION, isValidConsentSource } from "../_shared/consent.ts"
 import { logError } from "../_shared/logger.ts"
 
@@ -7,14 +9,8 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-function json(body: unknown, status = 200): Response {
+function jsonBase(body: unknown, status = 200, corsHeaders: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -27,12 +23,15 @@ function bearerToken(req: Request): string {
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "GET, POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
+  const json = (body: unknown, status = 200) : Response => jsonBase(body, status, corsHeaders)
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
 
   const jwt = bearerToken(req)
   if (!jwt) return json({ error: "Missing bearer token." }, 401)
 
   const { data: userData, error: userError } = await supabase.auth.getUser(jwt)
+  if (authUnavailable(userError)) return json({ error: AUTH_UNAVAILABLE_MESSAGE }, 503)
   if (userError || !userData.user) {
     return json({ error: "Invalid or expired token." }, 401)
   }
@@ -45,14 +44,19 @@ Deno.serve(async (req) => {
   // Clients show the gate when consent is false OR upToDate is false, so a
   // policy version bump re-prompts every existing user exactly once.
   if (req.method === "GET") {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("consent_log")
       .select("consent_version")
       .eq("user_id", user.id)
       .order("accepted_at", { ascending: false })
       .limit(1)
       .maybeSingle()
+    if (error) {
+      logError("record-consent read", error)
+      return json({ error: "Could not check consent." }, 500)
+    }
     return json({
+      version: CONSENT_VERSION,
       consent: !!data,
       upToDate: data?.consent_version === CONSENT_VERSION,
     })
@@ -72,6 +76,12 @@ Deno.serve(async (req) => {
     // NOTE: only "source" is read from the client. accepted_at comes from the
     // column default (now()); consent_version is the server constant.
     const source = isValidConsentSource(body.source) ? body.source : "mobile"
+
+    // The version the person was shown must be the one being recorded. A page left
+    // open across a policy change has to show the new text first.
+    if (body.consent_version !== undefined && body.consent_version !== CONSENT_VERSION) {
+      return json({ error: "Our policies have changed. Please review the current version.", version: CONSENT_VERSION }, 409)
+    }
 
     const { data: currentVersionRow } = await supabase
       .from("consent_log")

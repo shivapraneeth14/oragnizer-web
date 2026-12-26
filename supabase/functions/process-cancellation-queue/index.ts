@@ -1,5 +1,6 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { optionalEnv, requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { attemptRefund, refundAmountForPayment } from "../_shared/refunds.ts"
 import {
   razorpayGet,
@@ -8,6 +9,8 @@ import {
 } from "../_shared/razorpay.ts"
 import { calculateTaskBackoff, type RefundTask } from "../_shared/cancellation.ts"
 import { safeEqual } from "../_shared/crypto.ts"
+import { recordAlert } from "../_shared/alerts.ts"
+import { recordWorkerRun, workerAuthorized } from "../_shared/http.ts"
 
 const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
@@ -30,13 +33,9 @@ async function cancelTicket(task: RefundTask, context: string): Promise<boolean>
   return data === true
 }
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-worker-secret",
-}
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, x-worker-secret" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -49,15 +48,14 @@ Deno.serve(async (req) => {
 
   try {
     // 1. Verify caller secret
-    const incomingWorkerSecret = req.headers.get("x-worker-secret")
     const authHeader = req.headers.get("Authorization")
     const isServiceAuth =
       authHeader !== null && safeEqual(authHeader, `Bearer ${supabaseServiceKey}`)
-    const isSecretAuth =
-      !!RECONCILE_SECRET && incomingWorkerSecret !== null &&
-      safeEqual(incomingWorkerSecret, RECONCILE_SECRET)
+    // CANCELLATION_WORKER_SECRET lets this worker have its own secret; until it
+    // is set the shared one keeps working.
+    const secret = optionalEnv("CANCELLATION_WORKER_SECRET") ?? RECONCILE_SECRET
 
-    if (!isServiceAuth && !isSecretAuth) {
+    if (!isServiceAuth && !(await workerAuthorized("process-cancellation-queue", req.headers.get("x-worker-secret"), secret))) {
       return new Response(JSON.stringify({ error: "Unauthorized worker request" }), {
         status: 401,
         headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -73,8 +71,6 @@ Deno.serve(async (req) => {
     let totalFailed = 0
     let totalUncertain = 0
 
-    const touchedJobIds = new Set<string>()
-
     // Bounded batch loop
     while (Date.now() - startTime < MAX_EXECUTION_TIME_MS) {
       // Claim up to 20 tasks
@@ -85,8 +81,7 @@ Deno.serve(async (req) => {
       })
 
       if (claimErr) {
-        console.error("Error claiming refund tasks:", claimErr)
-        break
+        throw new Error(`Claiming refund tasks failed: ${claimErr.message}`)
       }
 
       const batch = (tasks || []) as RefundTask[]
@@ -96,8 +91,6 @@ Deno.serve(async (req) => {
       }
 
       for (const task of batch) {
-        touchedJobIds.add(task.job_id)
-
         // Time budget check
         if (Date.now() - startTime >= MAX_EXECUTION_TIME_MS) {
           // Time expired; yield task back by setting lease_expires_at to now
@@ -120,6 +113,7 @@ Deno.serve(async (req) => {
 
             await supabase.from("refund_task_queue").update({
               status: "completed",
+              resolution_type: "cancel_only",
               error_message: null,
               updated_at: new Date().toISOString(),
             }).eq("id", task.id)
@@ -135,7 +129,7 @@ Deno.serve(async (req) => {
 
           const { data: payment, error: pErr } = await supabase
             .from("payments")
-            .select("id, amount, razorpay_payment_id, razorpay_order_id, razorpay_refund_id, registration_id, status, platform_fee, organizer_share, refund_claim_state, refund_status, refund_amount_due")
+            .select("id, amount, customer_ticket_amount, razorpay_payment_id, razorpay_order_id, razorpay_refund_id, registration_id, status, platform_fee, organizer_share, refund_claim_state, refund_status, refund_amount_due")
             .eq("id", task.payment_id)
             .single()
 
@@ -153,6 +147,7 @@ Deno.serve(async (req) => {
 
             await supabase.from("refund_task_queue").update({
               status: "completed",
+              resolution_type: "already_refunded",
               razorpay_refund_id: payment.razorpay_refund_id,
               error_message: "Payment already refunded",
               updated_at: new Date().toISOString(),
@@ -164,34 +159,62 @@ Deno.serve(async (req) => {
 
           // If payment is pending: check order capture status at Razorpay
           if (payment.status === "pending" && payment.razorpay_order_id) {
-            const order = await razorpayGet(`orders/${payment.razorpay_order_id}`).catch(() => null)
+            let order: any
+            try {
+              order = await razorpayGet(`orders/${payment.razorpay_order_id}`)
+            } catch {
+              await supabase.from("refund_task_queue").update({
+                status: "pending",
+                next_attempt_at: new Date(Date.now() + 30_000).toISOString(),
+                error_message: "Provider unavailable while checking unpaid order; retry scheduled",
+                // Waiting is not a failed refund attempt.
+                attempt_count: Math.max(0, task.attempt_count - 1),
+                updated_at: new Date().toISOString(),
+              }).eq("id", task.id)
+              continue
+            }
             if (order && order.status === "paid" && (order.amount_paid || 0) > 0) {
               const payBody = await razorpayGet(`orders/${payment.razorpay_order_id}/payments`).catch(() => null)
               const captured = payBody?.items?.find((p: any) => p.status === "captured")
               if (captured) {
                 await supabase.from("payments").update({ razorpay_payment_id: captured.id }).eq("id", payment.id)
-                const { data: confirmRes, error: confirmErr } = await supabase.rpc("confirm_payment", {
+                const { data: confirmRes, error: confirmErr } = await supabase.rpc("confirm_payment_order", {
                   p_payment_id: payment.id,
+                  p_razorpay_order_id: payment.razorpay_order_id,
                   p_expected_amount: captured.amount,
                   p_expected_currency: captured.currency || "INR",
+                  p_razorpay_payment_id: captured.id,
                 })
                 if (confirmErr) throw confirmErr
-                // A mismatched capture must never be silently confirmed + refunded.
+                // A mismatched/invalid capture must never be silently confirmed.
                 if (confirmRes?.error) throw new Error(confirmRes.error)
-                payment.status = "success"
-                payment.razorpay_payment_id = captured.id
+                if (confirmRes?.action === "confirmed") {
+                  payment.status = "success"
+                  payment.razorpay_payment_id = captured.id
+                } else {
+                  // Event is cancelled, so confirmation is refused and the
+                  // full captured amount (including fee/GST) is refunded.
+                  payment.status = "failed"
+                  payment.razorpay_payment_id = captured.id
+                  payment.refund_amount_due = Number(captured.amount ?? payment.amount)
+                  payment.organizer_share = null
+                }
               }
             } else {
-              // Unpaid pending order: close out
-              await supabase.from("payments").update({
-                status: "failed",
-                failure_reason: "event_cancelled",
-              }).eq("id", payment.id)
+              // Unpaid pending order: close the local order(s) and release
+              // coupon + capacity reservations atomically.
+              const { data: closed, error: closeErr } = await supabase.rpc("close_unpaid_payment_orders", {
+                p_registration_id: payment.registration_id,
+                p_reason: "event_cancelled",
+              })
+              if (closeErr) throw closeErr
+              if (closed?.error) throw new Error(closed.error)
 
               await cancelTicket(task, "unpaid_pending")
 
               await supabase.from("refund_task_queue").update({
                 status: "completed",
+                resolution_type: "unpaid_closed",
                 error_message: "Unpaid pending order closed on event cancellation",
                 updated_at: new Date().toISOString(),
               }).eq("id", task.id)
@@ -199,6 +222,24 @@ Deno.serve(async (req) => {
               totalCompleted++
               continue
             }
+          } else if (payment.status === "pending") {
+            // No provider order exists for this attempt. Close local orders and
+            // release coupon/capacity reservations.
+            const { data: closed, error: closeErr } = await supabase.rpc("close_unpaid_payment_orders", {
+              p_registration_id: payment.registration_id,
+              p_reason: "event_cancelled",
+            })
+            if (closeErr) throw closeErr
+            if (closed?.error) throw new Error(closed.error)
+            await cancelTicket(task, "unpaid_pending")
+            await supabase.from("refund_task_queue").update({
+              status: "completed",
+              resolution_type: "unpaid_closed",
+              error_message: "Unpaid checkout closed on event cancellation",
+              updated_at: new Date().toISOString(),
+            }).eq("id", task.id)
+            totalCompleted++
+            continue
           }
 
           // Issue refund via attemptRefund (ticket price only — fee kept for
@@ -214,6 +255,8 @@ Deno.serve(async (req) => {
               status: "pending",
               next_attempt_at: new Date(Date.now() + 30_000).toISOString(),
               error_message: "Concurrent claim conflict; backoff scheduled",
+                // Waiting is not a failed refund attempt.
+                attempt_count: Math.max(0, task.attempt_count - 1),
               updated_at: new Date().toISOString(),
             }).eq("id", task.id)
             continue
@@ -223,7 +266,8 @@ Deno.serve(async (req) => {
           await cancelTicket(task, "refund_issued")
 
           const platformFee = Math.max(Number(payment.platform_fee ?? 0), 0)
-          if (platformFee > 0) {
+          // A payment that never became a booking is refunded in full: no fee was kept.
+          if (platformFee > 0 && refundAmount + platformFee <= Number(payment.amount)) {
             await supabase.from("payment_audit_log").insert({
               action: "platform_fee_kept",
               payment_id: payment.id,
@@ -238,6 +282,7 @@ Deno.serve(async (req) => {
 
           await supabase.from("refund_task_queue").update({
             status: "completed",
+            resolution_type: "refunded",
             amount: refundAmount,
             razorpay_refund_id: outcome.refund_id,
             error_message: null,
@@ -327,10 +372,19 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Advance progress for all touched jobs
-    for (const jobId of touchedJobIds) {
-      await supabase.rpc("update_cancellation_job_progress", { p_job_id: jobId })
+    // Every unfinished job is advanced on every run, not only the ones touched
+    // now, so one missed step can never leave an event stuck in "cancelling".
+    const { data: progress, error: progressErr } = await supabase.rpc("advance_cancellation_jobs")
+    if (progressErr) throw new Error(`Advancing cancellations failed: ${progressErr.message}`)
+    if (progress.failed.length > 0) {
+      await recordAlert(supabase, {
+        severity: "critical",
+        category: "ops",
+        title: "Event cancellation progress failed",
+        details: { failed: progress.failed },
+      })
     }
+    await recordWorkerRun("process-cancellation-queue")
 
     return new Response(JSON.stringify({
       success: true,
@@ -346,7 +400,8 @@ Deno.serve(async (req) => {
 
   } catch (err: any) {
     console.error("Cancellation queue worker error:", err)
-    return new Response(JSON.stringify({ error: err.message || "Worker failure" }), {
+    await recordWorkerRun("process-cancellation-queue", err)
+    return new Response(JSON.stringify({ error: "Worker failure" }), {
       status: 500,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     })

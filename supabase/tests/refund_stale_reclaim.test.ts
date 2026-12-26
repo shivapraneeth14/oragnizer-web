@@ -9,6 +9,7 @@
 
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert"
 
+Deno.env.set("APP_ENV", "test")
 Deno.env.set("RAZORPAY_KEY_ID", "rzp_test_id")
 Deno.env.set("RAZORPAY_KEY_SECRET", "rzp_test_secret")
 
@@ -36,7 +37,7 @@ function makeProvider(
 
     if (method === "POST" && u.endsWith("/refund")) {
       state.posts++
-      if (opts.postFails) throw new Error("provider refund failed")
+      if (opts.postFails) return new Response(JSON.stringify({ error: { description: "provider refund failed" } }), { status: 400 })
       const body = JSON.parse(String(init?.body))
       const refund = { id: `ref_new_${state.posts}`, status: "processed", amount: body.amount }
       state.refunds.push(refund)
@@ -239,24 +240,15 @@ Deno.test("a first refund does not pay for a provider pre-check", async () => {
   )
 
   assertEquals(out.status, "issued")
-  assertEquals(provider.gets, 0, "first attempt keeps its current latency")
+  assertEquals(provider.gets, 1, "Razorpay is asked before every refund (REF-12)")
   assertEquals(provider.posts, 1)
 })
 
 Deno.test("failed, cancelled and reversed refunds are not treated as live", async () => {
-  const { firstExistingRefund } = await importRefunds()
-
-  for (const status of ["failed", "cancelled", "reversed"]) {
-    makeProvider({ existing: [{ id: `ref_${status}`, status, amount: 1000 }] })
-    assert(
-      (await firstExistingRefund({}, "payid_1")) === null,
-      `${status} refund must not count as an issued refund`,
-    )
-  }
-
-  makeProvider({ existing: [{ id: "ref_ok", status: "processed", amount: 1000 }] })
-  const found = await firstExistingRefund({}, "payid_1")
-  assertEquals(found?.id, "ref_ok")
+  const { sentSoFar } = await importRefunds()
+  const dead = ["failed", "cancelled", "reversed"].map((status) => ({ id: `ref_${status}`, status, amount: 1000 }))
+  assertEquals(sentSoFar(dead), { refund: null, total: 0, live: [] })
+  assertEquals(sentSoFar([...dead, { id: "ref_ok", status: "processed", amount: 700 }]).total, 700)
 })
 
 Deno.test("a rejected POST with only a failed provider refund is released, not issued", async () => {

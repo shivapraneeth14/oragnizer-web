@@ -1,7 +1,10 @@
+import { authUnavailable, AUTH_UNAVAILABLE_MESSAGE } from "../_shared/access-utils.ts"
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
-import { isOrganizerAccount, NOT_ORGANIZER_MESSAGE, SUSPENDED_MESSAGE } from "../_shared/organizer.ts"
+import { NOT_ORGANIZER_MESSAGE, SUSPENDED_MESSAGE } from "../_shared/organizer.ts"
+import { resolveAccessRelations } from "../_shared/authz.ts"
 import { DELETION_PENDING_MESSAGE } from "../_shared/deletion.ts"
 import { logError } from "../_shared/logger.ts"
 
@@ -11,20 +14,16 @@ const supabaseAnonKey = requiredEnv("SUPABASE_ANON_KEY")
 const anonClient = createClient(supabaseUrl, supabaseAnonKey)
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
-const jsonResponse = (body: Record<string, unknown>, status = 200) =>
+const jsonResponseBase = (body: Record<string, unknown>, status = 200, corsHeaders: Record<string, string>) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...corsHeaders },
   })
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
+  const jsonResponse = (body: Record<string, unknown>, status = 200) => jsonResponseBase(body, status, corsHeaders)
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -35,7 +34,7 @@ Deno.serve(async (req) => {
 
   const ip = getClientIp(req)
   const rl = await checkRateLimit(ip, "check-organizer")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   try {
     const authHeader = req.headers.get("Authorization") ?? ""
@@ -45,6 +44,7 @@ Deno.serve(async (req) => {
     }
 
     const { data, error } = await anonClient.auth.getUser(token)
+    if (authUnavailable(error)) return jsonResponse({ error: AUTH_UNAVAILABLE_MESSAGE }, 503)
     if (error || !data.user) {
       return jsonResponse({ error: "Invalid or expired session." }, 401)
     }
@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
 
     const { data: callerProfile } = await supabase
       .from("profiles")
-      .select("deleted_at, deletion_grace_started_at")
+      .select("deleted_at, deletion_grace_started_at, is_admin")
       .eq("id", user.id)
       .maybeSingle()
     if (callerProfile?.deleted_at) {
@@ -67,10 +67,18 @@ Deno.serve(async (req) => {
       }, 403)
     }
 
-    const organizer = await isOrganizerAccount(supabase, user.id)
-    return organizer
-      ? jsonResponse({ organizer: true })
-      : jsonResponse({ organizer: false, message: NOT_ORGANIZER_MESSAGE })
+    const { relations, error: accessError } = await resolveAccessRelations(supabase, user)
+    if (accessError) {
+      logError("check-organizer resolve:", accessError)
+      return jsonResponse({ error: "Something went wrong. Try again." }, 500)
+    }
+
+    const isAdmin = callerProfile?.is_admin === true
+    if (relations.length === 0 && !isAdmin) {
+      return jsonResponse({ organizer: false, relations: [], message: NOT_ORGANIZER_MESSAGE })
+    }
+
+    return jsonResponse({ organizer: true, relations, is_admin: isAdmin })
   } catch (err) {
     logError("check-organizer", err)
     return jsonResponse({ error: "Something went wrong. Try again." }, 500)

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Navigate, useLocation } from "react-router-dom"
 import { useAuth } from "../auth-context"
 import { supabaseFetch } from "../supabase-fetch"
@@ -9,17 +9,56 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
   const location = useLocation()
   const [checking, setChecking] = useState(false)
   const [allowed, setAllowed] = useState<boolean | null>(null)
+  const [verifiedUserId, setVerifiedUserId] = useState<string | null | undefined>(undefined)
   const [verifyError, setVerifyError] = useState<string | null>(null)
   const [deletionGrace, setDeletionGrace] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
+  const allowedRef = useRef<boolean | null>(null)
+  const verifiedUserIdRef = useRef<string | null | undefined>(undefined)
+
+  const sessionUserId = session?.user?.id ?? null
 
   useEffect(() => {
-    if (!session) return
+    if (!session) {
+      allowedRef.current = null
+      verifiedUserIdRef.current = undefined
+      setAllowed(null)
+      setVerifiedUserId(undefined)
+      setChecking(false)
+      setVerifyError(null)
+      setDeletionGrace(false)
+      return
+    }
+
+    const userId = session.user?.id ?? null
+    // A token refresh for the same already-verified user must stay invisible:
+    // re-check silently and keep the dashboard (and any open form) mounted.
+    const silentRecheck = allowedRef.current === true && verifiedUserIdRef.current === userId
     let cancelled = false
-    setChecking(true)
-    setAllowed(null)
+
+    if (!silentRecheck) {
+      allowedRef.current = null
+      verifiedUserIdRef.current = undefined
+      setAllowed(null)
+      setVerifiedUserId(undefined)
+      setChecking(true)
+      setDeletionGrace(false)
+    }
     setVerifyError(null)
-    setDeletionGrace(false)
+
+    const approve = () => {
+      allowedRef.current = true
+      verifiedUserIdRef.current = userId
+      setVerifiedUserId(userId)
+      setAllowed(true)
+    }
+    const deny = () => {
+      allowedRef.current = false
+      verifiedUserIdRef.current = undefined
+      setVerifiedUserId(undefined)
+      setAllowed(false)
+    }
+
     ;(async () => {
       const { checkOrganizerSession } = await import("../supabase-fetch")
       const verdict = await checkOrganizerSession(session.access_token)
@@ -27,29 +66,35 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
       setChecking(false)
       if (verdict.deletionGrace) {
         setDeletionGrace(true)
-        setAllowed(false)
+        deny()
       } else if (verdict.ok && !verdict.organizer) {
         await blockSession(verdict.message)
-        setAllowed(false)
+        deny()
       } else if (!verdict.ok && verdict.networkError) {
         // Gate unreachable — deny for now, but let the user retry rather than
         // signing them out over a transient blip.
         setVerifyError(verdict.error)
-        setAllowed(false)
+        deny()
       } else if (!verdict.ok) {
         // Reached the server, session rejected (invalid/expired).
         await blockSession(verdict.error ?? verdict.message)
-        setAllowed(false)
+        deny()
       } else {
-        setAllowed(true)
+        approve()
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [session?.access_token, blockSession, retryKey])
+  }, [session?.access_token, session?.user?.id, blockSession, retryKey])
 
-  if (loading || checking || (session && allowed === null)) {
+  const verifiedForCurrentUser = allowed === true && verifiedUserId === sessionUserId
+
+  if (
+    loading ||
+    checking ||
+    (session && (allowed === null || (allowed === true && !verifiedForCurrentUser)))
+  ) {
     return (
       <div className="flex h-dvh items-center justify-center bg-neutral-50">
         <svg className="h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
@@ -70,6 +115,9 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => {
                 setVerifyError(null)
+                allowedRef.current = null
+                verifiedUserIdRef.current = undefined
+                setVerifiedUserId(undefined)
                 setAllowed(null)
                 setRetryKey((k) => k + 1)
               }}
@@ -119,6 +167,9 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
                   )
                   if (res.ok) {
                     setDeletionGrace(false)
+                    allowedRef.current = null
+                    verifiedUserIdRef.current = undefined
+                    setVerifiedUserId(undefined)
                     setAllowed(null)
                     setRetryKey((k) => k + 1)
                   }

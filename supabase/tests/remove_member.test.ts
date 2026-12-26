@@ -19,8 +19,10 @@ Deno.test("BUG-007: remove-member Edge Function authorizes administrators, owner
   assert(ts.includes("callerIsAdmin"), "Must check caller admin status")
   assert(ts.includes("is_admin"), "Must query profiles.is_admin")
 
-  // Authorization check includes OWNER and ORGANIZER
-  assert(ts.includes('callerRole === "OWNER" || callerRole === "ORGANIZER"'), "Must allow owners and organizers")
+  // Authorization check is permission-based (owner, legacy team, admin, or
+  // delegated members.manage grant)
+  assert(ts.includes("userHasCommunityPermission"), "Must use shared permission helper")
+  assert(ts.includes('"members.manage"'), "Must require members.manage permission")
   assert(ts.includes("canModerate"), "Must compute canModerate permission flag")
 
   // Target role hierarchy checks
@@ -28,8 +30,10 @@ Deno.test("BUG-007: remove-member Edge Function authorizes administrators, owner
   assert(ts.includes('Cannot remove the community owner'), "Must return specific error for owner target")
   assert(
     ts.includes('targetRole === "ORGANIZER" || targetRole === "MODERATOR"'),
-    "Must prevent organizers from removing other team members"
+    "Must protect legacy team members"
   )
+  assert(ts.includes("Only the community owner can remove team members"), "Must enforce team hierarchy")
+  assert(ts.includes('action: "member.removed"'), "Must log member removal to organizer activity")
 
   // Rate limiting check
   assert(ts.includes('checkRateLimit(user.id, "remove-member")'), "Must enforce rate limiting")

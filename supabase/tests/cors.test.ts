@@ -2,14 +2,10 @@ import { assert, assertEquals } from "jsr:@std/assert"
 import { getCorsHeaders, isOriginAllowed, DEFAULT_ALLOWED_ORIGINS } from "../functions/_shared/cors.ts"
 
 Deno.test("isOriginAllowed recognizes exact matches in default allowlist", () => {
-  assert(isOriginAllowed("https://cluvo.app", DEFAULT_ALLOWED_ORIGINS))
-  assert(isOriginAllowed("https://org.cluvo.app", DEFAULT_ALLOWED_ORIGINS))
-  assert(isOriginAllowed("https://admin.cluvo.app", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("https://chigzo.com", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("https://www.chigzo.com", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("https://organizer.chigzo.com", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("https://admin.chigzo.com", DEFAULT_ALLOWED_ORIGINS))
-  assert(isOriginAllowed("https://cluvo-org.vercel.app", DEFAULT_ALLOWED_ORIGINS))
   assert(isOriginAllowed("http://localhost:5173", DEFAULT_ALLOWED_ORIGINS))
   // Vite moves to the next free port when a second dev server is running.
   assert(isOriginAllowed("http://localhost:5175", DEFAULT_ALLOWED_ORIGINS))
@@ -19,8 +15,8 @@ Deno.test("isOriginAllowed recognizes exact matches in default allowlist", () =>
 
 Deno.test("isOriginAllowed rejects untrusted origins", () => {
   assert(!isOriginAllowed("https://malicious-site.com", DEFAULT_ALLOWED_ORIGINS))
-  assert(!isOriginAllowed("https://cluvo.app.evil.com", DEFAULT_ALLOWED_ORIGINS))
-  assert(!isOriginAllowed("https://cluvo-org.vercel.app.evil.com", DEFAULT_ALLOWED_ORIGINS))
+  assert(!isOriginAllowed("https://chigzo.com.evil.com", DEFAULT_ALLOWED_ORIGINS))
+  assert(!isOriginAllowed("https://chigzo.vercel.app", DEFAULT_ALLOWED_ORIGINS))
   assert(!isOriginAllowed("https://chigzo.com.evil.com", DEFAULT_ALLOWED_ORIGINS))
   assert(!isOriginAllowed("https://notchigzo.com", DEFAULT_ALLOWED_ORIGINS))
   assert(!isOriginAllowed("https://evil-chigzo.com", DEFAULT_ALLOWED_ORIGINS))
@@ -29,26 +25,26 @@ Deno.test("isOriginAllowed rejects untrusted origins", () => {
 })
 
 Deno.test("isOriginAllowed supports wildcard domain patterns", () => {
-  const allowlist = ["*.cluvo.app"]
-  assert(isOriginAllowed("https://preview.cluvo.app", allowlist))
-  assert(isOriginAllowed("https://sub.preview.cluvo.app", allowlist))
-  assert(!isOriginAllowed("https://notcluvo.app", allowlist))
+  const allowlist = ["*.chigzo.com"]
+  assert(isOriginAllowed("https://preview.chigzo.com", allowlist))
+  assert(isOriginAllowed("https://sub.preview.chigzo.com", allowlist))
+  assert(!isOriginAllowed("https://notchigzo.com", allowlist))
 })
 
 Deno.test("getCorsHeaders echoes matching origin for trusted origin", () => {
   const req = new Request("https://api.example.com", {
-    headers: { origin: "https://admin.cluvo.app" },
+    headers: { origin: "https://admin.chigzo.com" },
   })
   const headers = getCorsHeaders(req)
-  assertEquals(headers["Access-Control-Allow-Origin"], "https://admin.cluvo.app")
+  assertEquals(headers["Access-Control-Allow-Origin"], "https://admin.chigzo.com")
 })
 
 Deno.test("getCorsHeaders echoes Vercel organizer origin", () => {
   const req = new Request("https://api.example.com", {
-    headers: { origin: "https://cluvo-org.vercel.app" },
+    headers: { origin: "https://organizer.chigzo.com" },
   })
   const headers = getCorsHeaders(req)
-  assertEquals(headers["Access-Control-Allow-Origin"], "https://cluvo-org.vercel.app")
+  assertEquals(headers["Access-Control-Allow-Origin"], "https://organizer.chigzo.com")
 })
 
 Deno.test("getCorsHeaders echoes chigzo.com attendee origin", () => {
@@ -80,13 +76,55 @@ Deno.test("getCorsHeaders blocks untrusted origin by falling back to primary dom
     headers: { origin: "https://evil-attacker.com" },
   })
   const headers = getCorsHeaders(req)
-  assertEquals(headers["Access-Control-Allow-Origin"], "https://cluvo.app")
+  assertEquals(headers["Access-Control-Allow-Origin"], "https://chigzo.com")
 })
 
-Deno.test("getCorsHeaders returns wildcard when no origin header is present", () => {
+Deno.test("getCorsHeaders never emits wildcard when no origin header is present", () => {
   const req = new Request("https://api.example.com")
   const headers = getCorsHeaders(req)
-  assertEquals(headers["Access-Control-Allow-Origin"], "*")
+  assertEquals(headers["Access-Control-Allow-Origin"], "https://chigzo.com")
+})
+
+Deno.test("getCorsHeaders preserves endpoint-specific methods and headers", () => {
+  const req = new Request("https://api.example.com", {
+    headers: { origin: "https://admin.chigzo.com" },
+  })
+  const headers = getCorsHeaders(req, {
+    methods: "POST, OPTIONS",
+    headers: "Content-Type, Authorization, x-worker-secret",
+  })
+  assertEquals(headers["Access-Control-Allow-Origin"], "https://admin.chigzo.com")
+  assertEquals(headers["Access-Control-Allow-Methods"], "POST, OPTIONS")
+  assertEquals(headers["Access-Control-Allow-Headers"], "Content-Type, Authorization, x-worker-secret")
+})
+
+Deno.test("edge functions do not hardcode wildcard CORS headers", async () => {
+  const functionsDir = new URL("../functions/", import.meta.url)
+  const offenders: string[] = []
+  async function scan(dir: URL, prefix = ""): Promise<void> {
+    for await (const entry of Deno.readDir(dir)) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+      if (entry.isDirectory) {
+        await scan(new URL(`${entry.name}/`, dir), rel)
+        continue
+      }
+      if (!entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) continue
+      const src = await Deno.readTextFile(new URL(entry.name, dir))
+      if (/Access-Control-Allow-Origin["']?\s*:\s*["']\*["']/.test(src)) {
+        offenders.push(rel)
+      }
+    }
+  }
+  await scan(functionsDir)
+  assertEquals(offenders, [], `hardcoded wildcard CORS in: ${offenders.join(", ")}`)
+})
+
+Deno.test("rate limit responses use the shared CORS allowlist, not wildcard", async () => {
+  const src = await Deno.readTextFile(
+    new URL("../functions/_shared/rate-limit.ts", import.meta.url),
+  )
+  assert(src.includes("...getCorsHeaders(req)"))
+  assert(!src.includes('Access-Control-Allow-Origin": "*"'))
 })
 
 // Regression guard: every edge function invoked from a web app must allow the
@@ -126,7 +164,7 @@ Deno.test("every edge function called by a web app allows the apikey header", as
     } catch {
       continue // reference in a comment/test fixture, not a real function
     }
-    if (src.includes("getCorsHeaders")) continue
+    if (src.includes("getCorsHeaders") || src.includes("serveUser(")) continue // serveUser applies getCorsHeaders
     const declared = src.match(/"Access-Control-Allow-Headers"\s*:\s*"([^"]*)"/)?.[1] ?? ""
     if (!declared.includes("apikey")) problems.push(`${name} (allow: ${declared || "none"})`)
   }
@@ -136,4 +174,10 @@ Deno.test("every edge function called by a web app allows the apikey header", as
     [],
     `web-callable functions missing "apikey" in Access-Control-Allow-Headers: ${problems.join(", ")}`,
   )
+})
+
+Deno.test("the retired domains are no longer accepted", () => {
+  for (const old of ["https://cluvo.app", "https://www.cluvo.app", "https://org.cluvo.app", "https://admin.cluvo.app", "https://cluvo-org.vercel.app"]) {
+    assert(!isOriginAllowed(old, DEFAULT_ALLOWED_ORIGINS), old)
+  }
 })

@@ -9,6 +9,10 @@ import Dialog from "../dialog"
 
 interface Props {
   initial?: EventFormData
+  communityId?: string
+  eventId?: string
+  /** Confirmed bookings of a published event; changing its schedule asks first. */
+  bookings?: number
   saving: boolean
   error?: string | null
   onSave: (data: EventFormData) => Promise<void>
@@ -21,7 +25,16 @@ const eventCategories = [
   "Business & Finance", "Education", "Social & Community", "Other",
 ]
 
-export default function EventForm({ initial, saving, error, onSave, onClose }: Props) {
+const scheduleText = (local: string) =>
+  new Date(local).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })
+
+// The question opens under the Save button, outside the visible part of a long form.
+const showQuestion = (el: HTMLDivElement | null) => {
+  el?.scrollIntoView?.({ block: "center" })
+  el?.focus({ preventScroll: true })
+}
+
+export default function EventForm({ initial, communityId, eventId, bookings = 0, saving, error, onSave, onClose }: Props) {
   const [form, setForm] = useState<EventFormData>(initial || emptyForm)
   const [uploading, setUploading] = useState(false)
   const [imageProgress, setImageProgress] = useState<number | null>(null)
@@ -32,10 +45,13 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
   const [videoProcessing, setVideoProcessing] = useState(false)
   const [videoError, setVideoError] = useState<string | null>(null)
   const [locating, setLocating] = useState(false)
-  const [errors, setErrors] = useState<{ start?: string; end?: string; location?: string; category?: string }>({})
+  const [errors, setErrors] = useState<{ start?: string; end?: string; location?: string; category?: string; description?: string }>({})
   const [descFields, setDescFields] = useState<DescriptionFields>(() =>
     initial?.description ? parseDescription(initial.description) : emptyDescriptionFields
   )
+  const [askReschedule, setAskReschedule] = useState(false)
+  // A running event keeps its start and can only end later. The database enforces it.
+  const started = initial?.status === "published" && new Date(initial.start_date) <= new Date()
   const inputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const videoAbortRef = useRef<AbortController | null>(null)
@@ -117,6 +133,8 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
         onProcessing: () => { if (mountedRef.current) setImageProcessing(true) },
         signal: controller.signal,
         folder: CLOUDINARY_FOLDERS.EVENT_POSTERS,
+        communityId,
+        eventId,
       })
       if (mountedRef.current) update("image_url", url)
     } catch (err) {
@@ -163,6 +181,8 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
         onProcessing: () => { if (mountedRef.current) setVideoProcessing(true) },
         signal: controller.signal,
         folder: CLOUDINARY_FOLDERS.EVENT_VIDEOS,
+        communityId,
+        eventId,
       })
       if (mountedRef.current) update("video_url", url)
     } catch (err) {
@@ -200,6 +220,11 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
     if (!form.latitude || !form.longitude) {
       errs.location = "Drop a pin on the map for the event location"
     }
+    // TIX-3: a published event needs a description and a venue; a draft may wait.
+    if (form.status === "published") {
+      if (!composeDescription(descFields).trim()) errs.description = "Add a description before publishing"
+      if (!errs.location && !form.location.trim()) errs.location = "Venue address is required"
+    }
     if (!form.start_date) {
       errs.start = "Start date is required"
     } else {
@@ -215,11 +240,38 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
       errs.end = "End date is required"
     } else if (form.start_date && new Date(form.end_date) <= new Date(form.start_date)) {
       errs.end = "End date must be after start date"
+    } else if (started && new Date(form.end_date) < new Date(initial!.end_date)) {
+      errs.end = "This event has started, so its end time can only be moved later"
+    }
+    // The event started while this form was open.
+    if (started && form.start_date !== initial!.start_date) {
+      errs.start = "This event has started, so its start time can no longer be changed"
     }
 
     setErrors(errs)
     if (Object.keys(errs).length) return
+    const moved = initial?.status === "published" && (form.start_date !== initial.start_date || form.end_date !== initial.end_date)
+    if (moved && bookings > 0) {
+      setAskReschedule(true)
+      return
+    }
+    await save()
+  }
+
+  const save = async () => {
+    setAskReschedule(false)
     await onSave({ ...form, description: composeDescription(descFields) })
+  }
+
+  // Long event form: Enter in a single-line field must not accidentally submit
+  // a half-filled form. Enter on the explicit submit button still works.
+  const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== "Enter") return
+    const target = e.target as HTMLElement
+    if (target.tagName === "INPUT") {
+      const type = (target as HTMLInputElement).type
+      if (type !== "submit" && type !== "button") e.preventDefault()
+    }
   }
 
   const isEditing = !!initial
@@ -235,7 +287,7 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
       onClose={handleClose}
       labelledBy="event-form-title"
       backdrop="dim"
-      dismissible
+      dismissible={false}
     >
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white shadow-[var(--shadow-strong)]">
         <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-4 sm:px-6">
@@ -254,7 +306,7 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 px-4 py-5 sm:px-6">
+        <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown} noValidate className="space-y-4 px-4 py-5 sm:px-6">
           {/* Image */}
           <div>
             <label className="mb-1 block text-xs font-medium text-neutral-500">Event Image</label>
@@ -436,6 +488,7 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
                 className="chigzo-input resize-none"
               />
             </div>
+            {errors.description && <p role="alert" className="mt-1 text-xs text-red-500">{errors.description}</p>}
           </div>
 
           {/* Start / End Date */}
@@ -448,9 +501,10 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
                 aria-describedby={errors.start ? "event-start-error" : undefined}
                 onChange={(e) => { setErrors((p) => ({ ...p, start: undefined })); update("start_date", e.target.value) }}
                 min={initial ? undefined : toDatetimeLocal(new Date().toISOString())}
+                disabled={started && form.start_date === initial!.start_date}
                 className={`w-full rounded-lg border px-3.5 py-2 text-sm outline-none transition focus:ring-1 focus:ring-cluvo-primary/20 ${
                   errors.start ? "border-red-400 focus:border-red-500" : "border-neutral-300 focus:border-cluvo-primary"
-                }`}
+                } disabled:bg-neutral-100 disabled:text-neutral-500`}
               />
               {errors.start && <p id="event-start-error" className="mt-1 text-xs text-red-500">{errors.start}</p>}
             </div>
@@ -468,6 +522,8 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
               {errors.end && <p id="event-end-error" className="mt-1 text-xs text-red-500">{errors.end}</p>}
             </div>
           </div>
+
+          {started && <p className="text-xs text-neutral-500">This event has started. Its start time is fixed, but you can move the end time later.</p>}
 
           {/* Location pin */}
           <div>
@@ -606,17 +662,28 @@ export default function EventForm({ initial, saving, error, onSave, onClose }: P
             </div>
           )}
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-            <button type="button" onClick={handleClose}
-              className="chigzo-btn chigzo-btn-outline w-full sm:w-auto"
-            >
-              Cancel
-            </button>
             <button type="submit" disabled={saving || locating || uploading || videoUploading || !form.title.trim() || !form.category}
               className="chigzo-btn chigzo-btn-primary w-full disabled:opacity-50 sm:w-auto"
             >
               {saving ? "Saving..." : locating ? "Locating..." : isEditing ? "Save changes" : "Create event"}
             </button>
           </div>
+          {askReschedule && (
+            <div ref={showQuestion} tabIndex={-1} role="alertdialog" aria-labelledby="reschedule-title" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <p id="reschedule-title" className="font-semibold">{started ? "Extend this event?" : "Reschedule this event?"}</p>
+              <p className="mt-1">
+                {bookings === 1 ? "1 ticket stays" : `${bookings} tickets stay`} valid{started ? "" : " for the new date"}. Everyone who booked is told in the app{started ? ". An extension gives no right to a refund." : " and may cancel "}
+                {started ? "" : Number(form.price) > 0
+                  ? `for a refund of the ticket price until ${scheduleText(form.start_date)}. Those refunds come out of your earnings.`
+                  : `until ${scheduleText(form.start_date)}.`}
+              </p>
+              <p className="mt-2 text-xs">Before: {scheduleText(initial!.start_date)} to {scheduleText(initial!.end_date)}<br />New: {scheduleText(form.start_date)} to {scheduleText(form.end_date)}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => void save()} disabled={saving} className="chigzo-btn chigzo-btn-primary disabled:opacity-50">{started ? "Yes, extend" : "Yes, reschedule"}</button>
+                <button type="button" onClick={() => setAskReschedule(false)} className="rounded-lg px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100">Go back</button>
+              </div>
+            </div>
+          )}
         </form>
       </div>
     </Dialog>

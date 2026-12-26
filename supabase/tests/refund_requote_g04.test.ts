@@ -82,7 +82,8 @@ Deno.test("clearRefundFieldsForRequote clears all three G-04 fields", () => {
 const createPaymentSrc = await Deno.readTextFile(
   new URL("../functions/create-payment/index.ts", import.meta.url),
 )
-Deno.test("create-payment selects and clears refund debt fields", () => {
+Deno.test("create-payment selects refund debt fields and blocks on them", () => {
   assert(createPaymentSrc.includes("refund_attempt_count"))
-  assert(createPaymentSrc.includes("clearRefundFieldsForRequote"))
+  assert(createPaymentSrc.includes("refund_amount_due"))
+  assert(createPaymentSrc.includes("paymentNonRequotableReason("))
 })

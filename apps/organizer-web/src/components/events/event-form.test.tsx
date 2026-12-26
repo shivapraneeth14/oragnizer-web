@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import EventForm from "./event-form"
 import type { EventFormData } from "../../hooks/use-events"
+import { composeDescription, parseDescription, toDatetimeLocal } from "../../hooks/use-events"
 
 const { mockUploadImage, mockUploadVideo } = vi.hoisted(() => ({
   mockUploadImage: vi.fn(),
@@ -98,12 +99,70 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     expect(picker).toHaveAttribute("data-lng", "77.5946")
   })
 
+  it("asks before rescheduling an event people have booked, and only then", async () => {
+    const user = userEvent.setup()
+    const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 16)
+    const initial: EventFormData = {
+      title: "Concert", description: "A show", image_url: "", video_url: "", category: "Music", start_date: day(3), end_date: day(4),
+      location: "Hall", latitude: "12.9", longitude: "77.6", capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+    const { unmount } = render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    const save = () => user.click(screen.getByRole("button", { name: "Save changes" }))
+    fireEvent.change(document.getElementById("event-start-date")!, { target: { value: day(3.5) } })
+    await save(); expect(screen.getByRole("alertdialog")).toHaveFocus()
+    await save() // a double click must not count as the answer
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("3 tickets stay valid")
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("refund of the ticket price")
+    expect(mockOnSave).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Go back" })); expect(screen.queryByRole("alertdialog")).toBeNull()
+    await save(); await user.click(screen.getByRole("button", { name: "Yes, reschedule" }))
+    await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(1))
+    expect(mockOnSave).toHaveBeenCalledWith(expect.objectContaining({ start_date: day(3.5) }))
+    unmount(); mockOnSave.mockClear()
+    // Nobody booked, or the schedule is the same: no question.
+    render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    await save(); await waitFor(() => expect(mockOnSave).toHaveBeenCalledTimes(1))
+  })
+
+  it("only lets a running event end later, and promises no refund", async () => {
+    const at = (h: number) => toDatetimeLocal(new Date(Date.now() + h * 3600000).toISOString())
+    const initial: EventFormData = {
+      title: "Concert", description: "A show", image_url: "", video_url: "", category: "Music", start_date: at(-1), end_date: at(2),
+      location: "Hall", latitude: "12.9", longitude: "77.6", capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+    render(<EventForm initial={initial} bookings={3} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    expect(document.getElementById("event-start-date")).toBeDisabled()
+    const end = document.getElementById("event-end-date")!, save = () => userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    fireEvent.change(end, { target: { value: at(1) } }); await save()
+    expect(screen.getByText(/can only be moved later/)).toBeTruthy(); expect(screen.queryByRole("alertdialog")).toBeNull()
+    fireEvent.change(end, { target: { value: at(4) } }); await save()
+    const ask = screen.getByRole("alertdialog")
+    expect(ask).toHaveTextContent("Extend this event?"); expect(ask).toHaveTextContent("no right to a refund"); expect(ask).not.toHaveTextContent(/may cancel|earnings/)
+    await userEvent.click(screen.getByRole("button", { name: "Yes, extend" }))
+    await waitFor(() => expect(mockOnSave).toHaveBeenCalledWith(expect.objectContaining({ start_date: initial.start_date, end_date: at(4) })))
+  })
+
+  it("does not talk about refunds when a free event is rescheduled", async () => {
+    const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 16)
+    render(<EventForm initial={{
+      title: "Circle", description: "Songs", image_url: "", video_url: "", category: "Music", start_date: day(3), end_date: day(4),
+      location: "Park", latitude: "12.9", longitude: "77.6", capacity: "4", price: "0", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }} bookings={1} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    fireEvent.change(document.getElementById("event-start-date")!, { target: { value: day(3.5) } })
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("1 ticket stays valid")
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(/refund|earnings/)
+  })
+
   it("saves the exact coordinates of a selected place search result", async () => {
     const user = userEvent.setup()
     const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
     const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
     const initial: EventFormData = {
-      title: "Cricket Final", description: "", image_url: "", video_url: "",
+      title: "Cricket Final", description: "Final match of the season", image_url: "", video_url: "",
       category: "Sports & Fitness", start_date: futureStart, end_date: futureEnd,
       location: "", latitude: "", longitude: "",
       capacity: "50", price: "250", status: "published",
@@ -135,7 +194,7 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
     const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
     const initial: EventFormData = {
-      title: "Cricket Final", description: "", image_url: "", video_url: "",
+      title: "Cricket Final", description: "Final match of the season", image_url: "", video_url: "",
       category: "Sports & Fitness", start_date: futureStart, end_date: futureEnd,
       location: "", latitude: "", longitude: "",
       capacity: "50", price: "250", status: "published",
@@ -194,6 +253,15 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     expect(screen.getByText("Save changes")).toBeInTheDocument()
   })
 
+  it("keeps description text that does not use the form's headings", () => {
+    expect(parseDescription("Plain text only").about).toBe("Plain text only")
+    const mixed = parseDescription("Intro line\n## Schedule\n6 pm start\n## Parking\nBehind the hall")
+    expect(mixed.schedule).toBe("6 pm start")
+    expect(composeDescription(mixed)).toContain("Intro line")
+    expect(composeDescription(mixed)).toContain("Parking\nBehind the hall")
+    expect(parseDescription(composeDescription(mixed))).toEqual(mixed)
+  })
+
   it("prevents saving when title is empty or required fields are missing", async () => {
     const user = userEvent.setup()
 
@@ -213,7 +281,7 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
 
     const initialWithLocation: EventFormData = {
       title: "",
-      description: "",
+      description: "A hands-on workshop",
       start_date: futureStart,
       end_date: futureEnd,
       location: "MG Road, Bangalore",
@@ -259,17 +327,54 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
     })
   })
 
-  it("invokes onClose when Cancel button is clicked", async () => {
+  it("shows the app error for a past start date instead of relying on native validation", async () => {
+    const user = userEvent.setup()
+    const futureStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16)
+    const futureEnd = new Date(Date.now() + 90000000).toISOString().slice(0, 16)
+    const initial: EventFormData = {
+      title: "Past Date Test", description: "", image_url: "", video_url: "",
+      category: "Technology", start_date: futureStart, end_date: futureEnd,
+      location: "MG Road, Bengaluru", latitude: "12.9716", longitude: "77.5946",
+      capacity: "50", price: "250", status: "published",
+      discussion_enabled: false, discussion_restricted: false,
+    }
+    render(<EventForm initial={initial} saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    fireEvent.change(document.getElementById("event-start-date")!, {
+      target: { value: "2020-01-01T10:00" },
+    })
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
+
+    expect(await screen.findByText("Start date cannot be in the past")).toBeInTheDocument()
+    expect(mockOnSave).not.toHaveBeenCalled()
+  })
+
+  it("only closes from the top close button, not from Cancel, backdrop or Escape", async () => {
     const user = userEvent.setup()
 
     render(
       <EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />
     )
 
-    const cancelBtn = screen.getByRole("button", { name: "Cancel" })
-    await user.click(cancelBtn)
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument()
+    const dialog = document.querySelector("dialog") as HTMLDialogElement
+    fireEvent.click(dialog)
+    fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }))
+    expect(mockOnClose).not.toHaveBeenCalled()
 
+    await user.click(screen.getByRole("button", { name: "Close event form" }))
     expect(mockOnClose).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not submit a half-filled form when Enter is pressed in a text field", async () => {
+    const user = userEvent.setup()
+    render(<EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+
+    const title = screen.getByPlaceholderText("Event title")
+    await user.type(title, "Half filled event{Enter}")
+
+    expect(mockOnSave).not.toHaveBeenCalled()
+    expect(mockOnClose).not.toHaveBeenCalled()
   })
 
   it("shows a visible error when the photo upload fails", async () => {

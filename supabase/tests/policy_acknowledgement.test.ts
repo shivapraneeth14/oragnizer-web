@@ -49,19 +49,19 @@ Deno.test("acknowledgement validation is strict and source is audit-only", () =>
 })
 
 Deno.test("transaction and deletion versions are distinct from sign-in consent", () => {
-  assertEquals(TRANSACTION_POLICY_VERSION, "2026-11-20")
-  assertEquals(DELETION_POLICY_VERSION, "2026-11-20")
+  assertEquals(TRANSACTION_POLICY_VERSION, "2026-12-24")
+  assertEquals(DELETION_POLICY_VERSION, "2026-12-27")
 })
 
 Deno.test("payment requires and stores a per-payment acknowledgement", () => {
   assert(createPayment.includes("checkPolicyAcknowledgement(body, TRANSACTION_POLICY_VERSION)"))
   assert(createPayment.includes('action: "payment_policy_ack"'))
   assert(createPayment.includes("policy_version: TRANSACTION_POLICY_VERSION"))
-  assert(createPayment.includes("source: ackSource"))
-  assert(createPayment.includes("payment_ack_write_failed"))
+  assert(createPayment.includes("source: ack.source"))
+  assert(createPayment.includes("if (ackError) throw ackError"))
 
-  const ackAt = createPayment.indexOf("recordPaymentAcknowledgement(persistedPaymentId")
-  const orderAt = createPayment.indexOf("const order = await createRazorpayOrder")
+  const ackAt = createPayment.indexOf("await recordPaymentAcknowledgement(paymentId")
+  const orderAt = createPayment.indexOf("createProviderOrder(order, paymentId, registrationId)")
   assert(ackAt >= 0 && orderAt >= 0 && ackAt < orderAt, "proof must exist before a live order")
 })
 
@@ -73,27 +73,18 @@ Deno.test("cancellation requires and stores a per-registration acknowledgement",
   assert(cancelRegistration.includes("Could not record your acknowledgement"))
 })
 
-Deno.test("deletion validates before idempotency and stores proof; keep-account records source", () => {
-  const validationIndex = deleteAccount.indexOf("checkPolicyAcknowledgement(body, DELETION_POLICY_VERSION")
-  const idempotentIndex = deleteAccount.indexOf("if (existing?.deletion_grace_started_at)")
-  assert(validationIndex >= 0 && idempotentIndex >= 0 && validationIndex < idempotentIndex)
-  assert(deleteAccount.includes('action: "deletion_requested"'))
-  assert(deleteAccount.includes("policy_version: DELETION_POLICY_VERSION"))
-  assert(deleteAccount.includes("source: ackSource"))
-  assert(deleteAccount.includes("if (auditError) throw auditError"))
-  const auditAt = deleteAccount.indexOf('action: "deletion_requested"')
-  const graceAt = deleteAccount.indexOf("deletion_grace_started_at: now")
-  assert(auditAt >= 0 && graceAt >= 0 && auditAt < graceAt, "proof must exist before grace starts")
-
-  assert(cancelAccountDeletion.includes("isValidConsentSource(body?.source)"))
-  assert(cancelAccountDeletion.includes('action: "deletion_cancelled"'))
-  assert(cancelAccountDeletion.includes("details: { source }"))
+Deno.test("deletion checks the acknowledgement first and stores the proof; keep-account records source", () => {
+  const check = deleteAccount.indexOf("checkPolicyAcknowledgement(body, DELETION_POLICY_VERSION")
+  const write = deleteAccount.indexOf('service.rpc("start_account_deletion"')
+  assert(check >= 0 && write > check)
+  assert(deleteAccount.includes("policy_version: DELETION_POLICY_VERSION, source: ack.source"))
+  assert(cancelAccountDeletion.includes("isValidConsentSource(body.source)"))
 })
 
 Deno.test("smoke scripts send the acknowledgement fields", () => {
   for (const src of [smoke1, smoke5, smoke2]) {
     assert(src.includes("policy_acknowledged: true"))
-    assert(src.includes('policy_version: "2026-11-20"'))
+    assert(src.includes('policy_version: "2026-12-24"'))
     assert(src.includes('source: "web"'))
   }
 })

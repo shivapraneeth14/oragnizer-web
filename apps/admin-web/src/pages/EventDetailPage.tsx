@@ -4,6 +4,8 @@ import { supabase } from "../supabase"
 import { fetchAdminProfiles, type AdminProfile } from "../lib/admin-profiles"
 import RefundManualReviewModal, { type RefundTaskItem } from "../components/RefundManualReviewModal"
 import { formatCurrency } from "../components/TransactionDetailDrawer"
+import { EventDescription } from "../components/EventDescription"
+import CancellationRequestCard from "../components/CancellationRequestCard"
 import type { Event, Registration, Payment } from "shared"
 
 interface CancellationJob {
@@ -12,6 +14,7 @@ interface CancellationJob {
   status: string
   total_refunds_eligible: number
   refunds_succeeded: number
+  refunds_closed_unpaid?: number
   refunds_failed: number
   refunds_uncertain: number
   refunds_skipped_attended: number
@@ -30,27 +33,31 @@ export default function EventDetailPage() {
   const [refundTasks, setRefundTasks] = useState<RefundTaskItem[]>([])
   const [selectedTaskForReview, setSelectedTaskForReview] = useState<RefundTaskItem | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   const loadEventData = useCallback(async () => {
     if (!id) return
     try {
       const [eRes, rRes, pRes, jobRes, tasksRes, profiles] = await Promise.all([
         supabase.from("events").select("*").eq("id", id).single(),
-        supabase.from("registrations").select("*").eq("event_id", id).order("registered_at"),
-        supabase.from("payments").select("*, registrations!inner(event_id)").eq("registrations.event_id", id),
+        supabase.from("event_attendees").select("*").eq("event_id", id).order("registered_at"),
+        supabase.from("payments").select("id, registration_id, amount, status, created_at, event_attendees!inner(event_id)").eq("event_attendees.event_id", id),
         supabase.from("event_cancellation_jobs").select("*").eq("event_id", id).maybeSingle(),
         supabase.from("refund_task_queue").select("*").eq("event_id", id).order("created_at", { ascending: false }),
-        fetchAdminProfiles(),
+        fetchAdminProfiles().catch(() => null),
       ])
 
+      // An unread table must never look like an empty one.
+      const failed = [eRes, rRes, pRes, jobRes, tasksRes].find((res) => res.error && res.error.code !== "PGRST116")
+      setLoadError(failed || !profiles ? "Some details could not be loaded, so figures below may be incomplete. Refresh to try again." : null)
       const ev = eRes.data as Event | null
       setEvent(ev)
-      const byId = new Map(profiles.map((p) => [p.id, p]))
+      const byId = new Map((profiles ?? []).map((p) => [p.id, p]))
       if (ev && ev.created_by) {
         setOrganizer(byId.get(ev.created_by) ?? null)
       }
       setRegistrations((rRes.data as any[] || []).map((r) => ({ ...r, user_email: byId.get(r.user_id)?.email })))
-      setPayments((pRes.data as Payment[]) || [])
+      setPayments((pRes.data as unknown as Payment[]) || [])
       setCancellationJob((jobRes.data as CancellationJob) || null)
 
       // Map attendee emails to refund tasks
@@ -109,9 +116,9 @@ export default function EventDetailPage() {
 
       <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-soft sm:p-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h3 className="text-xl font-semibold text-neutral-900">{event.title}</h3>
-            <p className="mt-1 text-sm text-neutral-500">{event.description || "No description"}</p>
+          <div className="min-w-0">
+            <h3 className="break-words text-xl font-semibold text-neutral-900">{event.title}</h3>
+            <EventDescription text={event.description} />
           </div>
           <span className={`shrink-0 self-start rounded-full px-3 py-1 text-xs font-medium ${
             event.status === "published" ? "bg-green-100 text-green-700" :
@@ -130,6 +137,10 @@ export default function EventDetailPage() {
           <div><span className="text-neutral-400">Price:</span> <span className="text-neutral-700">₹{((event.price || 0) / 100).toFixed(2)}</span></div>
         </div>
       </div>
+
+      {loadError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-600">{loadError}</p>}
+
+      <CancellationRequestCard eventId={event.id} onDecided={loadEventData} />
 
       {/* Cancellation & Refund Engine Status Card (Milestone B) */}
       {isCancellingOrCancelled && (
@@ -186,7 +197,7 @@ export default function EventDetailPage() {
                   <span className="text-lg font-bold text-neutral-900">{totalEligible}</span>
                 </div>
                 <div className="rounded-lg bg-emerald-50/70 border border-emerald-100 p-2.5">
-                  <span className="text-[11px] font-medium text-emerald-800 uppercase block">Refunds Succeeded</span>
+                  <span className="text-[11px] font-medium text-emerald-800 uppercase block">Refunds Sent to Razorpay</span>
                   <span className="text-lg font-bold text-emerald-700">{cancellationJob.refunds_succeeded}</span>
                 </div>
                 <div className="rounded-lg bg-blue-50/70 border border-blue-100 p-2.5">

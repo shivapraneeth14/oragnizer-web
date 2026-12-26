@@ -8,14 +8,19 @@ type UserFilter = "active" | "scheduled" | "deleted" | "all"
 const FILTERS: { key: UserFilter; label: string }[] = [
   { key: "active", label: "Active" },
   { key: "scheduled", label: "Scheduled" },
-  { key: "deleted", label: "Suspended" },
+  { key: "deleted", label: "Deleted" },
   { key: "all", label: "All" },
 ]
 
 function StatusBadge({ user }: { user: AdminProfile }) {
+  if (user.suspended_at) {
+    return (
+      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">Suspended</span>
+    )
+  }
   if (user.deleted_at) {
     return (
-      <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600">Suspended</span>
+      <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600">Deleted</span>
     )
   }
   if (user.deletion_grace_started_at) {
@@ -32,10 +37,12 @@ function StatusBadge({ user }: { user: AdminProfile }) {
 export default function UsersPage() {
   const [users, setUsers] = useState<AdminProfile[]>([])
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
   const [filter, setFilter] = useState<UserFilter>("active")
 
   const load = useCallback((f: UserFilter) => {
     setLoading(true)
+    setFailed(false)
     fetchAdminProfiles(undefined, {
       includeDeleted: f === "all",
       deletedOnly: f === "deleted",
@@ -43,7 +50,7 @@ export default function UsersPage() {
     }).then((profiles) => {
       setUsers(profiles)
       setLoading(false)
-    }, () => setLoading(false))
+    }, () => { setFailed(true); setLoading(false) })
   }, [])
 
   useEffect(() => {
@@ -85,10 +92,15 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {users.length === 0 ? (
+      {failed ? (
+        <div role="alert" className="mt-8 rounded-xl border border-red-200 bg-red-50 p-8 text-center">
+          <p className="text-sm text-red-700">Users could not be loaded.</p>
+          <button onClick={() => load(filter)} className="mt-2 text-sm font-medium text-cluvo-primary">Try again</button>
+        </div>
+      ) : users.length === 0 ? (
         <div className="mt-8 rounded-xl border border-neutral-200 bg-white p-8 text-center">
           <p className="text-sm text-neutral-500">
-            {filter === "scheduled" ? "No users scheduled for deletion." : filter === "deleted" ? "No suspended users." : filter === "all" ? "No users yet." : "No active users."}
+            {filter === "scheduled" ? "No users scheduled for deletion." : filter === "deleted" ? "No deleted users." : filter === "all" ? "No users yet." : "No active users."}
           </p>
         </div>
       ) : (
@@ -102,8 +114,11 @@ export default function UsersPage() {
                     {u.is_admin && (
                       <span className="rounded-full bg-cluvo-primary/10 px-2 py-0.5 text-xs font-medium text-cluvo-primary">Admin</span>
                     )}
+                    {u.suspended_at && (
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">Suspended</span>
+                    )}
                     {u.deleted_at && (
-                      <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600">Suspended</span>
+                      <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600">Deleted</span>
                     )}
                     {!u.deleted_at && u.deletion_grace_started_at && (
                       <span className="rounded-full bg-orange-50 px-2 py-0.5 text-xs font-medium text-orange-600">

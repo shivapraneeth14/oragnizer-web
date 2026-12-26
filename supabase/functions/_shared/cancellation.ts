@@ -30,6 +30,7 @@ export interface CancellationJob {
   total_registrations: number
   total_refunds_eligible: number
   refunds_succeeded: number
+  refunds_closed_unpaid?: number
   refunds_failed: number
   refunds_uncertain: number
   refunds_skipped_attended: number

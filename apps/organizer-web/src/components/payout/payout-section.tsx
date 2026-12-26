@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from "react"
 import { supabase } from "../../supabase"
 import Dialog from "../dialog"
 import { isEventClosed } from "../../lib/event-lifecycle"
+import { useOptionalAccess } from "../../access-context"
 
 interface Props {
   communityId: string | undefined
@@ -20,7 +21,7 @@ interface Beneficiary {
 export interface OrganizerFinancialTransaction {
   created_at: string
   transaction_id: string
-  transaction_type: "ticket_sale" | "refund" | "payout_confirmed" | "payout_pending" | "payout_disputed" | "payout_cancelled" | "credit" | "debit"
+  transaction_type: "ticket_sale" | "refund" | "payout_confirmed" | "payout_pending" | "payout_disputed" | "payout_cancelled" | "wallet_correction" | "credit" | "debit"
   status: string
   description: string
   reference_id: string | null
@@ -34,7 +35,14 @@ export interface OrganizerFinancialTransaction {
   check_in_status?: string | null
   gross_amount?: number
   platform_fee?: number
+  platform_fee_net?: number
+  platform_fee_gst?: number
   organizer_share?: number
+  organizer_clawed?: number
+  base_ticket_amount?: number
+  discount_amount?: number
+  coupon_code_snapshot?: string | null
+  coupon_funding_source?: string | null
   money_in?: number
   money_out?: number
   wallet_debit_amount?: number
@@ -51,6 +59,76 @@ export interface OrganizerFinancialTransaction {
   confirmed_at?: string | null
   amount?: number
   running_balance?: number
+  /**
+   * Option B: present when this row represents a combined multi-event bank
+   * transfer. The organizer confirms or disputes the whole transfer at once.
+   */
+  combined_transfer?: {
+    transfer_id: string
+    is_combined: boolean
+    status: string
+    utr: string | null
+    total_amount: number
+    allocation_count: number
+    allocations: Array<{
+      payout_item_id: string
+      event_id: string | null
+      event_title: string | null
+      amount: number
+      status: string
+    }>
+  } | null
+}
+
+/**
+ * Collapse combined multi-event payouts into one row per transfer, carrying the
+ * whole-transfer total and an event-wise breakdown. Single-allocation transfers
+ * (every legacy and single-event payout) are returned unchanged. The surviving
+ * row uses the first allocation's id, so confirm/dispute act on the whole
+ * transfer (the backend resolves any allocation id to its parent).
+ */
+function collapseCombinedPayouts(
+  txs: OrganizerFinancialTransaction[],
+  transfers: any[]
+): OrganizerFinancialTransaction[] {
+  if (!transfers || transfers.length === 0) return txs
+  const byItem = new Map<string, any>()
+  const hidden = new Set<string>()
+  for (const tr of transfers) {
+    const allocs: any[] = tr.allocations || []
+    allocs.forEach((a, idx) => {
+      if (a.payout_item_id) byItem.set(a.payout_item_id, tr)
+      if (tr.is_combined && idx > 0 && a.payout_item_id) hidden.add(a.payout_item_id)
+    })
+  }
+  return txs
+    .filter((tx) => !hidden.has(tx.transaction_id))
+    .map((tx) => {
+      const tr = byItem.get(tx.transaction_id)
+      if (!tr || !tr.is_combined) return tx
+      const isSettled = tr.status === "success"
+      const isReserved = tr.status === "pending_confirmation" || tr.status === "disputed"
+      return {
+        ...tx,
+        description: `Combined payout · ${tr.allocation_count} events`,
+        event_id: null,
+        event_title: null,
+        gross_amount: tr.total_amount,
+        organizer_share: tr.total_amount,
+        money_out: tr.status === "cancelled" ? 0 : tr.total_amount,
+        wallet_debit_amount: isSettled ? tr.total_amount : 0,
+        reserved_amount: isReserved ? tr.total_amount : 0,
+        combined_transfer: {
+          transfer_id: tr.transfer_id,
+          is_combined: true,
+          status: tr.status,
+          utr: tr.utr,
+          total_amount: tr.total_amount,
+          allocation_count: tr.allocation_count,
+          allocations: tr.allocations || [],
+        },
+      }
+    })
 }
 
 interface EventItem {
@@ -132,10 +210,18 @@ function describeTransaction(tx: OrganizerFinancialTransaction): {
     return { primary: "Payout settled", party: beneficiary || undefined }
   }
 
+  if (type === "wallet_correction") {
+    return { primary: tx.description || "Wallet correction", party: party || undefined, secondary: tx.refund_reason?.trim() || undefined }
+  }
+
   return { primary: tx.description || "Transaction" }
 }
 
 export default function PayoutSection({ communityId }: Props) {
+  const access = useOptionalAccess()
+  const canManagePayouts = access ? access.can("payout.manage") : true
+  // Only the owner may see bank details, so nobody else can tell whether they are missing.
+  const isOwner = access ? access.activeRelation?.kind === "owner" : true
   const [walletBalance, setWalletBalance] = useState(0)
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([])
   const [events, setEvents] = useState<EventItem[]>([])
@@ -167,7 +253,7 @@ export default function PayoutSection({ communityId }: Props) {
     setStatementError(null)
 
     try {
-      const [balanceRes, benRes, eventsRes, rpcTxRes] = await Promise.all([
+      const [balanceRes, benRes, eventsRes, rpcTxRes, trRes] = await Promise.all([
         supabase.rpc("get_community_financials", { p_community_id: communityId }),
         supabase
           .from("community_beneficiaries")
@@ -184,7 +270,11 @@ export default function PayoutSection({ communityId }: Props) {
           p_community_id: communityId,
           p_event_id: null,
         }),
+        // Option B: transfer-level view to collapse combined multi-event payouts.
+        supabase.rpc("get_payout_transfers", { p_community_id: communityId }),
       ])
+
+      const transfersData: any[] = trRes && !trRes.error && Array.isArray(trRes.data) ? trRes.data : []
 
       if (balanceRes.data?.[0]) {
         setWalletBalance(balanceRes.data[0].wallet_balance || 0)
@@ -204,7 +294,9 @@ export default function PayoutSection({ communityId }: Props) {
             "Financial statement could not be loaded. Your wallet balance is unaffected."
         )
       } else if (rpcTxRes.data && Array.isArray(rpcTxRes.data)) {
-        setTransactions(rpcTxRes.data as OrganizerFinancialTransaction[])
+        setTransactions(
+          collapseCombinedPayouts(rpcTxRes.data as OrganizerFinancialTransaction[], transfersData)
+        )
       } else {
         // Compatibility fallback for projects that predate the statement RPC.
         // This intentionally shows payouts only and is labelled in the UI.
@@ -242,7 +334,7 @@ export default function PayoutSection({ communityId }: Props) {
             payment_method: p.payment_method,
             confirmed_at: p.confirmed_at,
           }))
-          setTransactions(fallbackTx)
+          setTransactions(collapseCombinedPayouts(fallbackTx, transfersData))
         }
       }
     } catch (err: any) {
@@ -265,13 +357,6 @@ export default function PayoutSection({ communityId }: Props) {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "payout_items", filter: `community_id=eq.${communityId}` },
-        () => {
-          loadData()
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "communities", filter: `id=eq.${communityId}` },
         () => {
           loadData()
         }
@@ -317,6 +402,8 @@ export default function PayoutSection({ communityId }: Props) {
       const eventTxs = txByEvent.get(ev.id) || []
       let gross = 0
       let platformFee = 0
+      let organizerTotal = 0
+      let organizerClawed = 0
       let refunds = 0
       let settled = 0
       let disputed = 0
@@ -325,9 +412,11 @@ export default function PayoutSection({ communityId }: Props) {
       for (const tx of eventTxs) {
         if (tx.transaction_type === "ticket_sale") {
           gross += tx.gross_amount || 0
-          platformFee += tx.platform_fee || 0
+          platformFee += (tx.platform_fee_net ?? tx.platform_fee ?? 0)
+          organizerTotal += tx.organizer_share || 0
         } else if (tx.transaction_type === "refund") {
           refunds += tx.money_out || 0
+          organizerClawed += tx.organizer_clawed ?? tx.money_out ?? 0
         } else if (tx.transaction_type.startsWith("payout")) {
           // Use wallet_debit_amount for actual debits, reserved_amount for holds
           const debitAmount = (tx.wallet_debit_amount ?? tx.money_out) || 0
@@ -346,13 +435,12 @@ export default function PayoutSection({ communityId }: Props) {
       }
 
       const pendingAmount = pendingPayouts.reduce((sum, p) => sum + ((p.reserved_amount ?? p.money_out) || p.gross_amount || 0), 0)
-      const netShare = Math.max(0, gross - platformFee - refunds)
+      const netShare = Math.max(0, organizerTotal - organizerClawed)
       // Available = netShare - settled (actual debits) - reserved (holds)
       const remainingBalance = Math.max(0, netShare - settled - pendingAmount - disputed)
 
-      // Display-only: the organizer's ticket sales (total collected minus the chigzo
-      // fee). Deliberately kept out of every settlement / payout / wallet calculation.
-      const earnings = Math.max(0, gross - platformFee)
+      // Organizer earnings come from the credited share, not gross - fee.
+      const earnings = Math.max(0, organizerTotal)
 
       return {
         id: ev.id,
@@ -363,6 +451,8 @@ export default function PayoutSection({ communityId }: Props) {
         status: ev.status,
         gross,
         platformFee,
+        organizerTotal,
+        organizerClawed,
         refunds,
         netShare,
         settled,
@@ -403,7 +493,9 @@ export default function PayoutSection({ communityId }: Props) {
       if (tx.transaction_type === "ticket_sale") {
         netEarned += (tx.organizer_share ?? (tx.money_in ?? 0))
       } else if (tx.transaction_type === "refund") {
-        netEarned -= (tx.money_out ?? 0)
+        netEarned -= (tx.organizer_clawed ?? tx.money_out ?? 0)
+      } else if (tx.transaction_type === "wallet_correction") {
+        netEarned += tx.organizer_share ?? 0
       } else if (tx.transaction_type.startsWith("payout")) {
         if (tx.status === "success" || tx.status === "processed" || tx.transaction_type === "payout_confirmed") {
           confirmedReceived += (tx.wallet_debit_amount ?? tx.money_out ?? tx.gross_amount ?? 0)
@@ -607,7 +699,7 @@ export default function PayoutSection({ communityId }: Props) {
               <span className="text-3xl font-extrabold text-neutral-900">
                 {formatCurrency(walletBalance)}
               </span>
-              <span className="text-xs text-neutral-500">available funds</span>
+              <span className="text-xs text-neutral-500">in your wallet</span>
             </div>
           </div>
 
@@ -625,7 +717,7 @@ export default function PayoutSection({ communityId }: Props) {
                 A/C: {activeBeneficiary.bank_account_number} • IFSC: {activeBeneficiary.bank_ifsc}
               </p>
             </div>
-          ) : (
+          ) : isOwner && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
               ⚠️ No verified bank beneficiary linked. Please add one under Community Settings.
             </div>
@@ -686,7 +778,7 @@ export default function PayoutSection({ communityId }: Props) {
               <div className="mt-1 text-base font-extrabold text-indigo-700">
                 {formatCurrency(settlementSummary.uncommittedBalance)}
               </div>
-              <span className="text-[10px] text-indigo-600">Available to withdraw</span>
+              <span className="text-[10px] text-indigo-600">Not reserved · paid out after each event ends</span>
             </div>
           </div>
         )}
@@ -705,28 +797,34 @@ export default function PayoutSection({ communityId }: Props) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <span className="text-[11px] font-bold text-amber-800 uppercase tracking-wide">
-                      Entire Wallet Settlement Initiated
+                      {payout.combined_transfer?.is_combined
+                        ? `Combined Settlement · ${payout.combined_transfer.allocation_count} Events`
+                        : "Entire Wallet Settlement Initiated"}
                     </span>
                     <div className="text-base font-extrabold text-neutral-900 mt-0.5">
                       {formatCurrency(payout.money_out || payout.gross_amount || 0)}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={confirmingPayoutId === payout.transaction_id}
-                      onClick={() => handleConfirmPayout(payout.transaction_id, payout.money_out || payout.gross_amount || 0)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50 transition-colors"
-                    >
-                      {confirmingPayoutId === payout.transaction_id ? "Confirming..." : "✅ Accept & Confirm Payout"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDisputeTargetPayout(payout)}
-                      className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors"
-                    >
-                      ⚠️ Dispute
-                    </button>
+                    {canManagePayouts && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={confirmingPayoutId === payout.transaction_id}
+                          onClick={() => handleConfirmPayout(payout.transaction_id, payout.money_out || payout.gross_amount || 0)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                        >
+                          {confirmingPayoutId === payout.transaction_id ? "Confirming..." : "✅ Accept & Confirm Payout"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDisputeTargetPayout(payout)}
+                          className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors"
+                        >
+                          ⚠️ Dispute
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -744,6 +842,29 @@ export default function PayoutSection({ communityId }: Props) {
                     <span className="font-medium text-neutral-700">{fmtDateTime(payout.created_at)}</span>
                   </div>
                 </div>
+
+                {payout.combined_transfer?.is_combined && (
+                  <div className="rounded-lg border border-amber-200 bg-white/70 p-2.5">
+                    <p className="text-[10px] font-bold text-amber-900 uppercase tracking-wide mb-1">
+                      This one transfer covers these events
+                    </p>
+                    <ul className="divide-y divide-amber-100">
+                      {payout.combined_transfer.allocations.map((a) => (
+                        <li key={a.payout_item_id} className="flex items-center justify-between py-1 text-[11px]">
+                          <span className="truncate max-w-[220px] text-neutral-800">
+                            {a.event_title || "Entire wallet"}
+                          </span>
+                          <span className="font-semibold text-neutral-900 shrink-0">
+                            {formatCurrency(a.amount)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[10px] text-neutral-500 mt-1.5">
+                      Accepting or disputing applies to the whole transfer.
+                    </p>
+                  </div>
+                )}
 
                 {payout.admin_notes && (
                   <p className="text-[11px] text-amber-900 bg-amber-100/60 rounded-md p-2">
@@ -797,39 +918,44 @@ export default function PayoutSection({ communityId }: Props) {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={confirmingPayoutId === payout.transaction_id}
-                        onClick={() => handleConfirmPayout(payout.transaction_id, payout.money_out || payout.gross_amount || 0)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50 transition-colors"
-                      >
-                        {confirmingPayoutId === payout.transaction_id ? (
-                          <>
-                            <svg className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
-                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                            </svg>
-                            Confirming...
-                          </>
-                        ) : (
-                          "✅ Accept & Confirm Payout"
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDisputeTargetPayout(payout)}
-                        className="rounded-xl border border-red-300 bg-white px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-50 shadow-2xs transition-colors"
-                      >
-                        ⚠️ Report Issue / Dispute
-                      </button>
-                    </div>
+                    {canManagePayouts && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={confirmingPayoutId === payout.transaction_id}
+                          onClick={() => handleConfirmPayout(payout.transaction_id, payout.money_out || payout.gross_amount || 0)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                        >
+                          {confirmingPayoutId === payout.transaction_id ? (
+                            <>
+                              <svg className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                              </svg>
+                              Confirming...
+                            </>
+                          ) : (
+                            "✅ Accept & Confirm Payout"
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDisputeTargetPayout(payout)}
+                          className="rounded-xl border border-red-300 bg-white px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-50 shadow-2xs transition-colors"
+                        >
+                          ⚠️ Report Issue / Dispute
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <p className="text-xs text-amber-950 leading-relaxed bg-amber-100/60 rounded-xl p-3 border border-amber-200/80">
                     ℹ️ <strong>Action Required:</strong> The platform admin has recorded an offline settlement transfer of{" "}
                     <strong>{formatCurrency(payout.money_out || payout.gross_amount || 0)}</strong> to your account.
-                    Please check your bank account or UPI app. Confirming will verify receipt and reconcile your community wallet balance.
+                    {/cheque|draft/i.test(payout.payment_method || "")
+                      ? "Confirm only after the cheque or draft has cleared and the money is in your bank account. Having received the paper is not enough."
+                      : "Please check your bank account or UPI app."}{" "}
+                    Confirming will verify receipt and reconcile your community wallet balance.
                   </p>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-white/70 rounded-xl p-3 border border-amber-200/60">
@@ -872,7 +998,7 @@ export default function PayoutSection({ communityId }: Props) {
               </div>
               <div className="flex items-center gap-2">
                 <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-semibold text-neutral-700">
-                  {selectedEventSummary.price ? `Ticket: ₹${selectedEventSummary.price}` : "Free Event"}
+                  {selectedEventSummary.price ? `Ticket: ${formatCurrency(selectedEventSummary.price)}` : "Free Event"}
                 </span>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -907,7 +1033,7 @@ export default function PayoutSection({ communityId }: Props) {
                 <div className="rounded-xl bg-neutral-50 p-3">
                   <span className="text-[11px] font-medium text-neutral-500">Refunds Deducted</span>
                   <p className="text-base font-bold text-neutral-700 mt-0.5">
-                    -{formatCurrency(selectedEventSummary.refunds)}
+                    {selectedEventSummary.refunds > 0 ? "-" : ""}{formatCurrency(selectedEventSummary.refunds)}
                   </p>
                 </div>
                 <div className="rounded-xl bg-neutral-50 p-3">
@@ -971,7 +1097,7 @@ export default function PayoutSection({ communityId }: Props) {
                     </p>
                   </div>
                   <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold text-neutral-600">
-                    {ev.price ? `₹${ev.price}` : "Free"}
+                    {ev.price ? formatCurrency(ev.price) : "Free"}
                   </span>
                 </div>
 
@@ -995,7 +1121,7 @@ export default function PayoutSection({ communityId }: Props) {
                   </div>
                   <div>
                     <span className="text-neutral-500 block">Refunds</span>
-                    <span className="font-semibold text-neutral-700">-{formatCurrency(ev.refunds)}</span>
+                    <span className="font-semibold text-neutral-700">{ev.refunds > 0 ? "-" : ""}{formatCurrency(ev.refunds)}</span>
                   </div>
                   <div>
                     <span className="text-neutral-500 block">Settled</span>
@@ -1103,10 +1229,18 @@ export default function PayoutSection({ communityId }: Props) {
                           return (
                             <>
                               <div>{desc.primary}</div>
+                              {tx.transaction_type === "wallet_correction" && desc.secondary && (
+                                <div className="text-[11px] font-normal text-neutral-500">{desc.secondary}</div>
+                              )}
                               {tx.reference_id && (
                                 <div className="text-[10px] font-mono text-neutral-500 mt-0.5">
                                   Ref: {tx.reference_id}
                                 </div>
+                              )}
+                              {tx.combined_transfer?.is_combined && (
+                                <span className="mt-0.5 inline-flex rounded-full bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700 ring-1 ring-inset ring-blue-600/20">
+                                  Combined · {tx.combined_transfer.allocation_count} events
+                                </span>
                               )}
                             </>
                           )
@@ -1278,7 +1412,6 @@ export default function PayoutSection({ communityId }: Props) {
                   Reason for Dispute <span className="text-red-500">*</span>
                 </label>
                 <textarea
-                  required
                   rows={3}
                   value={disputeReason}
                   onChange={(e) => setDisputeReason(e.target.value)}
@@ -1373,6 +1506,83 @@ export default function PayoutSection({ communityId }: Props) {
                   {formatCurrency(inspectedTx.money_in || inspectedTx.money_out || inspectedTx.gross_amount || 0)}
                 </span>
               </div>
+              {inspectedTx.combined_transfer?.is_combined && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 mt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-blue-900">
+                      Combined transfer · {inspectedTx.combined_transfer.allocation_count} events
+                    </span>
+                    <span className="text-[11px] font-bold text-blue-900">
+                      {formatCurrency(inspectedTx.combined_transfer.total_amount)}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-blue-800/80 mt-0.5">
+                    Paid as one bank transfer (UTR {inspectedTx.combined_transfer.utr || "—"}). Confirming or
+                    disputing applies to the whole transfer, covering every event below.
+                  </p>
+                  <ul className="mt-2 divide-y divide-blue-200/60">
+                    {inspectedTx.combined_transfer.allocations.map((a) => (
+                      <li key={a.payout_item_id} className="flex items-center justify-between py-1.5 text-[11px]">
+                        <span className="truncate max-w-[220px] text-neutral-800">
+                          {a.event_title || "Entire wallet"}
+                        </span>
+                        <span className="font-semibold text-neutral-900 shrink-0">
+                          {formatCurrency(a.amount)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {inspectedTx.transaction_type === "ticket_sale" && (
+                <>
+                  <div className="flex justify-between py-1 border-b border-neutral-100">
+                    <span className="text-neutral-500">Original Ticket Price</span>
+                    <span className="font-medium text-neutral-800">
+                      {formatCurrency(inspectedTx.base_ticket_amount ?? inspectedTx.gross_amount ?? 0)}
+                    </span>
+                  </div>
+                  {(inspectedTx.discount_amount ?? 0) > 0 && (
+                    <div className="flex justify-between py-1 border-b border-neutral-100">
+                      <span className="text-neutral-500">
+                        Coupon Discount{inspectedTx.coupon_code_snapshot ? ` (${inspectedTx.coupon_code_snapshot})` : ""}
+                      </span>
+                      <span className="font-semibold text-emerald-700">
+                        −{formatCurrency(inspectedTx.discount_amount ?? 0)}
+                        {inspectedTx.coupon_funding_source ? (
+                          <span className="ml-1 text-[10px] text-neutral-500">
+                            {inspectedTx.coupon_funding_source === "platform" ? "platform funded" : "organizer funded"}
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between py-1 border-b border-neutral-100">
+                    <span className="text-neutral-500">Platform Fee</span>
+                    <span className="font-medium text-neutral-800">
+                      {formatCurrency(inspectedTx.platform_fee_gst != null
+                        ? (inspectedTx.platform_fee_net ?? inspectedTx.platform_fee ?? 0)
+                        : (inspectedTx.platform_fee ?? 0))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-neutral-100">
+                    <span className="text-neutral-500">Organizer Share</span>
+                    <span className="font-semibold text-cluvo-primary">
+                      {formatCurrency(inspectedTx.organizer_share ?? inspectedTx.money_in ?? 0)}
+                    </span>
+                  </div>
+                </>
+              )}
+              {inspectedTx.transaction_type === "refund" && (
+                <>
+                  <div className="flex justify-between py-1 border-b border-neutral-100">
+                    <span className="text-neutral-500">Organizer Clawback</span>
+                    <span className="font-semibold text-neutral-800">
+                      {formatCurrency(inspectedTx.organizer_clawed ?? inspectedTx.money_out ?? 0)}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between py-1 border-b border-neutral-100">
                 <span className="text-neutral-500">Reference</span>
                 <span className="font-mono text-neutral-800 select-all">{inspectedTx.reference_id || "—"}</span>

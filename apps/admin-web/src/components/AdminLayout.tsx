@@ -11,13 +11,15 @@ const navItems = [
   { id: "communities", label: "Communities", path: "/communities", icon: "M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" },
   { id: "users", label: "Users", path: "/users", icon: "M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" },
   { id: "events", label: "Events", path: "/events", icon: "M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" },
+  { id: "coupons", label: "Coupons", path: "/coupons", icon: "M7 7h10M7 12h10M7 17h6M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z" },
   { id: "financials", label: "Financials & Ledger", path: "/financials", icon: "M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" },
   { id: "alerts", label: "Alerts", path: "/alerts", icon: "M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" },
   { id: "reports", label: "Reports", path: "/reports", icon: "M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9" },
+  { id: "security", label: "Security", path: "/security", icon: "M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 008 11a4 4 0 118 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0015.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 008 4.07M3 15.364c.64-1.319 1-2.8 1-4.364 0-1.457.39-2.823 1.07-4" },
 ]
 
 export default function AdminLayout() {
-  const { user, session, loading, isAdmin, signOut } = useAuth()
+  const { user, session, loading, isAdmin, signOut, mfaReady, mfaRequired, mfaEnforced, hasFactor } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const isDesktop = useIsDesktop()
@@ -49,12 +51,24 @@ export default function AdminLayout() {
   }, [])
 
   useEffect(() => {
-    if (!loading && (!session || !isAdmin)) {
+    if (loading) return
+    if (!session || !isAdmin) {
       navigate("/", { replace: true })
+      return
     }
-  }, [session, isAdmin, loading, navigate])
+    if (!mfaReady) return
+    // Session has a factor but is still aal1 → finish the step-up on the login screen.
+    if (mfaRequired) {
+      navigate("/", { replace: true })
+      return
+    }
+    // Mandatory MFA on but no authenticator yet → force enrollment.
+    if (mfaEnforced && !hasFactor && location.pathname !== "/security") {
+      navigate("/security", { replace: true })
+    }
+  }, [session, isAdmin, loading, mfaReady, mfaRequired, mfaEnforced, hasFactor, location.pathname, navigate])
 
-  if (loading || !session || !isAdmin) {
+  if (loading || !session || !isAdmin || !mfaReady || mfaRequired) {
     return (
       <div className="flex h-screen items-center justify-center bg-neutral-50">
         <svg className="h-8 w-8 animate-spin text-cluvo-primary" viewBox="0 0 24 24" fill="none">
@@ -104,7 +118,7 @@ export default function AdminLayout() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+        <nav className={`flex-1 space-y-1 overflow-y-auto overflow-x-hidden py-4 ${sidebarOpen ? "px-3" : "px-2"}`}>
           {navItems.map((item) => (
             <NavLink
               key={item.id}
@@ -186,7 +200,7 @@ export default function AdminLayout() {
         </div>
       </aside>
 
-      <main className={`flex-1 transition-all duration-300 ${isDesktop ? (railCollapsed ? "lg:pl-16" : "lg:pl-64") : "pl-0"}`}>
+      <main className={`min-w-0 flex-1 transition-all duration-300 ${isDesktop ? (railCollapsed ? "lg:pl-16" : "lg:pl-64") : "pl-0"}`}>
         <header className="flex h-16 items-center justify-between border-b border-neutral-200 bg-white px-4 sm:px-6">
           <div className="flex items-center gap-4">
             <button

@@ -4,18 +4,18 @@
 // to one layer cannot silently drift back to a full refund.
 // Run: deno test --allow-read supabase/tests/refund_fee_policy.test.ts
 
-import { assert, assertEquals } from "jsr:@std/assert"
+import { assert } from "jsr:@std/assert"
 
 const root = new URL("../../", import.meta.url)
 const read = (path: string) => Deno.readTextFile(new URL(path, root))
 
-Deno.test("refundAmountForPayment: organizer_share wins, else full amount", async () => {
+Deno.test("refundAmountForPayment: confirmed bookings refund ticket amount, else full capture", async () => {
   const src = await read("supabase/functions/_shared/refunds.ts")
   assert(src.includes("export function refundAmountForPayment"))
-  assert(
-    src.includes("if (payment.organizer_share != null) return Math.max(Number(payment.organizer_share), 0)"),
-    "confirmed bookings must refund the ticket price and keep the fee",
-  )
+  assert(src.includes("if (payment.organizer_share != null) {"))
+  assert(src.includes("if (payment.customer_ticket_amount != null)"))
+  assert(src.includes("return Math.max(Number(payment.customer_ticket_amount), 0)"))
+  assert(src.includes("return Math.max(Number(payment.amount ?? 0) - Number(payment.platform_fee ?? 0), 0)"))
   assert(src.includes("return Math.max(Number(payment.amount ?? 0), 0)"))
 })
 
@@ -64,40 +64,51 @@ Deno.test("organizer legal copy says the fee is not refunded on event cancellati
 
 Deno.test("customer mobile disclosure no longer promises the fee back on organizer cancellation", async () => {
   let src: string
+  let legal: string
   try {
     src = await read("apps/mobile/lib/screens/event_detail_screen.dart")
+    legal = await read("apps/mobile/lib/legal_content.dart")
   } catch (err) {
     if (err instanceof Deno.errors.NotFound) return // mobile app lives in its own repo in CI
     throw err
   }
   assert(src.includes("refund of the ticket price only"))
+  assert(src.includes("the platform fee is kept"))
   assert(!src.includes("full refund, including the platform fee"))
+  assert(legal.includes("If the organizer cancels the event, the ticket price is refunded and the platform fee is kept."))
+  assert(!legal.includes("If the organizer cancels the event, you get the full amount back."))
 })
 
-Deno.test("mobile refund displays fall back to organizer_share, then full amount", async () => {
+Deno.test("mobile refund displays use recorded refund, customer ticket, then full capture", async () => {
   let paymentDetail: string
   let myPayments: string
-  let myRegistrations: string
+  let shared: string
   try {
     paymentDetail = await read("apps/mobile/lib/screens/payment_detail_screen.dart")
     myPayments = await read("apps/mobile/lib/screens/my_payments_screen.dart")
-    myRegistrations = await read("apps/mobile/lib/screens/my_registrations_screen.dart")
+    shared = await read("apps/mobile/lib/providers/activity_provider.dart")
   } catch (err) {
     if (err instanceof Deno.errors.NotFound) return // mobile app lives in its own repo in CI
     throw err
   }
 
-  assertEquals(paymentDetail.includes("organizerSharePaise"), true)
-  assertEquals(paymentDetail.includes("refundDisplayPaise = organizerSharePaise"), true)
-  assertEquals(myPayments.includes("displayAmount = organizerShare"), true)
-  assertEquals(myRegistrations.includes("refundDisplay = organizerShare"), true)
+  // Both screens take the amount from one function, so they cannot disagree.
+  assert(paymentDetail.includes("refundedAmountPaise: refundAmountOf(_payment!)"))
+  assert(myPayments.includes(": refundAmountOf(p) ?? amount"))
+  const body = shared.split("num? refundAmountOf(Map<String, dynamic> p) {")[1]?.split("\n}")[0] ?? ""
+  // The server's order: recorded refund; no ticket issued, everything; else the ticket price.
+  const steps = [
+    "if (recorded != null) return recorded;",
+    "if (share == null) return amount;",
+    "if (ticket != null) return ticket;",
+    "return fee == null ? share : (amount - fee).clamp(0, amount);",
+  ].map((line) => body.indexOf(line))
+  assert(steps.every((at, i) => at >= 0 && (i === 0 || at > steps[i - 1])), `refundAmountOf order: ${steps}`)
 
-  for (const src of [paymentDetail, myPayments, myRegistrations]) {
+  for (const src of [paymentDetail, myPayments, shared]) {
     assert(
-      !src.includes("amountPaise - platformFee") &&
-        !src.includes("amount - platformFee") &&
-        !src.includes("paidAmount - platformFee"),
-      "old amount-minus-fee fallback must be gone",
+      !src.includes("paidAmount - platformFee"),
+      "old paid-amount-minus-fee fallback must be gone",
     )
   }
 })

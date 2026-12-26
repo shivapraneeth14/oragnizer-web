@@ -172,10 +172,16 @@ interface UploadSignature {
  * chooses the folder root (TEST: chigzo/test, PROD: chigzo) and holds the
  * Cloudinary API secret, so the client never sees it.
  */
+interface UploadTarget {
+  communityId?: string
+  eventId?: string
+}
+
 async function fetchUploadSignature(
   purpose: string,
   resourceType: "image" | "video",
   signal?: AbortSignal,
+  target: UploadTarget = {},
 ): Promise<UploadSignature> {
   const { data, error } = await supabase.auth.getSession()
   if (error || !data.session) {
@@ -190,7 +196,12 @@ async function fetchUploadSignature(
         Authorization: `Bearer ${data.session.access_token}`,
         apikey: env.supabaseAnonKey,
       },
-      body: JSON.stringify({ purpose, resourceType }),
+      body: JSON.stringify({
+        purpose,
+        resourceType,
+        ...(target.communityId ? { community_id: target.communityId } : {}),
+        ...(target.eventId ? { event_id: target.eventId } : {}),
+      }),
       signal,
     },
   )
@@ -207,6 +218,7 @@ async function uploadFile(
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
   extraParams: Record<string, string> = {},
+  target: UploadTarget = {},
 ): Promise<UploadResult> {
   if (signal?.aborted) throw new Error(UPLOAD_CANCELLED)
 
@@ -215,7 +227,7 @@ async function uploadFile(
   // Production constants are `chigzo/<purpose>`; the server applies the
   // environment root so the client cannot choose where the asset lands.
   const purpose = requestedFolder.replace(/^chigzo\//, "")
-  const signed = await fetchUploadSignature(purpose, resourceType, signal)
+  const signed = await fetchUploadSignature(purpose, resourceType, signal, target)
 
   const formData = new FormData()
   formData.append("file", file)
@@ -289,12 +301,15 @@ export interface UploadOptions {
   signal?: AbortSignal
   /** Destination path in the Cloudinary Media Library (e.g. `chigzo/avatars`). */
   folder?: string
+  /** Target community/event for organizer media permission checks. */
+  communityId?: string
+  eventId?: string
 }
 
 export async function uploadToCloudinary(file: File, options: UploadOptions = {}): Promise<string> {
-  const { onProgress, onProcessing, signal, folder } = options
+  const { onProgress, onProcessing, signal, folder, communityId, eventId } = options
   await validateImageFile(file)
-  const result = await uploadFile(file, "image", 30_000, onProgress, signal, folderParams(folder))
+  const result = await uploadFile(file, "image", 30_000, onProgress, signal, folderParams(folder), { communityId, eventId })
   onProcessing?.()
   return result.secureUrl
 }
@@ -339,13 +354,13 @@ export function cloudinaryPlayableVideoUrl(url: string): string {
 }
 
 export async function uploadVideoToCloudinary(file: File, options: UploadOptions = {}): Promise<string> {
-  const { onProgress, onProcessing, signal, folder } = options
+  const { onProgress, onProcessing, signal, folder, communityId, eventId } = options
   await validateVideoFile(file)
   const dims = await videoDimensions(file)
   if (dims && Math.max(dims.width, dims.height) > MAX_VIDEO_LONG_EDGE) {
     throw new Error("Videos above 4K resolution are not supported.")
   }
-  const result = await uploadFile(file, "video", 120_000, onProgress, signal, folderParams(folder))
+  const result = await uploadFile(file, "video", 120_000, onProgress, signal, folderParams(folder), { communityId, eventId })
   onProcessing?.()
   return result.eagerUrl ?? cloudinaryPlayableVideoUrl(result.secureUrl)
 }

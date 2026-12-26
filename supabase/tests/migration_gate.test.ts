@@ -43,7 +43,8 @@ Deno.test("migration version prefixes are unique and ordered", async () => {
   assertEquals(duplicates, [], `duplicate migration versions: ${duplicates.join(", ")}`)
 
   const ours = names.filter((n) => n >= "202610220010")
-  assertEquals(ours, [
+  // Released history is pinned; newer files are covered by the checks above.
+  const pinned = [
     "202610220010_authz_hardening.sql",
     "202610220011_grace_period_support.sql",
     "202610220012_payment_null_tolerance.sql",
@@ -142,7 +143,12 @@ Deno.test("migration version prefixes are unique and ordered", async () => {
     "202612150001_drop_cancel_text_overload.sql",
     "202612150002_event_capacity_friendly_error.sql",
     "202612180001_drop_geocode_cache.sql",
-  ])
+    "202612200001_organizer_access_foundation.sql",
+    "202612200002_organizer_access_authorization.sql",
+    "202612200003_grant_public_rls_helpers_to_anon.sql",
+    "202612210001_normalize_discussion_permission.sql",
+  ]
+  assertEquals(ours.slice(0, pinned.length), pinned)
 })
 
 Deno.test("202611240001 public community directory RPC is anon-safe", async () => {
@@ -505,3 +511,16 @@ Deno.test("202611060001 restores valid statement CTEs and additive payout ledger
 
 
 
+
+Deno.test("the release holds back only migrations that purely remove things", async () => {
+  // A held migration runs last. If it defined anything, it would replace what
+  // later migrations made of it, as 202612220011 did in the production rehearsal.
+  const script = await Deno.readTextFile(new URL("../../scripts/ci/release-supabase.sh", import.meta.url))
+  const rule = /grep -qiE '([^']+)' "supabase\/migrations\/\$file" && continue/.exec(script)?.[1]
+  assert(rule, "release-supabase.sh no longer keeps defining migrations in place")
+  const defines = new RegExp(rule.replaceAll("[[:space:]]", "\\s"), "im")
+  const retire = (await Array.fromAsync(Deno.readDir(dir))).map((e) => e.name).filter((n) => /_retire_/.test(n)).sort()
+  const held = []
+  for (const n of retire) if (!defines.test(await read(n))) held.push(n)
+  assertEquals(held, ["202612230026_retire_manual_upi_refund.sql", "202612240046_retire_unused_functions.sql"])
+})

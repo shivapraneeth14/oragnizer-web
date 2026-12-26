@@ -57,6 +57,12 @@ check_reject "invalid schema" env PATH="$TMP/bin:$PATH" "$SCRIPT" --project-ref 
 mkstub '[{"name":"withdraw-wallet"}]' 0 1
 check_reject "deletion failure" env PATH="$TMP/bin:$PATH" "$SCRIPT" --project-ref "$REF"
 
+# a deployed function nobody has in the repository -> reject; a known one -> accept
+mkstub '[{"name":"left-behind"}]' 0 0
+check_reject "unknown deployed function" env PATH="$TMP/bin:$PATH" "$SCRIPT" --project-ref "$REF"
+mkstub '[{"name":"create-payment"}]' 0 0
+check_accept "deployed function from this repository" env PATH="$TMP/bin:$PATH" "$SCRIPT" --project-ref "$REF"
+
 # missing project ref
 check_reject "missing project ref" env PATH="$TMP/bin:$PATH" "$SCRIPT" --project-ref ""
 

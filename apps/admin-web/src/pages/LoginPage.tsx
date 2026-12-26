@@ -4,17 +4,101 @@ import { BrandLogo } from "ui"
 import { useAuth } from "../Auth"
 
 export default function LoginPage() {
-  const { signIn, signInWithGoogle, error, loading, clearMessages, session, isAdmin } = useAuth()
+  const { signIn, signInWithGoogle, error, success, loading, clearMessages, session, isAdmin, mfaRequired, verifyTotp, recoverLogin } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [localError, setLocalError] = useState("")
+  // MFA step-up
+  const [totp, setTotp] = useState("")
+  const [useRecovery, setUseRecovery] = useState(false)
+  const [recoveryCode, setRecoveryCode] = useState("")
+  const [mfaBusy, setMfaBusy] = useState(false)
 
-  if (session && isAdmin) {
+  // Logged in as admin and MFA satisfied (or not set up yet) → into the app.
+  if (session && isAdmin && !mfaRequired) {
     navigate("/dashboard", { replace: true })
     return null
+  }
+
+  // Password accepted but the account has an authenticator → require the code.
+  if (session && isAdmin && mfaRequired) {
+    const handleTotp = async (e: React.FormEvent) => {
+      e.preventDefault()
+      if (totp.trim().length < 6) return
+      setMfaBusy(true)
+      const ok = await verifyTotp(totp)
+      setMfaBusy(false)
+      if (ok) navigate("/dashboard", { replace: true })
+    }
+    const handleRecovery = async (e: React.FormEvent) => {
+      e.preventDefault()
+      if (!recoveryCode.trim()) return
+      setMfaBusy(true)
+      const ok = await recoverLogin(recoveryCode)
+      setMfaBusy(false)
+      if (ok) navigate("/security", { replace: true }) // must re-enroll
+    }
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-cluvo-primary px-4">
+        <div className="w-full max-w-md animate-slide-in-right">
+          <div className="mb-8 flex flex-col items-center text-center">
+            <BrandLogo variant="light" height={40} />
+            <p className="mt-3 text-sm text-white/80">Admin Portal</p>
+          </div>
+          <div className="rounded-2xl bg-white p-6 shadow-strong sm:p-8">
+            {!useRecovery ? (
+              <form onSubmit={handleTotp}>
+                <h2 className="text-xl font-semibold text-neutral-900">Two-factor authentication</h2>
+                <p className="mt-1 text-sm text-neutral-500">Enter the 6-digit code from your authenticator app.</p>
+                {error && <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600">{error}</div>}
+                <input
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={totp}
+                  onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="000000"
+                  className="mt-6 block w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-center text-lg tracking-[0.4em] text-neutral-900 focus:border-cluvo-primary focus:outline-none focus:ring-1 focus:ring-cluvo-primary"
+                />
+                <button type="submit" disabled={mfaBusy || totp.length < 6}
+                  className="mt-6 w-full rounded-lg bg-cluvo-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50">
+                  {mfaBusy ? "Verifying..." : "Verify"}
+                </button>
+                <button type="button" onClick={() => { setUseRecovery(true); setTotp("") }}
+                  className="mt-4 w-full text-center text-xs text-neutral-500 hover:text-cluvo-primary">
+                  Lost your authenticator? Use a recovery code
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleRecovery}>
+                <h2 className="text-xl font-semibold text-neutral-900">Use a recovery code</h2>
+                <p className="mt-1 text-sm text-neutral-500">Enter one of your saved recovery codes. This resets MFA so you can set up a new authenticator.</p>
+                {error && <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-600">{error}</div>}
+                {success && <div className="mt-4 rounded-lg bg-green-50 px-4 py-3 text-sm text-green-700">{success}</div>}
+                <input
+                  autoFocus
+                  value={recoveryCode}
+                  onChange={(e) => setRecoveryCode(e.target.value)}
+                  placeholder="XXXXXXXXXX"
+                  className="mt-6 block w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-center font-mono tracking-widest text-neutral-900 focus:border-cluvo-primary focus:outline-none focus:ring-1 focus:ring-cluvo-primary"
+                />
+                <button type="submit" disabled={mfaBusy || !recoveryCode.trim()}
+                  className="mt-6 w-full rounded-lg bg-cluvo-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-cluvo-primary-dark disabled:opacity-50">
+                  {mfaBusy ? "Verifying..." : "Reset MFA with code"}
+                </button>
+                <button type="button" onClick={() => { setUseRecovery(false); setRecoveryCode("") }}
+                  className="mt-4 w-full text-center text-xs text-neutral-500 hover:text-cluvo-primary">
+                  Back to authenticator code
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+    )
   }
 
   const handleSubmit = async (e: React.FormEvent) => {

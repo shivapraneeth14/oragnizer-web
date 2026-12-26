@@ -1,5 +1,7 @@
+import { authUnavailable, AUTH_UNAVAILABLE_MESSAGE } from "../_shared/access-utils.ts"
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { hasConsentRecord } from "../_shared/consent.ts"
 import { isDeletionPending, deletionPendingResponse } from "../_shared/deletion.ts"
 import { logError } from "../_shared/logger.ts"
@@ -8,14 +10,9 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -38,6 +35,7 @@ Deno.serve(async (req) => {
     const token = authHeader.slice(7)
     const { data: { user }, error: userError } = await supabase.auth.getUser(token)
 
+    if (authUnavailable(userError)) return new Response(JSON.stringify({ error: AUTH_UNAVAILABLE_MESSAGE }), { status: 503, headers: { "Content-Type": "application/json", ...corsHeaders } })
     if (userError || !user) {
       return new Response(JSON.stringify({ error: "Invalid session. Please sign in again." }), {
         status: 401, headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -63,10 +61,18 @@ Deno.serve(async (req) => {
     }
 
     // Atomic free registration: event lock + capacity check with active holds + registration insertion + count increment
-    const { data: regResult, error: regRpcError } = await supabase.rpc("register_free_event", {
-      p_event_id: event_id,
-      p_user_id: user.id,
-    })
+    const book = () => supabase.rpc("register_free_event", { p_event_id: event_id, p_user_id: user.id })
+    let { data: regResult, error: regRpcError } = await book()
+    // Many people booking at once wait for the same event; the booking is safe to repeat.
+    for (let attempt = 1; attempt < 3 && regRpcError?.code === "55P03"; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt + Math.random() * 150))
+      ;({ data: regResult, error: regRpcError } = await book())
+    }
+    if (regRpcError?.code === "55P03") {
+      return new Response(JSON.stringify({ error: "Many people are booking right now. Please try again.", code: "busy" }), {
+        status: 503, headers: { "Content-Type": "application/json", "Retry-After": "2", ...corsHeaders },
+      })
+    }
 
     if (regRpcError) {
       logError("register-for-event rpc", regRpcError)

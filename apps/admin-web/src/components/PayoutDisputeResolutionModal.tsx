@@ -54,7 +54,7 @@ const COPY: Record<
   reconfirm: {
     title: "Ask Organizer to Re-confirm",
     subtitle:
-      "Re-send the confirmation request to the organizer. This keeps the same payout row and the same UTR and moves it back to pending confirmation.",
+      "Re-send confirmation for the same transfer. Keeps the same payout row and same UTR and does not create a new payout.",
     notesLabel: "Investigation Notes (min 10 chars)",
     placeholder:
       "Detail the banking investigation and what you communicated to the organizer...",
@@ -64,7 +64,7 @@ const COPY: Record<
   force_received: {
     title: "Force Mark Received",
     subtitle:
-      "Only use this after verifying the transfer in the bank statement. This marks the payout settled and debits the organizer's wallet exactly once.",
+      "Only use this after verifying the transfer in the bank statement. Marks this same payout/UTR settled and debits the organizer's wallet exactly once.",
     notesLabel: "Verification Evidence (min 10 chars)",
     placeholder:
       "Detail the bank statement reference, date, and how the payment was verified...",
@@ -175,7 +175,7 @@ export default function PayoutDisputeResolutionModal({
       onClick={() => !submitting && onClose()}
     >
       <div
-        className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-neutral-200 space-y-4"
+        className="max-h-[90vh] overflow-y-auto w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-neutral-200 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between border-b border-neutral-100 pb-3">
@@ -231,7 +231,6 @@ export default function PayoutDisputeResolutionModal({
               {copy.notesLabel} <span className="text-red-500">*</span>
             </label>
             <textarea
-              required
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}

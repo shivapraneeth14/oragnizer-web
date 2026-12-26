@@ -15,7 +15,7 @@ export const termsSections: LegalSection[] = [
     heading: "1. Eligibility and Accounts",
     body: (
       <p>
-        You must be at least 13 years old to use the Services. You are responsible for keeping
+        You must be at least 18 years old to use the Services. You are responsible for keeping
         your account credentials confidential and for all activity that occurs under your
         account.
       </p>
@@ -36,10 +36,11 @@ export const termsSections: LegalSection[] = [
     body: (
       <p>
         Payments for event tickets are processed by Razorpay. All purchases are for attendance
-        at physical, in-person events. Refund eligibility and timing are set by the event
-        organizer and processed through our payment provider; where we are able, we facilitate
-        organizer-initiated refunds. We do not guarantee that any event will take place as
-        listed.
+        at physical, in-person events. Events are organized and run by the organizer, not
+        Chigzo. Chigzo is not responsible for an organizer's decision to cancel or change an
+        event. If an event is cancelled, eligible customers receive the ticket price back
+        under our Cancellation and Refund Policy. The platform fee is not refunded. We do not
+        guarantee that any event will take place as listed.
       </p>
     ),
   },
@@ -50,7 +51,7 @@ export const termsSections: LegalSection[] = [
         You agree not to misuse the Services, including: violating any law; posting
         threatening, harassing, or infringing content; impersonating others; attempting to
         interfere with or break the security of the Services or our providers (including
-        Supabase, Cloudinary, Razorpay, and Cashfree); reselling tickets or accounts in
+        Supabase, Cloudinary, and Razorpay); reselling tickets or accounts in
         violation of an event's terms; or using the Services to conduct fraudulent
         transactions.
       </p>
@@ -105,7 +106,11 @@ export const termsSections: LegalSection[] = [
         Questions about these Terms:{" "}
         <a className="text-cluvo-primary underline" href={`mailto:${CONTACT_EMAIL}`}>
           {CONTACT_EMAIL}
+        </a>. For complaints, email{" "}
+        <a className="text-cluvo-primary underline" href={`mailto:${CONTACT_EMAIL}`}>
+          {CONTACT_EMAIL}
         </a>
+        .
       </p>
     ),
   },

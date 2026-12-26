@@ -239,5 +239,7 @@ Deno.test("mobile treats a cancelling event as cancelled and hides the QR", asyn
 
   assert(registrations.includes("eventStatus == 'cancelling'"))
   assert(ticket.includes("eventStatus == 'cancelling'"))
-  assert(ticket.includes("qrData: status == 'confirmed' ? qrCode : null"))
+  // A cancelling event forces the shown status to cancelled, which hides the QR.
+  assert(ticket.includes("final status = (regStatus == 'cancelled' || isEventCancelled)"))
+  assert(ticket.includes("showQr = status == 'confirmed' && qrCode != null"))
 })

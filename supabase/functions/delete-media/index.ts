@@ -1,160 +1,29 @@
-import { optionalEnv, requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
-import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
+import { json, serveUser, service } from "../_shared/http.ts"
 import { cloudinaryPublicId } from "../_shared/deletion.ts"
-import { cloudinarySignature } from "../_shared/cloudinary-sign.ts"
-import { logError } from "../_shared/logger.ts"
-import { getCorsHeaders } from "../_shared/cors.ts"
+import { requiredEnv } from "../_shared/env.ts"
 
-const supabaseUrl = requiredEnv("SUPABASE_URL")
-const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
-const supabase = createClient(supabaseUrl, supabaseServiceKey)
+// Cleans up a file that was uploaded but never saved. Replaced and removed files
+// are queued by the database itself. Nothing is deleted here: the worker does it
+// a day later, and only if nothing uses the file by then, so this can never
+// remove a file that somebody else is using or is about to save.
+const DELAY_MS = 24 * 60 * 60 * 1000
 
-export async function cloudinaryDestroy(
-  publicId: string,
-  resourceType: "image" | "video" = "image",
-): Promise<boolean> {
-  const apiKey = optionalEnv("CLOUDINARY_API_KEY")
-  const apiSecret = optionalEnv("CLOUDINARY_API_SECRET")
-  const cloud = optionalEnv("CLOUDINARY_CLOUD_NAME")
-  if (!apiKey || !apiSecret || !cloud) {
-    // Cloudinary API secrets not configured on this environment; return true (idempotent no-op)
-    return true
+serveUser("delete-media", {}, async ({ req, body }) => {
+  const url = typeof body.asset_url === "string" ? body.asset_url.trim() : ""
+  const publicId = cloudinaryPublicId(url || null)
+  const cloud = requiredEnv("CLOUDINARY_CLOUD_NAME")
+  const root = requiredEnv("CLOUDINARY_ROOT_FOLDER")
+  if (!publicId || !/^[\w\-/]+$/.test(publicId) || !publicId.startsWith(`${root}/`) || !url.startsWith(`https://res.cloudinary.com/${cloud}/`)) {
+    return json(req, 400, { error: "Valid asset_url is required" })
   }
-
-  const ts = Math.floor(Date.now() / 1000).toString()
-  const signature = await cloudinarySignature(
-    { public_id: publicId, timestamp: ts },
-    apiSecret,
-  )
-
-  const res = await fetch(
-    `https://api.cloudinary.com/v1_1/${cloud}/${resourceType}/destroy`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        public_id: publicId,
-        timestamp: ts,
-        api_key: apiKey,
-        signature,
-      }),
-    },
-  )
-  return res.ok
-}
-
-Deno.serve(async (req) => {
-  const corsHeaders = getCorsHeaders(req)
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
-  if (req.method !== "POST") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405, headers: { "Content-Type": "application/json", ...corsHeaders } })
-
-  try {
-    const authHeader = req.headers.get("Authorization")
-    if (!authHeader || !authHeader.startsWith("Bearer ")) return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
-
-    const token = authHeader.slice(7)
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token)
-    if (authError || !user) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
-
-    const rl = await checkRateLimit(user.id, "delete-media")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
-
-    const { asset_url, public_id, resource_type } = await req.json()
-    const targetUrl = typeof asset_url === "string" ? asset_url.trim() : null
-    const rawPublicId = typeof public_id === "string" ? public_id.trim() : null
-    const requestedType = resource_type === "video" ? "video" : "image"
-
-    const targetPublicId = rawPublicId || cloudinaryPublicId(targetUrl)
-    if (!targetPublicId || !/^[a-zA-Z0-9_\-\/]+$/.test(targetPublicId)) {
-      return new Response(JSON.stringify({ error: "Valid asset_url or public_id is required" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } })
-    }
-
-    // 1. Anti-Destruction Guard:
-    // Strictly forbid deleting any active profile avatar across the platform
-    const { data: activeProfile } = await supabase
-      .from("profiles")
-      .select("id")
-      .ilike("avatar_url", `%${targetPublicId}%`)
-      .limit(1)
-      .maybeSingle()
-
-    if (activeProfile) {
-      return new Response(
-        JSON.stringify({ error: "Cannot destroy active profile avatar" }),
-        { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } }
-      )
-    }
-
-    // Strictly forbid deleting active community banners or avatars
-    const { data: activeComm } = await supabase
-      .from("communities")
-      .select("id")
-      .or(`banner_url.ilike.%${targetPublicId}%,community_avatar_url.ilike.%${targetPublicId}%`)
-      .limit(1)
-      .maybeSingle()
-
-    if (activeComm) {
-      return new Response(
-        JSON.stringify({ error: "Cannot destroy active community asset" }),
-        { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } }
-      )
-    }
-
-    // Strictly forbid deleting active event poster images or promotional videos
-    const { data: activeEvent } = await supabase
-      .from("events")
-      .select("id")
-      .or(`image_url.ilike.%${targetPublicId}%,video_url.ilike.%${targetPublicId}%`)
-      .limit(1)
-      .maybeSingle()
-
-    if (activeEvent) {
-      return new Response(
-        JSON.stringify({ error: "Cannot destroy active event asset" }),
-        { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } }
-      )
-    }
-
-    // Strictly forbid deleting active gallery media (images, videos, thumbnails)
-    const { data: activeMedia } = await supabase
-      .from("media")
-      .select("id")
-      .or(`url.ilike.%${targetPublicId}%,thumbnail_url.ilike.%${targetPublicId}%`)
-      .limit(1)
-      .maybeSingle()
-
-    if (activeMedia) {
-      return new Response(
-        JSON.stringify({ error: "Cannot destroy active gallery media asset" }),
-        { status: 403, headers: { "Content-Type": "application/json", ...corsHeaders } }
-      )
-    }
-
-    // 2. Perform signed Cloudinary destruction. Video assets need the
-    // video/destroy endpoint; folder paths are fine in either case.
-    const resourceType = requestedType === "video" || targetUrl?.includes("/video/upload/")
-      ? "video"
-      : "image"
-    const destroyed = await cloudinaryDestroy(targetPublicId, resourceType)
-    if (!destroyed) {
-      logError("delete-media: cloudinaryDestroy failed", { targetPublicId, userId: user.id })
-      return new Response(
-        JSON.stringify({ error: "Failed to delete asset from Cloudinary", public_id: targetPublicId }),
-        { status: 502, headers: { "Content-Type": "application/json", ...corsHeaders } }
-      )
-    }
-
-    return new Response(
-      JSON.stringify({ success: true, public_id: targetPublicId }),
-      { status: 200, headers: { "Content-Type": "application/json", ...corsHeaders } }
-    )
-  } catch (err) {
-    logError("delete-media error", err)
-    return new Response(
-      JSON.stringify({ error: "Something went wrong" }),
-      { status: 500, headers: { "Content-Type": "application/json", ...corsHeaders } }
-    )
-  }
+  const { data: inUse, error } = await service.rpc("media_in_use", { p_public_id: publicId })
+  if (error) throw error
+  if (inUse) return json(req, 409, { error: "This file is in use." })
+  const { error: queueError } = await service.from("media_cleanup_jobs").insert({
+    public_id: publicId,
+    resource_type: url.includes("/video/upload/") ? "video" : "image",
+    next_attempt_at: new Date(Date.now() + DELAY_MS).toISOString(),
+  })
+  if (queueError) throw queueError
+  return json(req, 202, { success: true, queued: true })
 })
-

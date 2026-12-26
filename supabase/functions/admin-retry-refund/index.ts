@@ -1,5 +1,8 @@
+import { adminMfaRequiredResponse, adminMfaSatisfied } from "../_shared/admin-mfa.ts"
+import { rupees } from "../_shared/fees.ts"
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { attemptRefund, refundRetryPlan, RefundNotPossibleError } from "../_shared/refunds.ts"
 import { logError } from "../_shared/logger.ts"
@@ -8,12 +11,6 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
-  "Access-Control-Max-Age": "86400",
-}
 
 const RETRY_CAP = 5
 
@@ -31,6 +28,7 @@ async function isAdmin(userId: string): Promise<boolean> {
 // this function ONLY re-sends the refund to Razorpay (it never cancels again
 // and never performs a manual/offline settlement).
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey, x-client-info" })
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders })
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: "Method not allowed" }), {
@@ -63,9 +61,10 @@ Deno.serve(async (req) => {
         headers: { "Content-Type": "application/json", ...corsHeaders },
       })
     }
+    if (!(await adminMfaSatisfied(supabase, req))) return adminMfaRequiredResponse(req)
 
     const rl = await checkRateLimit(user.id, "admin-retry-refund")
-    if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
     const { payment_id } = await req.json()
     if (!payment_id) {
@@ -181,7 +180,7 @@ Deno.serve(async (req) => {
         user_id: registration.user_id,
         type: "refund_initiated",
         title: "Refund Retry Initiated",
-        body: `We have retried your ₹${(amount / 100).toFixed(0)} refund with the payment provider. You will be notified once it completes.`,
+        body: `We have retried your ${rupees(Number(amount))} refund with the payment provider. You will be notified once it completes.`,
         payload: {
           payment_id: payment.id,
           registration_id: registration.id,

@@ -364,7 +364,7 @@ Deno.test("REF-005: Mobile client registers /refunds/:id and isolates historical
     "payment_detail_screen.dart must declare historyId parameter",
   )
   assert(
-    screenSrc.includes("widget.historyId != null ? 'Refund Details' : 'Payment Details'"),
-    "payment_detail_screen.dart must display Refund Details for history receipts",
+    /title: widget\.historyId != null && !hasNoRefundDue\(_payment \?\? const \{\}\)\s*\? 'Refund details'\s*: 'Payment details'/.test(screenSrc),
+    "payment_detail_screen.dart must display Refund details for history receipts, except when no refund is due",
   )
 })

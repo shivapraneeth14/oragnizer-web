@@ -1,6 +1,8 @@
+import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
-import { createClient } from "jsr:@supabase/supabase-js@2"
+import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, getClientIp, rateLimitResponse } from "../_shared/rate-limit.ts"
+import { SUSPENDED_MESSAGE } from "../_shared/organizer.ts"
 import { isDeletionPending, deletionPendingResponse } from "../_shared/deletion.ts"
 import { sendChigzoEmail } from "../_shared/send-email.ts"
 import { logError } from "../_shared/logger.ts"
@@ -9,14 +11,9 @@ const supabaseUrl = requiredEnv("SUPABASE_URL")
 const supabaseServiceKey = requiredEnv("SUPABASE_SERVICE_ROLE_KEY")
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
-  "Access-Control-Max-Age": "86400",
-}
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req, { methods: "POST, OPTIONS", headers: "Content-Type, Authorization, apikey" })
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders })
   }
@@ -30,7 +27,7 @@ Deno.serve(async (req) => {
 
   const ip = getClientIp(req)
   const rl = await checkRateLimit(ip, "create-community")
-  if (!rl.allowed) return rateLimitResponse(rl.retryAfter)
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfter, req)
 
   try {
     const authHeader = req.headers.get("Authorization")
@@ -52,7 +49,7 @@ Deno.serve(async (req) => {
     // Authenticated abuse guard keyed on the user id (cannot be spoofed by a
     // client-supplied IP header). Complements the best-effort IP check above.
     const userRl = await checkRateLimit(user.id, "create-community")
-    if (!userRl.allowed) return rateLimitResponse(userRl.retryAfter)
+    if (!userRl.allowed) return rateLimitResponse(userRl.retryAfter, req)
 
     const { data: existingOwner } = await supabase
       .from("community_members")
@@ -83,6 +80,15 @@ Deno.serve(async (req) => {
 
     if (await isDeletionPending(supabase, user.id)) return deletionPendingResponse(req)
 
+    const { data: suspended, error: suspendedErr } = await supabase.rpc("is_user_suspended", { p_user_id: user.id })
+    if (suspendedErr || suspended !== false) {
+      return new Response(JSON.stringify(suspendedErr
+        ? { error: "We could not check your account. Please try again." }
+        : { error: SUSPENDED_MESSAGE, code: "account_suspended" }), {
+        status: suspendedErr ? 503 : 403, headers: { "Content-Type": "application/json", ...corsHeaders },
+      })
+    }
+
     const {
       community_name, category, description,
       city, state, country,
@@ -101,13 +107,13 @@ Deno.serve(async (req) => {
       [contact_email, "Please enter a contact email."],
       [contact_phone, "Please enter a contact phone number."],
       [rules, "Please enter community rules."],
-      [agree18, "You must confirm you are 18 years or older."],
-      [agreeContent, "You must agree to the content guidelines."],
     ]
     for (const [value, message] of required) {
-      const missing = typeof value === "string" ? !value.trim() : !value
+      const missing = typeof value !== "string" || !value.trim()
       if (missing) errors.push(message)
     }
+    if (agree18 !== true) errors.push("You must confirm you are 18 years or older.")
+    if (agreeContent !== true) errors.push("You must agree to the content guidelines.")
 
     if (errors.length > 0) {
       return new Response(JSON.stringify({ error: errors[0] }), {
@@ -165,27 +171,11 @@ Deno.serve(async (req) => {
       }
     }
 
-    const { data: existingCommunity } = await supabase
-      .from("communities")
-      .select("id")
-      .eq("name", community_name.trim())
-      .is("deleted_at", null)
-      .maybeSingle()
-
-    if (existingCommunity) {
-      return new Response(JSON.stringify({ error: "This community name is already taken. Try another." }), {
-        status: 409, headers: { "Content-Type": "application/json", ...corsHeaders },
-      })
-    }
-
-    const { data: pendingName } = await supabase
-      .from("community_applications")
-      .select("id")
-      .ilike("community_name", community_name.trim())
-      .eq("status", "pending")
-      .maybeSingle()
-
-    if (pendingName) {
+    const { data: nameFree, error: nameError } = await supabase.rpc("community_name_available", {
+      p_name: community_name, p_user_id: user.id,
+    })
+    if (nameError) throw nameError
+    if (!nameFree) {
       return new Response(JSON.stringify({ error: "This community name is already taken. Try another." }), {
         status: 409, headers: { "Content-Type": "application/json", ...corsHeaders },
       })
@@ -291,9 +281,14 @@ You can log in to your Chigzo Organizer Portal at any time to check the live sta
 Warm regards,
 The Chigzo Team`
 
-      sendChigzoEmail(user.email, subject, body).catch((e) => {
+      // The answer does not wait for the email, but the platform must: without
+      // waitUntil it may stop the function, and the email with it.
+      const sending = sendChigzoEmail(user.email, subject, body).catch((e) => {
         logError("create-community confirmation email error", e)
       })
+      const runtime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime
+      if (runtime) runtime.waitUntil(sending)
+      else await sending
     }
 
     return new Response(JSON.stringify({
