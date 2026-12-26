@@ -4,7 +4,7 @@
 // to one layer cannot silently drift back to a full refund.
 // Run: deno test --allow-read supabase/tests/refund_fee_policy.test.ts
 
-import { assert, assertEquals } from "jsr:@std/assert"
+import { assert } from "jsr:@std/assert"
 
 const root = new URL("../../", import.meta.url)
 const read = (path: string) => Deno.readTextFile(new URL(path, root))
@@ -82,20 +82,30 @@ Deno.test("customer mobile disclosure no longer promises the fee back on organiz
 Deno.test("mobile refund displays use recorded refund, customer ticket, then full capture", async () => {
   let paymentDetail: string
   let myPayments: string
+  let shared: string
   try {
     paymentDetail = await read("apps/mobile/lib/screens/payment_detail_screen.dart")
     myPayments = await read("apps/mobile/lib/screens/my_payments_screen.dart")
+    shared = await read("apps/mobile/lib/providers/activity_provider.dart")
   } catch (err) {
     if (err instanceof Deno.errors.NotFound) return // mobile app lives in its own repo in CI
     throw err
   }
 
-  assertEquals(paymentDetail.includes("organizerSharePaise"), true)
-  assertEquals(paymentDetail.includes("refundDisplayPaise = customerTicketPaise"), true)
-  assertEquals(paymentDetail.includes("refundDisplayPaise = amountPaise"), true)
-  assertEquals(myPayments.includes("displayAmount = organizerShare"), true)
+  // Both screens take the amount from one function, so they cannot disagree.
+  assert(paymentDetail.includes("refundedAmountPaise: refundAmountOf(_payment!)"))
+  assert(myPayments.includes(": refundAmountOf(p) ?? amount"))
+  const body = shared.split("num? refundAmountOf(Map<String, dynamic> p) {")[1]?.split("\n}")[0] ?? ""
+  // The server's order: recorded refund; no ticket issued, everything; else the ticket price.
+  const steps = [
+    "if (recorded != null) return recorded;",
+    "if (share == null) return amount;",
+    "if (ticket != null) return ticket;",
+    "return fee == null ? share : (amount - fee).clamp(0, amount);",
+  ].map((line) => body.indexOf(line))
+  assert(steps.every((at, i) => at >= 0 && (i === 0 || at > steps[i - 1])), `refundAmountOf order: ${steps}`)
 
-  for (const src of [paymentDetail, myPayments]) {
+  for (const src of [paymentDetail, myPayments, shared]) {
     assert(
       !src.includes("paidAmount - platformFee"),
       "old paid-amount-minus-fee fallback must be gone",

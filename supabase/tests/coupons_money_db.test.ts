@@ -287,3 +287,31 @@ t("nothing to pay: booked without Razorpay, paid by whoever funds the coupon, ca
   const w = await world(), e = await w.ev("published", 50000), u = await user(), o = await order(w, e, u)
   assertEquals((await one("select confirm_payment_order($1,null,0,'INR',$2) r", [o.pay, `zero_${o.r.order.id}`])).r.code, "amount_mismatch")
 })
+
+t("booked twice, cancelled twice: the customer can read both sales and refunds, others cannot", async () => {
+  const w = await world(), e = await w.ev("published", 50000), u = await user()
+  const cp = (await save(w.owner, "organizer", { code: code(), discount_type: "percentage", discount_value: 10 }, comm(w))).coupon
+  let pay = "", refunds: string[] = []
+  for (const [coupon, off] of [[undefined, 0], [cp, 5000]] as const) {
+    const o = await order(w, e, u, coupon, off); assert(!o.r.error, JSON.stringify(o.r)); pay = o.pay
+    assertEquals((await capture(o)).action, "confirmed")
+    assertEquals((await cancel(o.pay, u)).ok, true)
+    const id = `rfnd_${crypto.randomUUID()}`; refunds = [...refunds, id]
+    const r = (await one("select complete_payment_refund($1,true,$2,'processed',$3,'x',false) r", [o.pay, id, 50000 - off])).r; assert(!r.error, JSON.stringify(r))
+  }
+  assertEquals((await one("select count(*)::int n from payments where id=$1", [pay])).n, 1, "the payment row is reused")
+  // Exactly the columns the website and the phone app ask for.
+  const sales = (who: string) => as(who, `select id, payment_id, razorpay_payment_id, gross_amount, platform_fee, platform_fee_gst, base_ticket_amount,
+    customer_ticket_amount, discount_amount, coupon_code_snapshot, razorpay_order_id, captured_at, created_at from payment_sales where payment_id=$1 order by captured_at`, [pay])
+  const back = (who: string) => as(who, `select h.id, h.payment_id, h.sale_id, h.source, h.razorpay_payment_id, h.razorpay_refund_id, h.amount, h.payment_amount, h.platform_fee,
+    h.refund_amount, h.organizer_clawed, h.refund_status, h.created_at, h.updated_at, h.processed_at from payment_refund_history h where h.payment_id=$1 order by h.created_at`, [pay])
+  const s: Record<string, unknown>[] = (await sales(u)).rows, h: Record<string, unknown>[] = (await back(u)).rows
+  assertEquals(s.map((r) => [r.gross_amount, r.platform_fee, r.discount_amount, r.coupon_code_snapshot]), [[53000, 3000, 0, null], [48000, 3000, 5000, cp.code]])
+  assertEquals(h.map((r) => [r.sale_id, r.refund_amount, r.refund_status, r.razorpay_refund_id]), [[s[0].id, 50000, "processed", refunds[0]], [s[1].id, 45000, "processed", refunds[1]]])
+  assertEquals(h.map((r) => r.razorpay_payment_id), s.map((r) => r.razorpay_payment_id)); assert(s[0].razorpay_payment_id !== s[1].razorpay_payment_id)
+  const stranger = await user("Stranger")
+  assertEquals([(await sales(stranger)).rows, (await back(stranger)).rows], [[], []])
+  await denied(as(null, "select id from payment_sales"), "permission denied"); await denied(as(null, "select id from payment_refund_history"), "permission denied")
+  await denied(as(u, "select platform_coupon_cost from payment_sales"), "permission denied")
+  await denied(as(u, "update payment_sales set gross_amount=1 where payment_id=$1", [pay]), "permission denied")
+})
