@@ -10,7 +10,7 @@ export const GRACE_DAYS = 30
 
 // Version of the deletion terms shown in the tick box before scheduling a
 // deletion. Stored in the deletion_requested audit row for later inspection.
-export const DELETION_POLICY_VERSION = "2026-11-20"
+export const DELETION_POLICY_VERSION = "2026-12-27"
 
 const GRACE_MS = GRACE_DAYS * 24 * 60 * 60 * 1000
 

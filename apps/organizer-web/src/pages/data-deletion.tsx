@@ -2,7 +2,7 @@ import LegalShell from "../components/legal-shell"
 
 export default function DataDeletionPage() {
   return (
-    <LegalShell title="Data Deletion" updated="November 20, 2026">
+    <LegalShell title="Data Deletion" updated="December 27, 2026">
       <p>
         You can delete your chigzo account and its data at any time. This page
         explains how, what is removed, and how long it takes.
@@ -43,7 +43,7 @@ export default function DataDeletionPage() {
         <a className="text-cluvo-primary underline" href="mailto:chigzo.app@gmail.com">
           chigzo.app@gmail.com
         </a>{" "}
-        — we will help you close or transfer the community before your account is
+        — we will help you close the community before your account is
         deleted.
       </p>
     </LegalShell>

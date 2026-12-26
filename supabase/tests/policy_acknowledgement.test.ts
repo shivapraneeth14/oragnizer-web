@@ -50,7 +50,7 @@ Deno.test("acknowledgement validation is strict and source is audit-only", () =>
 
 Deno.test("transaction and deletion versions are distinct from sign-in consent", () => {
   assertEquals(TRANSACTION_POLICY_VERSION, "2026-12-24")
-  assertEquals(DELETION_POLICY_VERSION, "2026-11-20")
+  assertEquals(DELETION_POLICY_VERSION, "2026-12-27")
 })
 
 Deno.test("payment requires and stores a per-payment acknowledgement", () => {

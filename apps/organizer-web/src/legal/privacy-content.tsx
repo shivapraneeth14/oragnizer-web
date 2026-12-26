@@ -105,8 +105,8 @@ export const privacySections: LegalSection[] = [
     heading: "5. Children",
     body: (
       <p>
-        The Services are intended for users aged 13 and older and are not directed to children
-        under 13. If you believe a child under 13 has provided us personal information,
+        The Services are intended for users aged 18 and older and are not directed to anyone
+        under 18. If you believe a person under 18 has provided us personal information,
         contact us and we will delete it.
       </p>
     ),

@@ -3,7 +3,7 @@ import { termsSections } from "../legal/terms-content"
 
 export default function TermsPage() {
   return (
-    <LegalShell title="Terms of Service" updated="August 7, 2026">
+    <LegalShell title="Terms of Service" updated="December 27, 2026">
       <p>
         These Terms of Service ("Terms") govern your use of the chigzo mobile app, the organizer
         web app, and related services (together, the "Services"), operated by chigzo ("we", "us").
