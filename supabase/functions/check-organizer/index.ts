@@ -1,3 +1,4 @@
+import { authUnavailable, AUTH_UNAVAILABLE_MESSAGE } from "../_shared/access-utils.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
@@ -43,6 +44,7 @@ Deno.serve(async (req) => {
     }
 
     const { data, error } = await anonClient.auth.getUser(token)
+    if (authUnavailable(error)) return jsonResponse({ error: AUTH_UNAVAILABLE_MESSAGE }, 503)
     if (error || !data.user) {
       return jsonResponse({ error: "Invalid or expired session." }, 401)
     }

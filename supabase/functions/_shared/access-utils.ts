@@ -11,22 +11,30 @@ export function json(req: Request, body: unknown, status = 200): Response {
   })
 }
 
-export async function getAuthUser(
+type AuthUser = { id: string; email?: string | null; email_confirmed_at?: string | null; confirmed_at?: string | null; app_metadata?: Record<string, unknown> | null }
+
+export const AUTH_UNAVAILABLE_MESSAGE = "We couldn't check your sign-in just now. Please try again."
+
+// A lookup that never got an answer (network, timeout, server error, rate limit) says nothing
+// about the token. Only a real refusal of the token means the session is invalid.
+export function authUnavailable(error: { status?: number } | null | undefined): boolean {
+  return !!error && (!error.status || error.status >= 500 || error.status === 429)
+}
+
+export async function lookupAuthUser(
   supabase: SupabaseClient,
   req: Request,
-): Promise<{ id: string; email?: string | null; email_confirmed_at?: string | null; confirmed_at?: string | null; app_metadata?: Record<string, unknown> | null } | null> {
+): Promise<{ user: AuthUser | null; unavailable: boolean }> {
   const authHeader = req.headers.get("Authorization")
-  if (!authHeader || !authHeader.startsWith("Bearer ")) return null
+  if (!authHeader || !authHeader.startsWith("Bearer ")) return { user: null, unavailable: false }
   const token = authHeader.slice(7)
   const { data, error } = await supabase.auth.getUser(token)
-  if (error || !data.user) return null
-  return data.user as unknown as {
-    id: string
-    email?: string | null
-    email_confirmed_at?: string | null
-    confirmed_at?: string | null
-    app_metadata?: Record<string, unknown> | null
-  }
+  if (error || !data.user) return { user: null, unavailable: authUnavailable(error) }
+  return { user: data.user as unknown as AuthUser, unavailable: false }
+}
+
+export async function getAuthUser(supabase: SupabaseClient, req: Request): Promise<AuthUser | null> {
+  return (await lookupAuthUser(supabase, req)).user
 }
 
 export async function isPlatformAdmin(supabase: SupabaseClient, userId: string): Promise<boolean> {

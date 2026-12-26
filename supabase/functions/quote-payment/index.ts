@@ -1,3 +1,4 @@
+import { authUnavailable, AUTH_UNAVAILABLE_MESSAGE } from "../_shared/access-utils.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
@@ -30,6 +31,7 @@ Deno.serve(async (req) => {
     const authHeader = req.headers.get("Authorization")
     if (!authHeader?.startsWith("Bearer ")) return json({ error: "Please sign in to continue." }, 401)
     const { data: { user }, error: authError } = await supabase.auth.getUser(authHeader.slice(7))
+    if (authUnavailable(authError)) return json({ error: AUTH_UNAVAILABLE_MESSAGE }, 503)
     if (authError || !user) return json({ error: "Your session has expired. Please sign in again." }, 401)
 
     const rl = await checkRateLimit(user.id, "quote-payment")

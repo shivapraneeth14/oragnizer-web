@@ -3,7 +3,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
 import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limit.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { logError } from "../_shared/logger.ts"
-import { getAuthUser, json } from "../_shared/access-utils.ts"
+import { lookupAuthUser, AUTH_UNAVAILABLE_MESSAGE, json } from "../_shared/access-utils.ts"
 
 const supabase = createClient(requiredEnv("SUPABASE_URL"), requiredEnv("SUPABASE_SERVICE_ROLE_KEY"))
 
@@ -17,7 +17,8 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405)
 
   try {
-    const user = await getAuthUser(supabase, req)
+    const { user, unavailable } = await lookupAuthUser(supabase, req)
+    if (unavailable) return json(req, { error: AUTH_UNAVAILABLE_MESSAGE }, 503)
     if (!user) return json(req, { error: "Unauthorized. Please sign in again." }, 401)
 
     const rl = await checkRateLimit(user.id, "check-in-data")

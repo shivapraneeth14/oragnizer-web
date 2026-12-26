@@ -1,3 +1,4 @@
+import { authUnavailable, AUTH_UNAVAILABLE_MESSAGE } from "../_shared/access-utils.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
@@ -20,6 +21,7 @@ Deno.serve(async (req) => {
 
     const token = authHeader.slice(7)
     const { data: { user }, error: authError } = await supabase.auth.getUser(token)
+    if (authUnavailable(authError)) return new Response(JSON.stringify({ error: AUTH_UNAVAILABLE_MESSAGE }), { status: 503, headers: { "Content-Type": "application/json", ...corsHeaders } })
     if (authError || !user) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 401, headers: { "Content-Type": "application/json", ...corsHeaders } })
 
     const rl = await checkRateLimit(user.id, "cleanup-booking")

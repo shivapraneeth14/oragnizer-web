@@ -1,3 +1,4 @@
+import { authUnavailable, AUTH_UNAVAILABLE_MESSAGE } from "../_shared/access-utils.ts"
 import { getCorsHeaders } from "../_shared/cors.ts"
 import { requiredEnv } from "../_shared/env.ts"
 import { createClient } from "jsr:@supabase/supabase-js@2.112.2"
@@ -30,6 +31,7 @@ Deno.serve(async (req) => {
   if (!jwt) return json({ error: "Missing bearer token." }, 401)
 
   const { data: userData, error: userError } = await supabase.auth.getUser(jwt)
+  if (authUnavailable(userError)) return json({ error: AUTH_UNAVAILABLE_MESSAGE }, 503)
   if (userError || !userData.user) {
     return json({ error: "Invalid or expired token." }, 401)
   }
