@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.x
+          deno-version: v2.9.10
       - name: Type check every edge function against the locked versions
         run: deno check --frozen --node-modules-dir=none supabase/functions/*/index.ts
       - run: deno test --allow-read --allow-env --allow-net=127.0.0.1 --frozen --node-modules-dir=none supabase/tests supabase/functions/_shared
@@ -142,7 +142,7 @@ jobs:
         run: supabase db lint --local --fail-on error
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.x
+          deno-version: v2.9.10
       - name: Money, booking, access and account tests on the migrated database
         env:
           CHECKOUT_TEST_DB_URL: postgresql://supabase_admin:postgres@127.0.0.1:54322/postgres

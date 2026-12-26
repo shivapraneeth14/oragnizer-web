@@ -151,10 +151,11 @@ jobs:
       - name: Setup Deno
         uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.x
+          deno-version: v2.9.10
 
       - name: Pre-flight contract tests & migration gate
-        run: deno test --allow-read --allow-env --no-lock --node-modules-dir=none supabase/tests
+        # Exactly the command of ci.yml: the locked versions CI passed with, never newer ones.
+        run: deno test --allow-read --allow-env --allow-net=127.0.0.1 --frozen --node-modules-dir=none supabase/tests supabase/functions/_shared
 
   production-gate:
     name: Production Environment Protection Gate
