@@ -143,10 +143,69 @@ t("event editors cannot move, oversell, fake counters, cancel, delete or edit af
   await denied(as(s, "update events set end_date=now()+interval '5 days' where id=$1", [e]), "has ended")
   const ins = `insert into events(community_id,created_by,title,description,category,location,latitude,longitude,start_date,end_date,status,price)
     values ($1,$2,'N','D','Music',$3,1,1,now()+interval '1 day',now()+interval '2 days','published',0) returning created_by`
-  assertEquals((await as(s, ins, [w.c, w.owner, "Hall"]).catch(async () => {
-    await as(s, ins.replace(" returning created_by", ""), [w.c, w.owner, "Hall"]); return { rows: await q("select created_by from events where community_id=$1 and title='N'", [w.c]) }
-  })).rows[0].created_by, s)
+  assertEquals((await as(s, ins, [w.c, w.owner, "Hall"])).rows[0].created_by, s)
   await denied(as(s, ins, [w.c, s, " "]), "Venue")
+})
+
+// The organizer site saves with insert(...).select("id"), so the new row must also pass a read policy.
+const create = (u: string | null, c: string, status = "draft") => as(u, `insert into events(community_id,title,description,category,location,latitude,longitude,start_date,end_date,status,price)
+  values ($1,'New','D','Music','Hall',1,1,now()+interval '2 days',now()+interval '3 days',$2,0) returning id`, [c, status])
+const RLS = 'new row violates row-level security policy for table "events"'
+
+t("staff who may create events save drafts and publish, also in a hidden community", async () => {
+  const w = await world()
+  const co = await user("Co"); await w.grant(co, ["events.create", "events.view", "events.edit"])
+  const only = await user("Only"); await w.grant(only, ["events.create"])
+  for (const hidden of [false, true]) {
+    await side("update communities set is_hidden=$2 where id=$1", [w.c, hidden])
+    for (const u of [co, only, w.owner]) for (const status of ["draft", "published"]) {
+      const { rows } = await create(u, w.c, status)
+      assertEquals(rows.length, 1, `hidden=${hidden} ${status}`)
+      assertEquals((await as(u, "select status from events where id=$1", [rows[0].id])).rows, [{ status }])
+    }
+  }
+  const d = (await create(co, w.c)).rows[0].id
+  assertEquals((await as(co, "update events set status='published' where id=$1 returning id", [d])).rowCount, 1)
+  await denied(create(co, w.c, "cancelled"), "cannot be set directly")
+})
+
+t("nobody else can create an event, or see or delete another's draft", async () => {
+  const w = await world(), other = await world(); const d = await w.ev("draft"), d2 = await w.ev("draft")
+  const co = await user("Co"); await w.grant(co, ["events.create", "events.view", "events.edit"])
+  const oneEvent = await user("One"); await w.grant(oneEvent, ["events.view", "events.edit"], d)
+  const viewer = await user("View"); await w.grant(viewer, ["events.view"])
+  const revoked = await user("Revoked"); const g1 = await w.grant(revoked, ["events.create"]); await side("update organizer_access_grants set revoked_at=now() where id=$1", [g1])
+  const expired = await user("Expired"); const g2 = await w.grant(expired, ["events.create"]); await side("update organizer_access_grants set expires_at=now()-interval '1 minute' where id=$1", [g2])
+  const suspended = await user("Suspended"); await w.grant(suspended, ["events.create"]); await side("update profiles set suspended_at=now() where id=$1", [suspended])
+  const stranger = await user("Stranger")
+  for (const status of ["draft", "published"]) {
+    await denied(create(co, other.c, status), RLS)
+    for (const u of [oneEvent, viewer, revoked, expired, suspended, stranger, other.owner]) await denied(create(u, w.c, status), RLS)
+    await denied(create(null, w.c, status), "permission denied")
+  }
+  assertEquals((await one("select count(*)::int n from events where title='New' and community_id=any($1)", [[w.c, other.c]])).n, 0)
+
+  const sees = async (u: string | null) => (await as(u, "select id from events where id=any($1)", [[d, d2]])).rowCount
+  for (const u of [co, viewer, w.owner]) assertEquals(await sees(u), 2)
+  assertEquals((await as(oneEvent, "select id from events where id=any($1)", [[d, d2]])).rows, [{ id: d }])
+  for (const u of [revoked, expired, suspended, stranger, other.owner, null]) assertEquals(await sees(u), 0)
+
+  assertEquals((await as(co, "delete from events where id=$1", [d])).rowCount, 0)
+  await denied(as(co, "update events set community_id=$2 where id=$1", [d, other.c]), "permission denied")
+  assertEquals((await as(w.owner, "delete from events where id=$1", [d])).rowCount, 1)
+})
+
+t("the read rule for new events gives the same answer for existing ones", async () => {
+  const w = await world(), other = await world(); const ids = [await w.ev(), await w.ev("draft"), await other.ev("draft")]
+  await side("update events set deleted_at=now() where id=$1", [ids[0]])
+  const people = [w.owner, other.owner]
+  for (const [perms, event] of [[["events.create"], null], [["events.view"], null], [["events.edit"], ids[1]]] as [string[], string | null][]) {
+    const u = await user(); await w.grant(u, perms, event); people.push(u)
+  }
+  const { n, differ, yes } = await one(`select count(*)::int n, count(*) filter (where a is distinct from b)::int differ, count(*) filter (where b)::int yes from
+    (select user_has_event_permission(u,e.id,'events.create') a, user_has_community_permission(u,e.community_id,'events.create') b
+     from unnest($1::uuid[]) u, events e where e.id=any($2)) x`, [people, ids])
+  assertEquals([n, differ, yes], [15, 0, 5])
 })
 
 t("discussions: moderators remove but never rewrite; the owner is protected; restrictions hold", async () => {
