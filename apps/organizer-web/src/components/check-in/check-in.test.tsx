@@ -37,10 +37,9 @@ describe("CheckIn (Attendee Verification & Ticket Check-In)", () => {
       />
     )
 
-    // Should automatically switch to manual entry mode
-    await waitFor(() => {
-      expect(screen.getByText(/Enter the QR code value manually/i)).toBeInTheDocument()
-    })
+    // The reason stays visible, and typing is one tap away.
+    expect(await screen.findByText("The camera is blocked")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Type code" }))
 
     // Enter manual code
     const input = screen.getByPlaceholderText(/QR code value\.\.\./i)
@@ -50,5 +49,7 @@ describe("CheckIn (Attendee Verification & Ticket Check-In)", () => {
     await user.click(submitBtn)
 
     expect(mockOnScan).toHaveBeenCalledWith("QR_TOKEN_MANUAL_456")
+    // The window stays open for the next code.
+    expect(mockOnClose).not.toHaveBeenCalled()
   })
 })

@@ -138,7 +138,12 @@ export default function CheckInPanel({ communityId, canScan, canView }: Props) {
       if (canView) void loadRecords()
       if (lookupSearched) void runLookup()
     } catch (err) {
-      setScanResult({ success: false, message: err instanceof AccessApiError ? err.message : "Check-in failed. Try again." })
+      const known = err instanceof AccessApiError
+      setScanResult({
+        success: false,
+        message: known ? err.message : "Check-in failed. Try again.",
+        retry: !known || err.status === 0 || err.status >= 500,
+      })
     } finally {
       setScanning(false)
       void refreshEvents()
@@ -353,9 +358,15 @@ export default function CheckInPanel({ communityId, canScan, canView }: Props) {
       )}
 
       {scanOpen && (
-        <ScanModal open onClose={() => setScanOpen(false)} onScan={(code) => void handleCheckIn({ qrCode: code })} />
+        <ScanModal
+          open
+          onClose={() => setScanOpen(false)}
+          onScan={(code) => handleCheckIn({ qrCode: code })}
+          result={scanResult}
+          onDismissResult={() => setScanResult(null)}
+        />
       )}
-      <ScanResultOverlay result={scanResult} onDismiss={() => setScanResult(null)} />
+      {!scanOpen && <ScanResultOverlay result={scanResult} onDismiss={() => setScanResult(null)} />}
     </div>
   )
 }

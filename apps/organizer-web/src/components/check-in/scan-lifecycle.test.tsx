@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, waitFor } from "@testing-library/react"
+import { fireEvent, render, waitFor } from "@testing-library/react"
 import ScanModal from "./scan-modal"
 
 const h = vi.hoisted(() => ({
@@ -83,13 +83,19 @@ describe("ScanModal camera lifecycle", () => {
     expect(h.state.startCalls).toBe(1)
   })
 
-  it("falls back to manual entry when the camera cannot start", async () => {
+  it("shows why the camera is blocked, releases it, and starts again on Try again", async () => {
     h.state.startImpl = () => Promise.reject(new Error("Camera Permission denied"))
 
-    const { findByText } = render(<ScanModal open {...props} />)
-    const manual = await findByText(/Enter the QR code value manually/i)
+    const { findByText, getByRole, queryByText } = render(<ScanModal open {...props} />)
+    await findByText("The camera is blocked")
+    await findByText("Tap Permissions, then Camera")
+    expect(h.state.stopCalls).toBeGreaterThan(0)
+    // Blocked for one camera means blocked for all of them.
+    expect(h.state.startCalls).toBe(1)
 
-    expect(manual).toBeTruthy()
-    await waitFor(() => expect(h.state.stopCalls).toBeGreaterThan(0))
+    h.state.startImpl = () => Promise.resolve()
+    fireEvent.click(getByRole("button", { name: "Try again" }))
+    await findByText(/Point camera at/)
+    expect(queryByText("The camera is blocked")).toBeNull()
   })
 })

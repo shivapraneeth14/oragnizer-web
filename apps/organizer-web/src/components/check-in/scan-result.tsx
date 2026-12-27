@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 import Dialog from "../dialog"
 
 export interface ScanResult {
@@ -7,6 +7,8 @@ export interface ScanResult {
   attendee_name?: string
   event_title?: string
   already_checked_in?: boolean
+  /** The server gave no answer, so the same ticket may be scanned again at once. */
+  retry?: boolean
 }
 
 interface Props {
@@ -14,59 +16,66 @@ interface Props {
   onDismiss: () => void
 }
 
-export default function ScanResultOverlay({ result, onDismiss }: Props) {
+const VISIBLE_MS = 2000
+
+/** The message after a check-in. Closes by itself, with the cross, or with a tap. */
+export function ScanMessage({ result, onDismiss }: { result: ScanResult; onDismiss: () => void }) {
+  // The parent re-renders while the message is open; that must not restart the time.
+  const onDismissRef = useRef(onDismiss)
   useEffect(() => {
-    if (!result) return
-    const timer = setTimeout(onDismiss, result.success ? 4000 : 3000)
+    onDismissRef.current = onDismiss
+  }, [onDismiss])
+  useEffect(() => {
+    const timer = setTimeout(() => onDismissRef.current(), VISIBLE_MS)
     return () => clearTimeout(timer)
-  }, [result, onDismiss])
+  }, [result])
 
-  if (!result) return null
-
-  const isAlreadyScanned = result.already_checked_in
-  const isWrongEvent = !result.success && result.message.toLowerCase().includes("wrong event")
-  const isOtherOrganizer = !result.success && (
-    result.message.toLowerCase().includes("another organizer") ||
-    result.message.toLowerCase().includes("another community")
-  )
-
-  const bgColor = result.success && !isAlreadyScanned
-    ? "bg-green-500"
-    : isAlreadyScanned
-      ? "bg-yellow-500"
-      : "bg-red-500"
-
-  const icon = result.success && !isAlreadyScanned
-    ? "✅"
-    : isAlreadyScanned
-      ? "⚠️"
-      : "❌"
-
-  const title = result.success && !isAlreadyScanned
+  const text = result.message.toLowerCase()
+  const checkedIn = result.success && !result.already_checked_in
+  const title = checkedIn
     ? "Checked In"
-    : isAlreadyScanned
+    : result.already_checked_in
       ? "Already Scanned"
-      : isWrongEvent
+      : text.includes("wrong event")
         ? "Wrong Event"
-        : isOtherOrganizer
+        : text.includes("another organizer") || text.includes("another community")
           ? "Invalid Ticket"
           : "Failed"
+  const color = checkedIn ? "bg-success" : result.already_checked_in ? "bg-warning" : "bg-error"
 
   return (
+    <div
+      role="status"
+      onClick={onDismiss}
+      className={`${color} flex w-full cursor-pointer items-start gap-2 rounded-xl py-3 pl-4 pr-1 text-left text-white shadow-[var(--shadow-strong)]`}
+    >
+      <div className="min-w-0 flex-1 break-words">
+        <p id="scan-result-title" className="font-display text-lg font-bold">{title}</p>
+        {result.attendee_name && <p className="text-base font-semibold">{result.attendee_name}</p>}
+        <p className="text-sm">{result.message}</p>
+        {result.event_title && <p className="text-sm">{result.event_title}</p>}
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Close message"
+        className="-mt-2 flex h-11 w-11 shrink-0 items-center justify-center"
+      >
+        <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+  )
+}
+
+/** The same message on its own, for a check-in made outside the scan window. */
+export default function ScanResultOverlay({ result, onDismiss }: Props) {
+  if (!result) return null
+  return (
     <Dialog onClose={onDismiss} labelledBy="scan-result-title" backdrop="dark">
-      <div className={`${bgColor} max-w-sm rounded-2xl p-8 text-center text-white shadow-2xl`}>
-        <div className="text-5xl mb-4">{icon}</div>
-        <h3 id="scan-result-title" className="text-xl font-bold mb-2">
-          {title}
-        </h3>
-        <p className="text-sm opacity-90 mb-1">{result.message}</p>
-        {result.attendee_name && (
-          <p className="text-lg font-semibold mt-2">{result.attendee_name}</p>
-        )}
-        {result.event_title && (
-          <p className="text-sm opacity-75">{result.event_title}</p>
-        )}
-        <p className="text-xs opacity-50 mt-4">Tap anywhere to dismiss</p>
+      <div className="w-full max-w-sm">
+        <ScanMessage result={result} onDismiss={onDismiss} />
       </div>
     </Dialog>
   )
