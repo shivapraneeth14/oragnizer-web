@@ -32,13 +32,15 @@ export function ScanMessage({ result, onDismiss }: { result: ScanResult; onDismi
 
   const text = result.message.toLowerCase()
   const checkedIn = result.success && !result.already_checked_in
+  const isWrongEvent = text.includes("wrong event")
+  const isOtherOrganizer = text.includes("another organizer") || text.includes("another community")
   const title = checkedIn
     ? "Checked In"
     : result.already_checked_in
       ? "Already Scanned"
-      : text.includes("wrong event")
+      : isWrongEvent
         ? "Wrong Event"
-        : text.includes("another organizer") || text.includes("another community")
+        : isOtherOrganizer
           ? "Invalid Ticket"
           : "Failed"
   const color = checkedIn ? "bg-success" : result.already_checked_in ? "bg-warning" : "bg-error"
