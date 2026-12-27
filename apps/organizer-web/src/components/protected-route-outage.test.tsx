@@ -43,7 +43,7 @@ describe("organizer session check answers", () => {
   })
 
   it("still opens for an organizer", async () => {
-    answer(200, { organizer: true })
+    answer(200, { organizer: true, upToDate: true })
     expect(await screen.findByText("Secret Dashboard")).toBeInTheDocument()
     expect(blockSession).not.toHaveBeenCalled()
   })

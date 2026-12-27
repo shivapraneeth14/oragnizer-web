@@ -104,3 +104,27 @@ export async function checkOrganizerSession(
     }
   }
 }
+
+/**
+ * True when the organizer has accepted the CURRENT policy version. Used by the
+ * landing page and by every protected page, so neither is a way around it.
+ */
+export async function organizerConsentUpToDate(token: string | undefined): Promise<boolean> {
+  if (!token) return false
+  try {
+    const res = await fetch(`${env.supabaseUrl}/functions/v1/record-consent`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    // Server reachable but rejected — treat as not up to date so the user can
+    // re-accept (record-consent POST is idempotent).
+    if (!res.ok) return false
+    const data = await res.json().catch(() => ({}))
+    return data?.upToDate === true
+  } catch {
+    // Network error: fail open to avoid locking the organizer out offline.
+    // Server-side booking/payment functions still enforce the presence of a
+    // consent record.
+    return true
+  }
+}

@@ -9,6 +9,7 @@ import WaitingForApproval, { type CommunityApplicationData } from "../components
 import type { CommunityData } from "../components/community-details-form"
 import { takePostLoginPath } from "../lib/post-login"
 import { SectionLoader } from "../components/loaders"
+import { organizerConsentUpToDate } from "../supabase-fetch"
 
 const NewUserFlow = lazy(() => import("../components/new-user-flow"))
 
@@ -112,30 +113,8 @@ export default function LandingPage() {
         // Organizer consent gate: existing organizers must have a consent
         // record for the CURRENT policy version before entering the dashboard
         // (closes the "existing organizer skips the terms checkbox" bypass).
-        let upToDate = false
-        try {
-          const { data: { session } } = await supabase.auth.getSession()
-          if (session?.access_token) {
-            const { env } = await import("../config")
-            const res = await fetch(`${env.supabaseUrl}/functions/v1/record-consent`, {
-              method: "GET",
-              headers: { Authorization: `Bearer ${session.access_token}` },
-            })
-            if (res.ok) {
-              const data = await res.json().catch(() => ({}))
-              upToDate = data?.upToDate === true
-            } else {
-              // Server reachable but rejected — treat as not up to date so
-              // the user can re-accept (record-consent POST is idempotent).
-              upToDate = false
-            }
-          }
-        } catch {
-          // Network error: fail open to the dashboard to avoid locking the
-          // organizer out offline. Server-side booking/payment functions
-          // still enforce the presence of a consent record.
-          upToDate = true
-        }
+        const { data: { session } } = await supabase.auth.getSession()
+        const upToDate = await organizerConsentUpToDate(session?.access_token)
         if (runId !== runIdRef.current) return
         if (upToDate) {
           window.location.href = takePostLoginPath()

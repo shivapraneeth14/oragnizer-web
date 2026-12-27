@@ -3,6 +3,7 @@ import { Navigate, useLocation } from "react-router-dom"
 import { useAuth } from "../auth-context"
 import { supabaseFetch } from "../supabase-fetch"
 import { rememberPostLoginPath } from "../lib/post-login"
+import OrganizerConsentGate from "./organizer-consent-gate"
 
 export default function ProtectedRoute({ children }: { children: ReactNode }) {
   const { session, loading, blockSession } = useAuth()
@@ -12,6 +13,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
   const [verifiedUserId, setVerifiedUserId] = useState<string | null | undefined>(undefined)
   const [verifyError, setVerifyError] = useState<string | null>(null)
   const [deletionGrace, setDeletionGrace] = useState(false)
+  const [consentNeeded, setConsentNeeded] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
   const allowedRef = useRef<boolean | null>(null)
   const verifiedUserIdRef = useRef<string | null | undefined>(undefined)
@@ -27,6 +29,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
       setChecking(false)
       setVerifyError(null)
       setDeletionGrace(false)
+      setConsentNeeded(false)
       return
     }
 
@@ -43,6 +46,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
       setVerifiedUserId(undefined)
       setChecking(true)
       setDeletionGrace(false)
+      setConsentNeeded(false)
     }
     setVerifyError(null)
 
@@ -60,8 +64,12 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
     }
 
     ;(async () => {
-      const { checkOrganizerSession } = await import("../supabase-fetch")
+      const { checkOrganizerSession, organizerConsentUpToDate } = await import("../supabase-fetch")
       const verdict = await checkOrganizerSession(session.access_token)
+      if (cancelled) return
+      // Only on opening the page: a token refresh must not close an open form.
+      const agreed = !verdict.ok || !verdict.organizer || silentRecheck ||
+        await organizerConsentUpToDate(session.access_token)
       if (cancelled) return
       setChecking(false)
       if (verdict.deletionGrace) {
@@ -78,6 +86,9 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
       } else if (!verdict.ok) {
         // Reached the server, session rejected (invalid/expired).
         await blockSession(verdict.error ?? verdict.message)
+        deny()
+      } else if (!agreed) {
+        setConsentNeeded(true)
         deny()
       } else {
         approve()
@@ -194,6 +205,18 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
               Sign out
             </button>
           </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (session && consentNeeded) {
+    // Accepting reloads the page the organizer asked for.
+    rememberPostLoginPath(location.pathname)
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-neutral-50 p-6">
+        <div className="chigzo-card chigzo-card-shadow w-full max-w-2xl p-6 sm:p-8">
+          <OrganizerConsentGate onBack={() => {}} />
         </div>
       </div>
     )
