@@ -26,6 +26,7 @@ export default function PaymentAccounts({ communityId }: Props) {
   const [accountNumber, setAccountNumber] = useState("")
   const [label, setLabel] = useState("")
   const [savingBeneficiary, setSavingBeneficiary] = useState(false)
+  const [switchingId, setSwitchingId] = useState<string | null>(null)
 
   const [error, setError] = useState("")
 
@@ -77,20 +78,26 @@ export default function PaymentAccounts({ communityId }: Props) {
     }
   }
 
-  const handleSwitchBeneficiary = async (beneficiaryId: string) => {
+  const handleSwitchBeneficiary = async (beneficiary: Beneficiary) => {
+    if (switchingId) return
+    const name = beneficiary.label || beneficiary.account_holder
+    if (!window.confirm(`Use "${name}" (${beneficiary.bank_account_number}) for payouts?`)) return
+    setSwitchingId(beneficiary.id)
     setError("")
     try {
       const token = (await supabase.auth.getSession()).data.session?.access_token
       if (!token) { setError("Not authenticated"); return }
       const res = await supabaseFetch("/functions/v1/switch-active-beneficiary", token, {
         community_id: communityId,
-        beneficiary_id: beneficiaryId,
+        beneficiary_id: beneficiary.id,
       })
       const data = await res.json()
-      if (!res.ok) { setError(data.error || "Failed to switch"); return }
-      loadBeneficiaries()
+      if (!res.ok) setError(data.error || "Failed to switch")
     } catch {
       setError("Something went wrong")
+    } finally {
+      // Also after an error: the answer may be lost although the change was saved.
+      try { await loadBeneficiaries() } finally { setSwitchingId(null) }
     }
   }
 
@@ -123,33 +130,39 @@ export default function PaymentAccounts({ communityId }: Props) {
 
       <div className="mt-6 space-y-2">
         {beneficiaries.map((b) => (
-          <div key={b.id} className={`flex items-center justify-between rounded-lg border p-3 text-sm ${b.is_active ? "border-cluvo-primary bg-cluvo-primary/5" : "border-neutral-200"}`}>
-            <div className="flex items-center gap-3 min-w-0">
+          <div key={b.id} className={`flex items-center rounded-lg border text-sm ${b.is_active ? "border-cluvo-primary bg-cluvo-primary/5" : "border-neutral-200 hover:border-cluvo-primary/50"}`}>
+            <label className={`flex min-w-0 flex-1 items-center gap-3 p-3 ${b.is_active ? "" : switchingId ? "cursor-wait" : "cursor-pointer"}`}>
               <input
                 type="radio"
                 name="active_beneficiary"
                 checked={b.is_active}
-                onChange={() => handleSwitchBeneficiary(b.id)}
+                disabled={switchingId !== null}
+                onChange={() => handleSwitchBeneficiary(b)}
                 className="shrink-0 accent-cluvo-primary"
               />
-              <div className="min-w-0">
-                <p className="font-medium text-neutral-800 truncate">{b.label || b.account_holder}</p>
-                <p className="text-xs text-neutral-500 truncate">{b.account_holder} · {b.bank_ifsc} · {b.bank_account_number}</p>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-neutral-800 truncate">{b.label || b.account_holder}</span>
+                <span className="block text-xs text-neutral-500 truncate">{b.account_holder} · {b.bank_ifsc} · {b.bank_account_number}</span>
                 {b.is_active && b.has_full_number === false && (
-                  <p className="text-xs text-amber-700">Add this account again so we have its full number for payouts.</p>
+                  <span className="block text-xs text-amber-700">Add this account again so we have its full number for payouts.</span>
                 )}
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {!b.is_active && (
-                <button
-                  onClick={() => handleRemoveBeneficiary(b)}
-                  className="text-xs text-red-500 hover:text-red-700"
-                >
-                  Remove
-                </button>
+              </span>
+              {switchingId === b.id ? (
+                <span role="status" className="shrink-0 text-xs text-neutral-500">Changing…</span>
+              ) : b.is_active && (
+                <span className="shrink-0 rounded-full bg-cluvo-primary/10 px-2 py-0.5 text-xs font-semibold text-cluvo-primary">Active</span>
               )}
-            </div>
+            </label>
+            {!b.is_active && (
+              <button
+                type="button"
+                disabled={switchingId !== null}
+                onClick={() => handleRemoveBeneficiary(b)}
+                className="shrink-0 self-stretch px-3 text-xs text-red-500 hover:text-red-700 disabled:opacity-50"
+              >
+                Remove
+              </button>
+            )}
           </div>
         ))}
         {beneficiaries.length === 0 && (
