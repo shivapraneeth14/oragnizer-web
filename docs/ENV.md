@@ -80,8 +80,8 @@ instead of the admin dashboard (same for `/reset-password` links).
 |---|---|
 | `VITE_SUPABASE_URL` | Supabase REST/graphql endpoint |
 | `VITE_SUPABASE_ANON_KEY` | Supabase anon/publishable key (also used to call the signing function) |
-| `VITE_APP_DEEPLINK_BASE` | Mobile deep link base for share links (`chigzo://`) |
-| `VITE_APP_URL` | Web share base URL |
+| `VITE_APP_DEEPLINK_BASE` | App scheme (`chigzo://`); required, but no longer used for shared links |
+| `VITE_APP_URL` | Base URL of shared links, on every device: the public website (`https://chigzo.com`) |
 
 ### apps/admin-web — required (refuses to start without ALL of these)
 
