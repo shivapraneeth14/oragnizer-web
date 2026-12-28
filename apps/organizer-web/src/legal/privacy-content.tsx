@@ -85,9 +85,11 @@ export const privacySections: LegalSection[] = [
     body: (
       <>
         <p>
-          You can delete your account at any time from the app (Profile → Delete Account). When
-          you do, we permanently remove your profile, wishlist, reviews, notifications, and
-          community memberships. Registration and payment records and audit logs are retained
+          You can delete your account at any time from the app (Profile → Delete Account).
+          Deletion uses a 30-day grace period: your account is scheduled and you are signed out,
+          and if you log back in within 30 days you can cancel the deletion. After 30 days we
+          permanently remove your profile, wishlist, reviews, notifications, and community
+          memberships. Registration and payment records and audit logs are retained
           for legal and financial purposes (for example, tax and refund records) with your
           personal identifiers removed or unlinked so they can no longer be traced to you.
         </p>
