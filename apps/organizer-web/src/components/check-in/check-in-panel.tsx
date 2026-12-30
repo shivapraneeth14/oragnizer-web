@@ -12,6 +12,7 @@ import {
   type CheckInEventData,
 } from "../../lib/access-api"
 import { formatTime } from "../../lib/access"
+import { downloadGuestList } from "../../lib/guest-list"
 
 interface Props {
   communityId: string
@@ -31,6 +32,9 @@ export default function CheckInPanel({ communityId, canScan, canView }: Props) {
   const [recordsError, setRecordsError] = useState<string | null>(null)
   const [recordSearch, setRecordSearch] = useState("")
   const [recordQuery, setRecordQuery] = useState("")
+
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
 
   const [scanOpen, setScanOpen] = useState(false)
   const [scanResult, setScanResult] = useState<ScanResult | null>(null)
@@ -112,6 +116,21 @@ export default function CheckInPanel({ communityId, canScan, canView }: Props) {
   const stats = selectedEvent
     ? { total: selectedEvent.total, checkedIn: selectedEvent.checked_in }
     : { total: events.reduce((s, e) => s + e.total, 0), checkedIn: events.reduce((s, e) => s + e.checked_in, 0) }
+
+  // A guest list is always for one event.
+  const listEvent = selectedEvent ?? (events.length === 1 ? events[0] : null)
+  const runDownload = async () => {
+    if (!listEvent) return
+    setDownloading(true)
+    setDownloadError(null)
+    try {
+      await downloadGuestList(communityId, listEvent)
+    } catch (err) {
+      setDownloadError(err instanceof Error && err.message ? err.message : "Could not download the guest list. Try again.")
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   const runLookup = useCallback(async () => {
     const q = lookupQuery.trim()
@@ -293,6 +312,20 @@ export default function CheckInPanel({ communityId, canScan, canView }: Props) {
               >
                 {recordsLoading ? "Loading…" : "Refresh"}
               </button>
+            </div>
+            <div className="mb-3">
+              <button
+                type="button"
+                onClick={() => void runDownload()}
+                disabled={!listEvent?.can_view || downloading}
+                className="chigzo-btn chigzo-btn-outline w-full sm:w-auto"
+              >
+                {downloading ? "Preparing…" : "Download guest list"}
+              </button>
+              {!listEvent && events.length > 1 && (
+                <p className="mt-1 text-xs text-neutral-500">Choose one event above to download its guest list.</p>
+              )}
+              {downloadError && <p role="alert" className="mt-1 text-xs text-red-600">{downloadError}</p>}
             </div>
             <input
               type="text"

@@ -17,9 +17,10 @@ const h = vi.hoisted(() => {
     mockRecords: vi.fn(),
     mockLookup: vi.fn(),
     mockSubmit: vi.fn(),
+    mockDownload: vi.fn(),
   }
 })
-const { MockAccessApiError, mockEvents, mockRecords, mockLookup, mockSubmit } = h
+const { MockAccessApiError, mockEvents, mockRecords, mockLookup, mockSubmit, mockDownload } = h
 
 vi.mock("../../lib/access-api", () => ({
   AccessApiError: h.MockAccessApiError,
@@ -28,6 +29,8 @@ vi.mock("../../lib/access-api", () => ({
   lookupCheckInAttendees: (...args: unknown[]) => h.mockLookup(...args),
   submitCheckIn: (...args: unknown[]) => h.mockSubmit(...args),
 }))
+
+vi.mock("../../lib/guest-list", () => ({ downloadGuestList: (...args: unknown[]) => h.mockDownload(...args) }))
 
 vi.mock("../../supabase", () => ({
   supabase: {
@@ -122,5 +125,38 @@ describe("CheckInPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Load more (1 of 2)" }))
     expect(await screen.findByText("Second Guest")).toBeInTheDocument()
     expect(screen.getByText("First Guest")).toBeInTheDocument()
+  })
+
+  const event = (id: string, title: string, can_view = true) =>
+    ({ id, title, start_date: new Date().toISOString(), total: 1, checked_in: 0, can_scan: true, can_view })
+
+  it("downloads the guest list of the chosen event only", async () => {
+    const user = userEvent.setup()
+    mockEvents.mockResolvedValue([event("e1", "Party"), event("e2", "Concert")])
+    render(<CheckInPanel communityId="c1" canScan canView />)
+    const button = await screen.findByRole("button", { name: "Download guest list" })
+    expect(button).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText("Event"), "e2")
+    await user.click(button)
+    expect(mockDownload).toHaveBeenCalledTimes(1)
+    expect(mockDownload).toHaveBeenCalledWith("c1", expect.objectContaining({ id: "e2" }))
+  })
+
+  it("offers no guest list to people who may only scan", async () => {
+    render(<CheckInPanel communityId="c1" canScan canView={false} />)
+    await screen.findByRole("button", { name: /Scan/i })
+    expect(screen.queryByRole("button", { name: "Download guest list" })).not.toBeInTheDocument()
+  })
+
+  it("does not offer it for an event whose check-ins may not be viewed, and shows a failure", async () => {
+    const user = userEvent.setup()
+    mockEvents.mockResolvedValue([event("e1", "Party", false), event("e2", "Concert")])
+    mockDownload.mockRejectedValue(new Error("You don't have permission to do that."))
+    render(<CheckInPanel communityId="c1" canScan canView />)
+    await user.selectOptions(await screen.findByLabelText("Event"), "e1")
+    expect(screen.getByRole("button", { name: "Download guest list" })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText("Event"), "e2")
+    await user.click(screen.getByRole("button", { name: "Download guest list" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("permission")
   })
 })
