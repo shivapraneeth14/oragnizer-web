@@ -6,6 +6,7 @@ import type { EventFormData, DescriptionFields } from "../../hooks/use-events"
 import { emptyForm, composeDescription, parseDescription, emptyDescriptionFields, toDatetimeLocal } from "../../hooks/use-events"
 import DropdownSelect from "../dropdown-select"
 import Dialog from "../dialog"
+import PhotoAdjust, { WIDE_PHOTO_HINT } from "../photo-adjust"
 
 interface Props {
   initial?: EventFormData
@@ -40,6 +41,7 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
   const [imageProgress, setImageProgress] = useState<number | null>(null)
   const [imageProcessing, setImageProcessing] = useState(false)
   const [imageError, setImageError] = useState<string | null>(null)
+  const [chosenPhoto, setChosenPhoto] = useState<File | null>(null)
   const [videoUploading, setVideoUploading] = useState(false)
   const [videoProgress, setVideoProgress] = useState<number | null>(null)
   const [videoProcessing, setVideoProcessing] = useState(false)
@@ -118,9 +120,16 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
     imageAbortRef.current = null
   }
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const choosePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    setImageError(null)
+    setChosenPhoto(file)
+    e.target.value = ""
+  }
+
+  const uploadPhoto = async (file: File) => {
+    setChosenPhoto(null)
     const controller = new AbortController()
     imageAbortRef.current = controller
     setImageError(null)
@@ -148,7 +157,6 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
         setImageProgress(null)
         setImageProcessing(false)
       }
-      e.target.value = ""
     }
   }
 
@@ -310,7 +318,7 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
           {/* Image */}
           <div>
             <label className="mb-1 block text-xs font-medium text-neutral-500">Event Image</label>
-            <input ref={inputRef} type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+            <input ref={inputRef} type="file" accept="image/*" onChange={choosePhoto} className="hidden" />
             <div className="flex items-center gap-3">
               <div className="relative flex h-20 w-32 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50">
                 {form.image_url ? (
@@ -361,7 +369,8 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
               </div>
             </div>
             {imageError && <p className="mt-1.5 text-xs text-red-500">{imageError}</p>}
-            <p className="mt-1 text-[11px] text-neutral-500">JPEG, PNG, WebP or GIF · up to 10 MB</p>
+            <p className="mt-1 text-[11px] text-neutral-500">{WIDE_PHOTO_HINT}</p>
+            <p className="mt-0.5 text-[11px] text-neutral-500">JPEG, PNG, WebP or GIF · up to 10 MB</p>
           </div>
 
           {/* Video (optional) */}
@@ -685,6 +694,15 @@ export default function EventForm({ initial, communityId, eventId, bookings = 0,
             </div>
           )}
         </form>
+        {chosenPhoto && (
+          <PhotoAdjust
+            file={chosenPhoto}
+            kind="event"
+            onUse={(photo) => void uploadPhoto(photo)}
+            onCancel={() => setChosenPhoto(null)}
+            onError={(message) => { setChosenPhoto(null); setImageError(message) }}
+          />
+        )}
       </div>
     </Dialog>
   )

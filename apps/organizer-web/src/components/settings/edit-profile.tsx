@@ -3,6 +3,7 @@ import { useAuth } from "../../auth-context"
 import { useProfile } from "../../hooks/use-profile"
 import { useOptionalAccess } from "../../access-context"
 import { uploadToCloudinary, cloudinaryImageUrl, CLOUDINARY_FOLDERS } from "../../lib/cloudinary"
+import PhotoAdjust, { AVATAR_HINT, WIDE_PHOTO_HINT } from "../photo-adjust"
 
 // The database enforces the same rule when the name is saved.
 const USERNAME_RULE = /^[A-Za-z0-9_.]{3,30}$/
@@ -15,6 +16,7 @@ export default function EditProfile() {
 
   const [firstName, setFirstName] = useState("")
   const [uploadError, setUploadError] = useState("")
+  const [chosenPhoto, setChosenPhoto] = useState<{ file: File; kind: "avatar" | "banner" } | null>(null)
   const [lastName, setLastName] = useState("")
   const [username, setUsername] = useState("")
   const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null)
@@ -122,9 +124,15 @@ export default function EditProfile() {
     }
   }, [success, error, clearMessages])
 
-  const handleAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const choosePhoto = (kind: "avatar" | "banner") => (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    setUploadError("")
+    setChosenPhoto({ file, kind })
+    e.target.value = ""
+  }
+
+  const uploadAvatar = async (file: File) => {
     setUploading(true)
     setUploadError("")
     try {
@@ -134,12 +142,9 @@ export default function EditProfile() {
       setUploadError(err instanceof Error ? err.message : "The upload failed. Please try again.")
     }
     setUploading(false)
-    e.target.value = ""
   }
 
-  const handleBanner = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+  const uploadBanner = async (file: File) => {
     setUploadingBanner(true)
     setUploadError("")
     try {
@@ -149,7 +154,6 @@ export default function EditProfile() {
       setUploadError(err instanceof Error ? err.message : "The upload failed. Please try again.")
     }
     setUploadingBanner(false)
-    e.target.value = ""
   }
 
   const handleSave = async () => {
@@ -192,8 +196,8 @@ export default function EditProfile() {
 
       {/* Banner + Avatar */}
       <div className="mt-6">
-        <input ref={bannerRef} type="file" accept="image/*" onChange={handleBanner} className="hidden" />
-        <input ref={avatarRef} type="file" accept="image/*" onChange={handleAvatar} className="hidden" />
+        <input ref={bannerRef} type="file" accept="image/*" onChange={choosePhoto("banner")} className="hidden" />
+        <input ref={avatarRef} type="file" accept="image/*" onChange={choosePhoto("avatar")} className="hidden" />
 
         <button
           onClick={() => bannerRef.current?.click()}
@@ -256,7 +260,22 @@ export default function EditProfile() {
             </div>
           </button>
         </div>
+        <p className="mt-3 text-xs text-neutral-500"><span className="font-medium">Banner:</span> {WIDE_PHOTO_HINT}</p>
+        <p className="mt-0.5 text-xs text-neutral-500"><span className="font-medium">Avatar:</span> {AVATAR_HINT}</p>
       </div>
+
+      {chosenPhoto && (
+        <PhotoAdjust
+          file={chosenPhoto.file}
+          kind={chosenPhoto.kind}
+          onUse={(photo) => {
+            setChosenPhoto(null)
+            void (chosenPhoto.kind === "banner" ? uploadBanner(photo) : uploadAvatar(photo))
+          }}
+          onCancel={() => setChosenPhoto(null)}
+          onError={(message) => { setChosenPhoto(null); setUploadError(message) }}
+        />
+      )}
 
       {/* Personal */}
       <div className="mt-8 chigzo-card p-4 shadow-soft sm:p-6">

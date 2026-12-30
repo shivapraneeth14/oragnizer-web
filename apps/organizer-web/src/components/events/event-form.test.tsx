@@ -22,6 +22,18 @@ vi.mock("../../lib/cloudinary", () => ({
   },
 }))
 
+// The window itself is exercised in photo-adjust.test.tsx.
+vi.mock("../photo-adjust", () => ({
+  WIDE_PHOTO_HINT: "Best size",
+  default: ({ file, onUse, onCancel, onError }: { file: File; onUse: (f: File) => void; onCancel: () => void; onError: (m: string) => void }) => (
+    <div>
+      <button type="button" onClick={() => onUse(file)}>Use photo</button>
+      <button type="button" onClick={onCancel}>Cancel photo</button>
+      <button type="button" onClick={() => onError("This photo can't be used.")}>Break photo</button>
+    </div>
+  ),
+}))
+
 // The Google map itself is exercised in location-picker.test.tsx; here we only
 // need the form wiring, so the picker is replaced by two deterministic buttons.
 vi.mock("./location-picker", () => ({
@@ -383,12 +395,28 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(["x"], "poster.jpg", { type: "image/jpeg" })] } })
+    fireEvent.click(screen.getByRole("button", { name: "Use photo" }))
 
     expect(await screen.findByText("File is too large. Maximum size is 10 MB.")).toBeInTheDocument()
     expect(mockUploadImage).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ folder: "chigzo/events/posters" }),
     )
+  })
+
+  it("uploads nothing before the photo is adjusted, after Cancel, or when it cannot be used", () => {
+    render(<EventForm saving={false} onSave={mockOnSave} onClose={mockOnClose} />)
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const choose = () => fireEvent.change(input, { target: { files: [new File(["x"], "poster.jpg", { type: "image/jpeg" })] } })
+
+    choose()
+    fireEvent.click(screen.getByRole("button", { name: "Cancel photo" }))
+    expect(screen.queryByRole("button", { name: "Use photo" })).not.toBeInTheDocument()
+    choose()
+    fireEvent.click(screen.getByRole("button", { name: "Break photo" }))
+    expect(screen.getByText("This photo can't be used.")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Use photo" })).not.toBeInTheDocument()
+    expect(mockUploadImage).not.toHaveBeenCalled()
   })
 
   it("uploads the event video into the events/videos folder", async () => {
@@ -419,6 +447,7 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(["x"], "poster.jpg", { type: "image/jpeg" })] } })
+    fireEvent.click(screen.getByRole("button", { name: "Use photo" }))
 
     expect(await screen.findByText("Uploading… 50%")).toBeInTheDocument()
     await user.click(screen.getAllByRole("button", { name: "Cancel" })[0])
@@ -444,6 +473,7 @@ describe("EventForm (Organizer Event Creation & Management)", () => {
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(["x"], "poster.jpg", { type: "image/jpeg" })] } })
+    fireEvent.click(screen.getByRole("button", { name: "Use photo" }))
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled()

@@ -215,6 +215,8 @@ export default function MediaSection({ communityId }: Props) {
         className="hidden"
       />
 
+      <p className="mt-4 text-xs text-neutral-500">Best photo size: 1800 × 1200 (3:2). Other sizes also work.</p>
+
       {/* Community Media */}
       <section className="mt-8" aria-labelledby="community-media-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
